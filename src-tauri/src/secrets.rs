@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const SERVICE_NAME: &str = "com.collie.app";
+const SERVICE_NAME: &str = "com.collie.desktop";
 const GENERIC_AI_KEY_NAME: &str = "ai:generic_api_key";
 
 pub fn account_token_key(account_id: &str) -> String {
