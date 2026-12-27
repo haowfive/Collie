@@ -2,7 +2,10 @@ import { useMemo } from "react";
 import { Flag } from "lucide-react";
 import { useCollieStore } from "../stores/useCollieStore";
 import type { BoardInfo, ProjectConfig, ProjectSnapshot } from "../types/collie";
-import { computeMilestoneProgress } from "../utils/boardHelpers";
+import {
+  computeMilestoneProgress,
+  isIssueAssignedToUser,
+} from "../utils/boardHelpers";
 import { UserAvatar } from "./CollieMark";
 
 interface MilestoneBarProps {
@@ -12,6 +15,7 @@ interface MilestoneBarProps {
 }
 
 export function MilestoneBar({ project, snapshot, board }: MilestoneBarProps) {
+  const settings = useCollieStore((s) => s.settings);
   const scopeFilter = useCollieStore((s) => s.scopeFilter);
   const milestoneFilter = useCollieStore((s) => s.milestoneFilter);
   const memberFilter = useCollieStore((s) => s.memberFilter);
@@ -19,12 +23,26 @@ export function MilestoneBar({ project, snapshot, board }: MilestoneBarProps) {
   const setMilestoneFilter = useCollieStore((s) => s.setMilestoneFilter);
   const setMemberFilter = useCollieStore((s) => s.setMemberFilter);
 
+  const account = useMemo(
+    () => settings?.accounts.find((a) => a.id === project.accountId) ?? null,
+    [settings, project.accountId]
+  );
+
   const progress = useMemo(() => {
     if (!board) {
       return { total: 0, completed: 0, percentage: 0, segments: [] };
     }
-    return computeMilestoneProgress(board, snapshot.issues, milestoneFilter);
-  }, [board, snapshot.issues, milestoneFilter]);
+    const scopedIssues = snapshot.issues.filter((issue) => {
+      if (memberFilter !== null) {
+        return issue.assignees.some((a) => a.id === memberFilter);
+      }
+      if (scopeFilter === "mine") {
+        return isIssueAssignedToUser(issue, account?.userId, account?.username);
+      }
+      return true;
+    });
+    return computeMilestoneProgress(board, scopedIssues, milestoneFilter);
+  }, [board, snapshot.issues, milestoneFilter, memberFilter, scopeFilter, account]);
 
   const memberCounts = useMemo(() => {
     const scoped =
