@@ -255,81 +255,41 @@
   background: var(--collie-scrollbar-hover);
 }
 
-@keyframes collie-hop {
+@keyframes collie-tail-wag {
   0% {
-    transform: translate3d(0, 0, 0) scale(1, 1) rotate(0deg);
-  }
-  14% {
-    transform: translate3d(0, 1.5px, 0) scale(1.08, 0.9) rotate(-4deg);
-  }
-  34% {
-    transform: translate3d(1px, -5.5px, 0) scale(0.94, 1.09) rotate(7deg);
-  }
-  52% {
-    transform: translate3d(0, 1px, 0) scale(1.06, 0.93) rotate(-5deg);
-  }
-  68% {
-    transform: translate3d(0.5px, -2.5px, 0) scale(0.97, 1.04) rotate(4deg);
-  }
-  84% {
-    transform: translate3d(0, 0.5px, 0) scale(1.02, 0.98) rotate(-2deg);
-  }
-  100% {
-    transform: translate3d(0, 0, 0) scale(1, 1) rotate(0deg);
-  }
-}
-
-@keyframes collie-flip {
-  0% {
-    transform: translate3d(0, 0, 0) scale(1, 1) rotate(0deg);
+    transform: rotate(0deg);
   }
   16% {
-    transform: translate3d(0, 1.5px, 0) scale(1.08, 0.9) rotate(-8deg);
+    transform: rotate(-16deg);
   }
-  55% {
-    transform: translate3d(0, -7px, 0) scale(1.02, 1.04) rotate(200deg);
+  34% {
+    transform: rotate(11deg);
   }
-  82% {
-    transform: translate3d(0, 1px, 0) scale(1.06, 0.94) rotate(368deg);
+  52% {
+    transform: rotate(-14deg);
   }
-  100% {
-    transform: translate3d(0, 0, 0) scale(1, 1) rotate(360deg);
+  70% {
+    transform: rotate(9deg);
   }
-}
-
-@keyframes collie-bark-pop {
-  0% {
-    opacity: 0;
-    transform: translate3d(-2px, 1px, 0) scale(0.6);
-  }
-  28% {
-    opacity: 0.95;
-    transform: translate3d(2px, -2px, 0) scale(1.06);
+  86% {
+    transform: rotate(-6deg);
   }
   100% {
-    opacity: 0;
-    transform: translate3d(5px, -5px, 0) scale(0.92);
+    transform: rotate(0deg);
   }
 }
 
-.collie-animate-hop {
-  animation: collie-hop 620ms cubic-bezier(0.22, 1, 0.36, 1);
-  transform-origin: center 82%;
+.collie-tail-layer {
+  transform-origin: 25.5% 85.5%;
+  will-change: transform;
 }
 
-.collie-animate-flip {
-  animation: collie-flip 700ms cubic-bezier(0.22, 1, 0.36, 1);
-  transform-origin: center 60%;
-}
-
-.collie-animate-bark {
-  animation: collie-bark-pop 640ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+.collie-animate-wag {
+  animation: collie-tail-wag 660ms cubic-bezier(0.37, 0, 0.63, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .collie-animate-hop,
-  .collie-animate-flip,
-  .collie-animate-bark {
+  .collie-animate-wag {
     animation: none;
   }
 }
