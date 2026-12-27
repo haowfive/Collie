@@ -26,59 +26,62 @@ export function MissingTimeToast() {
 
   return (
     <div
-      className="fixed right-4 bottom-4 z-50 w-80 glass-popover rounded-2xl p-3.5 space-y-2.5"
+      className="fixed right-5 bottom-5 z-50 w-[340px] glass-popover rounded-2xl p-5 space-y-3"
       role="status"
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="flex items-start gap-2 min-w-0">
+      <div className="flex items-start justify-between gap-2.5">
+        <div className="flex items-start gap-2.5 min-w-0">
           <span
-            className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0 mt-0.5"
+            className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5"
             style={{
               background: "var(--collie-warning-soft)",
               color: "var(--collie-warning)",
             }}
           >
-            <Clock className="w-3.5 h-3.5" strokeWidth={1.8} />
+            <Clock className="w-4 h-4" strokeWidth={1.6} />
           </span>
-          <div className="min-w-0">
-            <div className="text-xs font-semibold">
+          <div className="min-w-0 space-y-0.5">
+            <div className="text-[13.5px] font-semibold">
               已移入「{bubble.targetListTitle}」，尚未记工时
             </div>
             <div
-              className="text-[11px] truncate mt-0.5"
+              className="text-[12.5px] truncate"
               style={{ color: "var(--collie-text-secondary)" }}
             >
-              #{bubble.issueIid} {bubble.issueTitle}
+              <span className="collie-mono-meta mr-1.5">
+                #{bubble.issueIid}
+              </span>
+              {bubble.issueTitle}
             </div>
           </div>
         </div>
         <button
           type="button"
           onClick={dismiss}
-          className="glass-pill w-6 h-6 rounded-md flex items-center justify-center shrink-0"
+          className="collie-ghost w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
           aria-label="关闭"
         >
-          <X className="w-3 h-3" />
+          <X className="w-3.5 h-3.5" strokeWidth={1.6} />
         </button>
       </div>
 
       <div
-        className="text-[11px]"
-        style={{ color: "var(--collie-text-muted)" }}
+        className="text-[12.5px] leading-[1.5]"
+        style={{ color: "var(--collie-text-secondary)" }}
       >
         {bubble.loadingSuggestion
-          ? "正在分析 T3 会话与 Git 提交活跃时长..."
+          ? "正在估算活跃时长"
           : bubble.suggestion
-          ? `参考：${bubble.suggestion.basisSummary}`
-          : "点击下方快捷胶囊 1 秒补录实际工时"}
+          ? bubble.suggestion.basisSummary
+          : "一键补录本次工时"}
       </div>
 
-      <div className="flex items-center gap-1.5">
+      <div className="flex items-center gap-2 pt-0.5">
         <button
           type="button"
           disabled={submitting}
           onClick={() => void handleLog(primaryDuration)}
-          className="glass-btn-primary h-7 px-3 rounded-lg text-xs font-medium tabular-nums"
+          className="glass-btn-primary h-8 px-3.5 rounded-lg text-[13px] font-medium tabular-nums"
         >
           记 {primaryDuration}
         </button>
@@ -86,14 +89,14 @@ export function MissingTimeToast() {
           type="button"
           disabled={submitting}
           onClick={() => void handleLog(secondaryDuration)}
-          className="glass-pill h-7 px-2.5 rounded-lg text-xs font-medium tabular-nums"
+          className="glass-pill h-8 px-3 rounded-lg text-[13px] font-medium tabular-nums"
         >
           {secondaryDuration}
         </button>
         <button
           type="button"
           onClick={dismiss}
-          className="glass-pill h-7 px-2.5 rounded-lg text-xs ml-auto"
+          className="collie-ghost h-8 px-3 rounded-lg text-[13px] ml-auto"
         >
           稍后
         </button>

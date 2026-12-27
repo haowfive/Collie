@@ -1,11 +1,9 @@
 import { useMemo } from "react";
 import {
   AlertTriangle,
-  AtSign,
   CheckCircle2,
   Clock,
   FileDiff,
-  GitBranch,
   Loader2,
   MessageSquare,
   WifiOff,
@@ -78,9 +76,11 @@ export function MrList({ project, snapshot }: MrListProps) {
     [scopedMrs, project]
   );
 
-  // Statistical filter counts for configured + detected review labels
   const filterStats = useMemo(() => {
-    const labelMap = new Map<string, { name: string; color: string; count: number }>();
+    const labelMap = new Map<
+      string,
+      { name: string; color: string; count: number }
+    >();
     for (const configuredName of project.reviewLabels) {
       const existing = snapshot.labels.find((l) => l.name === configuredName);
       labelMap.set(configuredName, {
@@ -138,223 +138,213 @@ export function MrList({ project, snapshot }: MrListProps) {
   }, [mrWithReviewLabels, mrReviewFilter]);
 
   return (
-    <div className="h-full flex flex-col min-h-0">
-      {snapshot.offline && (
-        <div
-          className="mx-4 mt-3 rounded-xl px-3 py-2 border flex items-center gap-2 text-xs shrink-0"
-          style={{
-            background: "var(--collie-warning-soft)",
-            borderColor: "rgba(217, 119, 6, 0.25)",
-            color: "var(--collie-warning)",
-          }}
-        >
-          <WifiOff className="w-3.5 h-3.5 shrink-0" />
-          <span>暂不可用 · 显示上次缓存的 MR 列表</span>
-        </div>
-      )}
-
-      {/* Top Statistical Review-Label Filter Bar */}
-      <div
-        className="px-4 py-2.5 border-b flex flex-wrap items-center gap-1.5 shrink-0"
-        style={{
-          borderColor: "var(--collie-border)",
-          background: "var(--collie-glass-subtle)",
-        }}
-      >
-        <FilterPill
-          active={mrReviewFilter === "all"}
-          label="全部"
-          count={filterStats.total}
-          onClick={() => setMrReviewFilter("all")}
-        />
-        {filterStats.labels.map((lbl) => (
-          <FilterPill
-            key={lbl.name}
-            active={mrReviewFilter === `label:${lbl.name}`}
-            label={lbl.name}
-            count={lbl.count}
-            dotColor={lbl.color}
-            onClick={() => setMrReviewFilter(`label:${lbl.name}`)}
-          />
-        ))}
-        <span
-          className="h-4 w-px mx-1"
-          style={{ background: "var(--collie-border)" }}
-        />
-        <FilterPill
-          active={mrReviewFilter === "pending_review"}
-          label="待审核"
-          count={filterStats.pendingReviewCount}
-          onClick={() => setMrReviewFilter("pending_review")}
-        />
-        <FilterPill
-          active={mrReviewFilter === "conflicts"}
-          label="有冲突"
-          count={filterStats.conflictsCount}
-          tone={filterStats.conflictsCount > 0 ? "danger" : undefined}
-          onClick={() => setMrReviewFilter("conflicts")}
-        />
-        <FilterPill
-          active={mrReviewFilter === "ci_failed"}
-          label="CI 失败"
-          count={filterStats.ciFailedCount}
-          tone={filterStats.ciFailedCount > 0 ? "danger" : undefined}
-          onClick={() => setMrReviewFilter("ci_failed")}
-        />
-      </div>
-
-      {/* High-density MR Rows */}
-      <div className="flex-1 min-h-0 overflow-y-auto collie-scroll p-3.5 space-y-2">
-        {visibleMrs.length === 0 ? (
+    <div
+      className="h-full overflow-y-auto collie-scroll"
+      style={{ background: "var(--collie-shell-bg)" }}
+    >
+      <div className="max-w-5xl mx-auto px-8 py-6 space-y-5">
+        {snapshot.offline && (
           <div
-            className="py-12 text-center text-xs rounded-2xl border border-dashed"
+            className="rounded-xl px-4 py-3 flex items-center gap-2 text-[13px]"
             style={{
-              borderColor: "var(--collie-border)",
-              color: "var(--collie-text-muted)",
+              background: "var(--collie-warning-soft)",
+              color: "var(--collie-warning)",
             }}
           >
-            当前筛选条件下没有 Open MR / PR
+            <WifiOff className="w-4 h-4 shrink-0" strokeWidth={1.6} />
+            <span>暂不可用，当前显示上次缓存的 MR 列表</span>
+          </div>
+        )}
+
+        {/* Quiet Borderless Filter Tabs */}
+        <div
+          className="pb-4 border-b flex flex-wrap items-center gap-1.5"
+          style={{ borderColor: "var(--collie-border)" }}
+        >
+          <FilterTab
+            active={mrReviewFilter === "all"}
+            label="全部"
+            count={filterStats.total}
+            onClick={() => setMrReviewFilter("all")}
+          />
+          {filterStats.labels.map((lbl) => (
+            <FilterTab
+              key={lbl.name}
+              active={mrReviewFilter === `label:${lbl.name}`}
+              label={lbl.name}
+              count={lbl.count}
+              dotColor={lbl.color}
+              onClick={() => setMrReviewFilter(`label:${lbl.name}`)}
+            />
+          ))}
+          <span
+            className="h-4 w-px mx-1.5"
+            style={{ background: "var(--collie-border-strong)" }}
+          />
+          <FilterTab
+            active={mrReviewFilter === "pending_review"}
+            label="待审核"
+            count={filterStats.pendingReviewCount}
+            onClick={() => setMrReviewFilter("pending_review")}
+          />
+          <FilterTab
+            active={mrReviewFilter === "conflicts"}
+            label="有冲突"
+            count={filterStats.conflictsCount}
+            tone={filterStats.conflictsCount > 0 ? "danger" : undefined}
+            onClick={() => setMrReviewFilter("conflicts")}
+          />
+          <FilterTab
+            active={mrReviewFilter === "ci_failed"}
+            label="CI 失败"
+            count={filterStats.ciFailedCount}
+            tone={filterStats.ciFailedCount > 0 ? "danger" : undefined}
+            onClick={() => setMrReviewFilter("ci_failed")}
+          />
+        </div>
+
+        {/* Open Hairline-Divided MR Rows */}
+        {visibleMrs.length === 0 ? (
+          <div
+            className="py-16 text-center text-[13.5px]"
+            style={{ color: "var(--collie-text-muted)" }}
+          >
+            当前筛选下暂无 Open MR
           </div>
         ) : (
-          visibleMrs.map(({ mr, reviewLabels }) => {
-            const isSelected =
-              selectedItem?.kind === "mr" &&
-              selectedItem.projectId === project.id &&
-              selectedItem.iid === mr.iid;
-            const otherLabels = mr.labels.filter(
-              (l) => !reviewLabels.some((r) => r.name === l.name)
-            );
-            return (
-              <div
-                key={mr.id}
-                onClick={() =>
-                  openDetail({
-                    kind: "mr",
-                    projectId: project.id,
-                    iid: mr.iid,
-                    todoId: mr.todoId,
-                  })
-                }
-                className="glass-card rounded-xl px-3.5 py-2.5 cursor-pointer space-y-1.5"
-                style={{
-                  borderColor: isSelected ? "var(--collie-accent)" : undefined,
-                  boxShadow: isSelected
-                    ? "0 0 0 2px var(--collie-accent-soft)"
-                    : undefined,
-                }}
-              >
-                {/* Top row: !iid + title + Draft + review labels */}
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0 flex-1">
-                    <span
-                      className="font-mono tabular-nums text-xs font-medium shrink-0"
-                      style={{ color: "var(--collie-text-muted)" }}
-                    >
-                      !{mr.iid}
-                    </span>
-                    {mr.draft && (
-                      <span
-                        className="px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0"
-                        style={{
-                          background: "var(--collie-glass-subtle)",
-                          color: "var(--collie-text-secondary)",
-                          border: "1px solid var(--collie-border)",
-                        }}
-                      >
-                        Draft
-                      </span>
-                    )}
-                    <span className="text-[13px] font-medium truncate">
-                      {mr.title}
-                    </span>
-                    {mr.hasMentionForMe && (
-                      <span
-                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0"
-                        style={{
-                          background: "var(--collie-danger-soft)",
-                          color: "var(--collie-danger)",
-                        }}
-                      >
-                        <AtSign className="w-2.5 h-2.5" strokeWidth={2} />我
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {reviewLabels.map((lbl) => (
-                      <LabelChip key={lbl.name} label={lbl} />
-                    ))}
-                    {otherLabels.slice(0, 2).map((lbl) => (
-                      <LabelChip key={lbl.name} label={lbl} compact />
-                    ))}
-                  </div>
-                </div>
-
-                {/* Bottom row: branch -> target, author, CI, conflict, notes, changes */}
+          <div
+            className="divide-y"
+            style={{ borderColor: "var(--collie-border)" }}
+          >
+            {visibleMrs.map(({ mr, reviewLabels }) => {
+              const isSelected =
+                selectedItem?.kind === "mr" &&
+                selectedItem.projectId === project.id &&
+                selectedItem.iid === mr.iid;
+              const otherLabels = mr.labels.filter(
+                (l) => !reviewLabels.some((r) => r.name === l.name)
+              );
+              return (
                 <div
-                  className="flex flex-wrap items-center justify-between gap-2 text-[11px]"
-                  style={{ color: "var(--collie-text-muted)" }}
+                  key={mr.id}
+                  onClick={() =>
+                    openDetail({
+                      kind: "mr",
+                      projectId: project.id,
+                      iid: mr.iid,
+                      todoId: mr.todoId,
+                    })
+                  }
+                  className="py-4 px-3 -mx-3 rounded-xl cursor-pointer transition-colors hover:bg-[var(--collie-glass-subtle)] space-y-2"
+                  style={{
+                    borderColor: "var(--collie-border)",
+                    background: isSelected
+                      ? "var(--collie-accent-soft)"
+                      : undefined,
+                  }}
                 >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span className="inline-flex items-center gap-1 font-mono truncate max-w-[320px]">
-                      <GitBranch className="w-3 h-3 shrink-0" strokeWidth={1.75} />
-                      <span className="truncate">{mr.sourceBranch}</span>
-                      <span className="opacity-60">→</span>
-                      <span className="shrink-0">{mr.targetBranch}</span>
-                    </span>
-                    {mr.author && (
-                      <span className="inline-flex items-center gap-1 shrink-0">
-                        <UserAvatar user={mr.author} size="xs" />
-                        <span>{mr.author.name}</span>
+                  {/* Top row: crisp 14px title + Draft / @我 + quiet review labels */}
+                  <div className="flex items-start justify-between gap-4">
+                    <div className="flex items-center gap-2 min-w-0 flex-1">
+                      <span className="text-[14px] font-medium leading-[1.55] truncate">
+                        {mr.title}
                       </span>
-                    )}
-                    <span className="shrink-0">
-                      更新于 {formatRelativeTime(mr.updatedAt)}
-                    </span>
+                      {mr.draft && (
+                        <span className="collie-mono-meta px-1.5 py-0.5 rounded bg-[var(--collie-glass-subtle)] shrink-0">
+                          Draft
+                        </span>
+                      )}
+                      {mr.hasMentionForMe && (
+                        <span
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11.5px] font-medium leading-none shrink-0"
+                          style={{
+                            background: "var(--collie-danger-soft)",
+                            color: "var(--collie-danger)",
+                          }}
+                        >
+                          <span
+                            className="w-1.5 h-1.5 rounded-full"
+                            style={{ background: "var(--collie-danger)" }}
+                          />
+                          @我
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {reviewLabels.slice(0, 2).map((lbl) => (
+                        <LabelChip key={lbl.name} label={lbl} compact />
+                      ))}
+                      {reviewLabels.length < 2 &&
+                        otherLabels.slice(0, 1).map((lbl) => (
+                          <LabelChip key={lbl.name} label={lbl} compact />
+                        ))}
+                    </div>
                   </div>
 
-                  <div className="flex items-center gap-2.5 shrink-0">
-                    <CiStatusBadge status={mr.pipelineStatus} />
-                    {mr.hasConflicts && (
-                      <span
-                        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-medium"
-                        style={{
-                          background: "var(--collie-danger-soft)",
-                          color: "var(--collie-danger)",
-                        }}
-                      >
-                        <AlertTriangle className="w-3 h-3" strokeWidth={1.8} />
-                        有冲突
+                  {/* Bottom row: calm 11.5px mono !iid · source → target · author */}
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 min-w-0 collie-mono-meta">
+                      <span className="shrink-0">!{mr.iid}</span>
+                      <span className="opacity-50">·</span>
+                      <span className="truncate max-w-[340px]">
+                        {mr.sourceBranch} → {mr.targetBranch}
                       </span>
-                    )}
-                    {mr.changesCount && (
-                      <span
-                        className="inline-flex items-center gap-0.5 tabular-nums"
-                        title="变更文件数"
-                      >
-                        <FileDiff className="w-3 h-3" strokeWidth={1.75} />
-                        {mr.changesCount} 文件
+                      {mr.author && (
+                        <>
+                          <span className="opacity-50">·</span>
+                          <span className="inline-flex items-center gap-1.5 shrink-0 font-sans text-[12px]">
+                            <UserAvatar user={mr.author} size="xs" />
+                            <span>{mr.author.name}</span>
+                          </span>
+                        </>
+                      )}
+                      <span className="opacity-50">·</span>
+                      <span className="shrink-0">
+                        {formatRelativeTime(mr.updatedAt)}
                       </span>
-                    )}
-                    <span
-                      className="inline-flex items-center gap-0.5 tabular-nums"
-                      title="评论数"
-                    >
-                      <MessageSquare className="w-3 h-3" strokeWidth={1.75} />
-                      {mr.userNotesCount}
-                    </span>
+                    </div>
+
+                    <div className="flex items-center gap-3 shrink-0 collie-mono-meta">
+                      <CiStatusBadge status={mr.pipelineStatus} />
+                      {mr.hasConflicts && (
+                        <span
+                          className="inline-flex items-center gap-1 font-sans text-[11.5px] font-medium"
+                          style={{ color: "var(--collie-danger)" }}
+                        >
+                          <AlertTriangle className="w-3.5 h-3.5" strokeWidth={1.6} />
+                          冲突
+                        </span>
+                      )}
+                      {mr.changesCount && (
+                        <span
+                          className="inline-flex items-center gap-1"
+                          title="变更文件数"
+                        >
+                          <FileDiff className="w-3.5 h-3.5" strokeWidth={1.6} />
+                          {mr.changesCount}
+                        </span>
+                      )}
+                      <span
+                        className="inline-flex items-center gap-1"
+                        title="评论数"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" strokeWidth={1.6} />
+                        {mr.userNotesCount}
+                      </span>
+                    </div>
                   </div>
                 </div>
-              </div>
-            );
-          })
+              );
+            })}
+          </div>
         )}
       </div>
     </div>
   );
 }
 
-function FilterPill({
+function FilterTab({
   active,
   label,
   count,
@@ -373,31 +363,39 @@ function FilterPill({
     <button
       type="button"
       onClick={onClick}
-      className="h-7 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 border transition-colors"
+      className="h-8 px-2.5 rounded-lg text-[13px] font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--collie-glass-hover)]"
       style={{
         background: active
           ? "var(--collie-accent-soft)"
           : tone === "danger"
           ? "var(--collie-danger-soft)"
-          : "var(--collie-glass-bg)",
+          : "transparent",
         color: active
           ? "var(--collie-accent-text)"
           : tone === "danger"
           ? "var(--collie-danger)"
           : "var(--collie-text-secondary)",
-        borderColor: active
-          ? "var(--collie-accent)"
-          : "var(--collie-border)",
       }}
     >
       {dotColor && (
         <span
-          className="w-2 h-2 rounded-full shrink-0"
+          className="w-1.5 h-1.5 rounded-full shrink-0"
           style={{ backgroundColor: dotColor }}
         />
       )}
       <span>{label}</span>
-      <span className="tabular-nums opacity-75">{count}</span>
+      <span
+        className="collie-mono-meta"
+        style={
+          active
+            ? { color: "var(--collie-accent-text)" }
+            : tone === "danger"
+            ? { color: "var(--collie-danger)" }
+            : undefined
+        }
+      >
+        {count}
+      </span>
     </button>
   );
 }
@@ -407,43 +405,43 @@ function CiStatusBadge({ status }: { status?: string | null }) {
   if (status === "success") {
     return (
       <span
-        className="inline-flex items-center gap-1"
+        className="inline-flex items-center gap-1 font-sans text-[11.5px]"
         style={{ color: "var(--collie-success)" }}
       >
-        <CheckCircle2 className="w-3 h-3" strokeWidth={1.8} />
-        CI 通过
+        <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.6} />
+        通过
       </span>
     );
   }
   if (status === "failed") {
     return (
       <span
-        className="inline-flex items-center gap-1 font-medium"
+        className="inline-flex items-center gap-1 font-sans text-[11.5px] font-medium"
         style={{ color: "var(--collie-danger)" }}
       >
-        <XCircle className="w-3 h-3" strokeWidth={1.8} />
-        CI 失败
+        <XCircle className="w-3.5 h-3.5" strokeWidth={1.6} />
+        失败
       </span>
     );
   }
   if (status === "running") {
     return (
       <span
-        className="inline-flex items-center gap-1"
+        className="inline-flex items-center gap-1 font-sans text-[11.5px]"
         style={{ color: "var(--collie-accent-text)" }}
       >
-        <Loader2 className="w-3 h-3 animate-spin" strokeWidth={1.8} />
-        CI 运行中
+        <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.6} />
+        运行中
       </span>
     );
   }
   return (
     <span
-      className="inline-flex items-center gap-1"
+      className="inline-flex items-center gap-1 font-sans text-[11.5px]"
       style={{ color: "var(--collie-warning)" }}
     >
-      <Clock className="w-3 h-3" strokeWidth={1.8} />
-      CI {status}
+      <Clock className="w-3.5 h-3.5" strokeWidth={1.6} />
+      {status}
     </span>
   );
 }

@@ -1,17 +1,5 @@
 import { useMemo } from "react";
-import {
-  AlertTriangle,
-  ArrowUpRight,
-  AtSign,
-  Check,
-  Clock,
-  GitPullRequest,
-  Kanban,
-  Play,
-  Settings,
-  Sparkles,
-  WifiOff,
-} from "lucide-react";
+import { AlertTriangle, ArrowUpRight, WifiOff } from "lucide-react";
 import { api } from "../services/bridge";
 import { useCollieStore } from "../stores/useCollieStore";
 import type { IssueItem, MergeRequestItem, ProjectConfig } from "../types/collie";
@@ -55,7 +43,6 @@ export function OverviewPage() {
 
   const todos = overview?.todos ?? [];
 
-  // Group my open issues by project
   const myIssuesByProject = useMemo(() => {
     const groups: Array<{
       project: ProjectConfig;
@@ -97,7 +84,11 @@ export function OverviewPage() {
     return groups;
   }, [enabledProjects, snapshots, accountsById]);
 
-  // My MRs + Manager projects' open MRs needing attention
+  const myIssuesTotal = useMemo(
+    () => myIssuesByProject.reduce((sum, g) => sum + g.issues.length, 0),
+    [myIssuesByProject]
+  );
+
   const watchedMrs = useMemo(() => {
     const list: Array<{
       mr: MergeRequestItem;
@@ -130,40 +121,42 @@ export function OverviewPage() {
 
   if (showOnboarding) {
     return (
-      <div className="h-full flex items-center justify-center p-6">
-        <div className="glass-card max-w-md w-full rounded-2xl p-6 text-center">
+      <div className="h-full flex items-center justify-center px-8 py-12">
+        <div className="max-w-md w-full text-center space-y-5">
           <div
-            className="w-12 h-12 rounded-2xl mx-auto flex items-center justify-center mb-4"
+            className="w-12 h-12 rounded-2xl mx-auto flex items-center justify-center"
             style={{
               background: "var(--collie-accent-soft)",
-              color: "var(--collie-accent-text)",
+              color: "var(--collie-accent)",
             }}
           >
             <CollieMark className="w-7 h-7" />
           </div>
-          <h1 className="text-base font-semibold">欢迎使用 Collie</h1>
-          <p
-            className="text-xs mt-2 leading-relaxed"
-            style={{ color: "var(--collie-text-secondary)" }}
-          >
-            连接你的公司自建 GitLab，原样同步项目看板与 MR 审核状态，一键准备分支并直连 T3 Code 开展开发。
-          </p>
-          <div className="mt-5 flex items-center justify-center gap-2.5">
+          <div className="space-y-2">
+            <h1 className="text-[18px] font-semibold tracking-[-0.01em]">
+              连接 GitLab 工作区
+            </h1>
+            <p
+              className="text-[14px] leading-[1.6]"
+              style={{ color: "var(--collie-text-secondary)" }}
+            >
+              原样同步项目看板与 MR 审核状态，一键切分支并直连 T3 Code 开发。
+            </p>
+          </div>
+          <div className="pt-1 flex items-center justify-center gap-3">
             <button
               type="button"
               onClick={() => setShowSettings(true)}
-              className="glass-btn-primary h-9 px-4 rounded-xl text-xs font-medium inline-flex items-center gap-1.5"
+              className="glass-btn-primary h-10 px-5 rounded-xl text-[14px] font-medium"
             >
-              <Settings className="w-3.5 h-3.5" strokeWidth={1.8} />
               配置 GitLab 账号
             </button>
             <button
               type="button"
               onClick={() => void enableDemoMode()}
-              className="glass-pill h-9 px-4 rounded-xl text-xs font-medium inline-flex items-center gap-1.5"
+              className="glass-pill h-10 px-5 rounded-xl text-[14px] font-medium"
             >
-              <Sparkles className="w-3.5 h-3.5" strokeWidth={1.8} />
-              一键开启演示模式体验
+              开启演示模式
             </button>
           </div>
         </div>
@@ -172,435 +165,411 @@ export function OverviewPage() {
   }
 
   return (
-    <div className="h-full overflow-y-auto collie-scroll p-4 space-y-4">
-      {/* Offline Account Banners */}
-      {offlineAccounts.length > 0 && (
-        <div className="space-y-2">
-          {offlineAccounts.map((acc) => (
-            <div
-              key={acc.accountId}
-              className="rounded-xl px-3.5 py-2.5 border flex items-center justify-between gap-3 text-xs"
-              style={{
-                background: "var(--collie-warning-soft)",
-                borderColor: "rgba(217, 119, 6, 0.25)",
-                color: "var(--collie-warning)",
-              }}
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <WifiOff className="w-4 h-4 shrink-0" strokeWidth={1.8} />
+    <div className="h-full overflow-y-auto collie-scroll">
+      <div className="max-w-5xl mx-auto px-8 py-7 space-y-8">
+        {/* Offline Account Banners */}
+        {offlineAccounts.length > 0 && (
+          <div className="space-y-2">
+            {offlineAccounts.map((acc) => (
+              <div
+                key={acc.accountId}
+                className="rounded-xl px-4 py-3 flex items-center gap-2.5 text-[13.5px]"
+                style={{
+                  background: "var(--collie-warning-soft)",
+                  color: "var(--collie-warning)",
+                }}
+              >
+                <WifiOff className="w-4 h-4 shrink-0" strokeWidth={1.6} />
                 <span className="font-medium shrink-0">{acc.accountName}</span>
-                <span>暂不可用 · 显示上次缓存</span>
+                <span>暂不可用，当前显示上次缓存</span>
                 {acc.errorMessage && (
                   <span className="truncate opacity-80">
                     （{acc.errorMessage}）
                   </span>
                 )}
               </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* Section 1: @我 待回应 */}
-      <section className="glass-panel rounded-2xl p-3.5">
-        <div className="flex items-center justify-between mb-2.5">
-          <div className="flex items-center gap-2">
-            <span
-              className="w-2 h-2 rounded-full"
-              style={{ background: "var(--collie-danger)" }}
-            />
-            <AtSign
-              className="w-4 h-4"
-              strokeWidth={1.8}
-              style={{ color: "var(--collie-danger)" }}
-            />
-            <h2 className="text-[13px] font-semibold">@我 待回应</h2>
-            <span
-              className="tabular-nums text-xs px-1.5 py-0.5 rounded-md"
-              style={{
-                background: "var(--collie-glass-subtle)",
-                color: "var(--collie-text-muted)",
-              }}
-            >
-              {todos.length}
-            </span>
+            ))}
           </div>
-          {overview?.syncedAt && (
-            <span
-              className="text-[11px]"
+        )}
+
+        {/* Top 3 Open KPI Figures */}
+        <div
+          className="grid grid-cols-3 gap-6 pb-7 border-b"
+          style={{ borderColor: "var(--collie-border)" }}
+        >
+          <div className="space-y-1">
+            <div
+              className="text-[13px] flex items-center gap-2"
+              style={{ color: "var(--collie-text-secondary)" }}
+            >
+              <span>待回应</span>
+              {todos.length > 0 && (
+                <span
+                  className="w-1.5 h-1.5 rounded-full"
+                  style={{ background: "var(--collie-danger)" }}
+                />
+              )}
+            </div>
+            <div className="text-[28px] font-semibold leading-none tabular-nums tracking-[-0.02em]">
+              {todos.length}
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <div
+              className="text-[13px]"
+              style={{ color: "var(--collie-text-secondary)" }}
+            >
+              我的进行中
+            </div>
+            <div className="text-[28px] font-semibold leading-none tabular-nums tracking-[-0.02em]">
+              {myIssuesTotal}
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <div className="flex items-center justify-between">
+              <span
+                className="text-[13px]"
+                style={{ color: "var(--collie-text-secondary)" }}
+              >
+                关注 MR
+              </span>
+              {overview?.syncedAt && (
+                <span className="collie-mono-meta">
+                  同步于 {formatRelativeTime(overview.syncedAt)}
+                </span>
+              )}
+            </div>
+            <div className="text-[28px] font-semibold leading-none tabular-nums tracking-[-0.02em]">
+              {watchedMrs.length}
+            </div>
+          </div>
+        </div>
+
+        {/* Section 1: 待回应 */}
+        <section>
+          <div className="flex items-baseline gap-2.5 mb-3">
+            <h2 className="text-[16px] font-semibold tracking-[-0.01em]">
+              待回应
+            </h2>
+            <span className="collie-mono-meta">{todos.length}</span>
+          </div>
+
+          {todos.length === 0 ? (
+            <div
+              className="py-6 text-[13.5px]"
               style={{ color: "var(--collie-text-muted)" }}
             >
-              上次同步 {formatRelativeTime(overview.syncedAt)}
-            </span>
-          )}
-        </div>
-
-        {todos.length === 0 ? (
-          <div
-            className="py-5 text-center text-xs rounded-xl border border-dashed"
-            style={{
-              borderColor: "var(--collie-border)",
-              color: "var(--collie-text-muted)",
-            }}
-          >
-            暂无跨项目 @我 待回应事项
-          </div>
-        ) : (
-          <div className="space-y-2">
-            {todos.map((todo) => (
-              <div
-                key={todo.id}
-                onClick={() => {
-                  if (todo.projectId) {
-                    openDetail({
-                      kind:
-                        todo.targetType === "MergeRequest" ? "mr" : "issue",
-                      projectId: todo.projectId,
-                      iid: todo.targetIid,
-                      todoId: todo.id,
-                    });
-                  }
-                }}
-                className="glass-card rounded-xl px-3 py-2.5 flex items-start justify-between gap-3 cursor-pointer"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 text-[11px]">
-                    <span
-                      className="font-medium"
-                      style={{ color: "var(--collie-accent-text)" }}
+              暂无待回应消息
+            </div>
+          ) : (
+            <div
+              className="divide-y"
+              style={{ borderColor: "var(--collie-border)" }}
+            >
+              {todos.map((todo) => (
+                <div
+                  key={todo.id}
+                  onClick={() => {
+                    if (todo.projectId) {
+                      openDetail({
+                        kind:
+                          todo.targetType === "MergeRequest" ? "mr" : "issue",
+                        projectId: todo.projectId,
+                        iid: todo.targetIid,
+                        todoId: todo.id,
+                      });
+                    }
+                  }}
+                  className="py-3.5 px-3 -mx-3 rounded-xl flex items-start justify-between gap-4 cursor-pointer group transition-colors hover:bg-[var(--collie-glass-subtle)]"
+                  style={{ borderColor: "var(--collie-border)" }}
+                >
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="collie-mono-meta shrink-0">
+                        {todo.targetType === "MergeRequest" ? "!" : "#"}
+                        {todo.targetIid}
+                      </span>
+                      <span className="text-[14px] font-medium leading-[1.55] truncate">
+                        {todo.targetTitle}
+                      </span>
+                    </div>
+                    <p
+                      className="text-[13.5px] leading-[1.55] line-clamp-1"
+                      style={{ color: "var(--collie-text-secondary)" }}
                     >
-                      {todo.projectName}
-                    </span>
-                    <span
-                      className="font-mono tabular-nums"
-                      style={{ color: "var(--collie-text-muted)" }}
-                    >
-                      {todo.targetType === "MergeRequest" ? "!" : "#"}
-                      {todo.targetIid}
-                    </span>
-                    <span
-                      className="px-1.5 py-0.5 rounded text-[10px]"
-                      style={{
-                        background: "var(--collie-glass-subtle)",
-                        color: "var(--collie-text-secondary)",
-                      }}
-                    >
+                      {todo.author ? `${todo.author.name}：` : ""}
+                      {todo.body}
+                    </p>
+                    <div className="collie-mono-meta">
+                      {todo.projectName} ·{" "}
                       {todo.actionName === "review_requested"
                         ? "请求审核"
                         : todo.actionName === "assigned"
                         ? "指派给我"
-                        : "提及了我"}
-                    </span>
-                    <span style={{ color: "var(--collie-text-muted)" }}>
+                        : "提及"}
+                      {" · "}
                       {formatRelativeTime(todo.createdAt)}
-                    </span>
-                  </div>
-                  <div className="text-[13px] font-medium mt-0.5 truncate">
-                    {todo.targetTitle}
-                  </div>
-                  <p
-                    className="text-xs mt-0.5 line-clamp-1"
-                    style={{ color: "var(--collie-text-secondary)" }}
-                  >
-                    {todo.author ? `${todo.author.name}：` : ""}
-                    {todo.body}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void markTodoDone(todo.accountId, todo.id);
-                  }}
-                  className="glass-pill h-7 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1 shrink-0"
-                >
-                  <Check className="w-3.5 h-3.5" strokeWidth={1.8} />
-                  标为已读
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* Section 2: 我的进行中 Issue */}
-      <section className="glass-panel rounded-2xl p-3.5">
-        <div className="flex items-center justify-between mb-2.5">
-          <div className="flex items-center gap-2">
-            <Kanban
-              className="w-4 h-4"
-              strokeWidth={1.8}
-              style={{ color: "var(--collie-accent)" }}
-            />
-            <h2 className="text-[13px] font-semibold">我的进行中 Issue</h2>
-            <span
-              className="tabular-nums text-xs px-1.5 py-0.5 rounded-md"
-              style={{
-                background: "var(--collie-glass-subtle)",
-                color: "var(--collie-text-muted)",
-              }}
-            >
-              {myIssuesByProject.reduce((sum, g) => sum + g.issues.length, 0)}
-            </span>
-          </div>
-        </div>
-
-        {myIssuesByProject.length === 0 ? (
-          <div
-            className="py-5 text-center text-xs rounded-xl border border-dashed"
-            style={{
-              borderColor: "var(--collie-border)",
-              color: "var(--collie-text-muted)",
-            }}
-          >
-            当前没有指派给你的未关闭 Issue
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {myIssuesByProject.map(({ project, issues }) => (
-              <div key={project.id} className="space-y-1.5">
-                <div className="flex items-center justify-between px-1">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-semibold">
-                      {project.name}
-                    </span>
-                    <span
-                      className="text-[11px] tabular-nums"
-                      style={{ color: "var(--collie-text-muted)" }}
-                    >
-                      {issues.length} 项
-                    </span>
+                    </div>
                   </div>
                   <button
                     type="button"
-                    onClick={() => selectProject(project.id, "board")}
-                    className="text-[11px] inline-flex items-center gap-0.5 transition-colors hover:underline"
-                    style={{ color: "var(--collie-accent-text)" }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void markTodoDone(todo.accountId, todo.id);
+                    }}
+                    className="collie-ghost h-8 px-3 rounded-lg text-[13px] font-medium shrink-0 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
                   >
-                    进入看板
-                    <ArrowUpRight className="w-3 h-3" />
+                    已读
                   </button>
                 </div>
+              ))}
+            </div>
+          )}
+        </section>
 
-                <div className="space-y-1.5">
-                  {issues.map(({ issue, columnTitle, columnColor }) => {
-                    const missingTime = isMissingActualTime(issue);
-                    return (
-                      <div
-                        key={`${project.id}-${issue.iid}`}
-                        onClick={() =>
-                          openDetail({
-                            kind: "issue",
-                            projectId: project.id,
-                            iid: issue.iid,
-                            todoId: issue.todoId,
-                          })
-                        }
-                        className="glass-card rounded-xl px-3 py-2 flex items-center justify-between gap-3 cursor-pointer group"
-                      >
-                        <div className="min-w-0 flex items-center gap-2.5 flex-1">
-                          <span
-                            className="w-2 h-2 rounded-full shrink-0"
-                            style={{
-                              background: columnColor || "#64748b",
-                            }}
-                            title={columnTitle ?? "Open"}
-                          />
-                          <span
-                            className="font-mono tabular-nums text-xs shrink-0"
-                            style={{ color: "var(--collie-text-muted)" }}
-                          >
-                            #{issue.iid}
-                          </span>
-                          <span className="text-[13px] font-medium truncate">
-                            {issue.title}
-                          </span>
-                        </div>
-
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          {columnTitle && (
-                            <span
-                              className="px-1.5 py-0.5 rounded text-[11px] font-medium"
-                              style={{
-                                background: "var(--collie-glass-subtle)",
-                                color: "var(--collie-text-secondary)",
-                              }}
-                            >
-                              {columnTitle}
-                            </span>
-                          )}
-                          {issue.linkedThread && (
-                            <ThreadStatusBadge
-                              thread={issue.linkedThread}
-                              compact
-                            />
-                          )}
-                          {missingTime && (
-                            <span
-                              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[11px] font-medium"
-                              style={{
-                                background: "var(--collie-warning-soft)",
-                                color: "var(--collie-warning)",
-                              }}
-                            >
-                              <Clock className="w-3 h-3" strokeWidth={1.8} />
-                              缺工时
-                            </span>
-                          )}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              if (issue.linkedThread) {
-                                if (
-                                  issue.linkedThread.launcherId === "t3code"
-                                ) {
-                                  void api
-                                    .openInT3Code(issue.linkedThread.repoPath)
-                                    .then(() =>
-                                      showToast("已在 T3 Code 中打开会话", "info")
-                                    )
-                                    .catch(() =>
-                                      openDetail({
-                                        kind: "issue",
-                                        projectId: project.id,
-                                        iid: issue.iid,
-                                      })
-                                    );
-                                } else {
-                                  openDetail({
-                                    kind: "issue",
-                                    projectId: project.id,
-                                    iid: issue.iid,
-                                  });
-                                }
-                              } else {
-                                openLaunchModal({
-                                  projectId: project.id,
-                                  issueIid: issue.iid,
-                                });
-                              }
-                            }}
-                            className="glass-pill h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 opacity-85 group-hover:opacity-100"
-                            style={{ color: "var(--collie-accent-text)" }}
-                          >
-                            <Play className="w-2.5 h-2.5" strokeWidth={2} />
-                            {issue.linkedThread ? "继续会话" : "去处理"}
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
+        {/* Section 2: 我的进行中 */}
+        <section>
+          <div className="flex items-baseline gap-2.5 mb-4">
+            <h2 className="text-[16px] font-semibold tracking-[-0.01em]">
+              我的进行中
+            </h2>
+            <span className="collie-mono-meta">{myIssuesTotal}</span>
           </div>
-        )}
-      </section>
 
-      {/* Section 3: MR / PR 关注 */}
-      <section className="glass-panel rounded-2xl p-3.5">
-        <div className="flex items-center justify-between mb-2.5">
-          <div className="flex items-center gap-2">
-            <GitPullRequest
-              className="w-4 h-4"
-              strokeWidth={1.8}
-              style={{ color: "var(--collie-accent)" }}
-            />
-            <h2 className="text-[13px] font-semibold">MR / PR 关注</h2>
-            <span
-              className="tabular-nums text-xs px-1.5 py-0.5 rounded-md"
-              style={{
-                background: "var(--collie-glass-subtle)",
-                color: "var(--collie-text-muted)",
-              }}
+          {myIssuesByProject.length === 0 ? (
+            <div
+              className="py-6 text-[13.5px]"
+              style={{ color: "var(--collie-text-muted)" }}
             >
-              {watchedMrs.length}
-            </span>
-          </div>
-        </div>
-
-        {watchedMrs.length === 0 ? (
-          <div
-            className="py-5 text-center text-xs rounded-xl border border-dashed"
-            style={{
-              borderColor: "var(--collie-border)",
-              color: "var(--collie-text-muted)",
-            }}
-          >
-            暂无需要关注的 Open MR / PR
-          </div>
-        ) : (
-          <div className="space-y-1.5">
-            {watchedMrs.map(({ mr, project, reason }) => {
-              const reviewLabels = getEffectiveMrReviewLabels(mr, project);
-              return (
-                <div
-                  key={`${project.id}-${mr.iid}`}
-                  onClick={() =>
-                    openDetail({
-                      kind: "mr",
-                      projectId: project.id,
-                      iid: mr.iid,
-                      todoId: mr.todoId,
-                    })
-                  }
-                  className="glass-card rounded-xl px-3 py-2 flex items-center justify-between gap-3 cursor-pointer"
-                >
-                  <div className="min-w-0 flex items-center gap-2 flex-1">
-                    <span
-                      className="text-[11px] font-medium shrink-0"
+              当前没有指派给你的未关闭 Issue
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {myIssuesByProject.map(({ project, issues }) => (
+                <div key={project.id}>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <div className="flex items-baseline gap-2">
+                      <span
+                        className="text-[13.5px] font-semibold"
+                        style={{ color: "var(--collie-text-secondary)" }}
+                      >
+                        {project.name}
+                      </span>
+                      <span className="collie-mono-meta">{issues.length}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => selectProject(project.id, "board")}
+                      className="text-[13px] font-medium inline-flex items-center gap-0.5 hover:underline transition-colors"
                       style={{ color: "var(--collie-accent-text)" }}
                     >
-                      {project.name}
-                    </span>
-                    <span
-                      className="font-mono tabular-nums text-xs shrink-0"
-                      style={{ color: "var(--collie-text-muted)" }}
-                    >
-                      !{mr.iid}
-                    </span>
-                    <span className="text-[13px] font-medium truncate">
-                      {mr.title}
-                    </span>
-                    {reason === "manager_review" && (
-                      <span
-                        className="px-1.5 py-0.5 rounded text-[10px] shrink-0"
-                        style={{
-                          background: "var(--collie-accent-soft)",
-                          color: "var(--collie-accent-text)",
-                        }}
-                      >
-                        待把关
-                      </span>
-                    )}
+                      进入看板
+                      <ArrowUpRight className="w-3.5 h-3.5" strokeWidth={1.6} />
+                    </button>
                   </div>
 
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    {reviewLabels.map((lbl) => (
-                      <LabelChip key={lbl.name} label={lbl} compact />
-                    ))}
-                    {mr.hasConflicts && (
-                      <span
-                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[11px]"
-                        style={{
-                          background: "var(--collie-danger-soft)",
-                          color: "var(--collie-danger)",
-                        }}
-                      >
-                        <AlertTriangle className="w-3 h-3" strokeWidth={1.8} />
-                        冲突
-                      </span>
-                    )}
-                    <CiStatusDot status={mr.pipelineStatus} />
-                    <UserAvatar user={mr.author} size="xs" />
+                  <div
+                    className="divide-y"
+                    style={{ borderColor: "var(--collie-border)" }}
+                  >
+                    {issues.map(({ issue, columnTitle, columnColor }) => {
+                      const missingTime = isMissingActualTime(issue);
+                      return (
+                        <div
+                          key={`${project.id}-${issue.iid}`}
+                          onClick={() =>
+                            openDetail({
+                              kind: "issue",
+                              projectId: project.id,
+                              iid: issue.iid,
+                              todoId: issue.todoId,
+                            })
+                          }
+                          className="py-3.5 px-3 -mx-3 rounded-xl flex items-center justify-between gap-4 cursor-pointer group transition-colors hover:bg-[var(--collie-glass-subtle)]"
+                          style={{ borderColor: "var(--collie-border)" }}
+                        >
+                          <div className="min-w-0 flex items-center gap-2.5 flex-1">
+                            <span
+                              className="w-[7px] h-[7px] rounded-full shrink-0"
+                              style={{ background: columnColor || "#64748b" }}
+                              title={columnTitle ?? "Open"}
+                            />
+                            <span className="collie-mono-meta shrink-0">
+                              #{issue.iid}
+                            </span>
+                            <span className="text-[14px] font-medium leading-[1.55] truncate">
+                              {issue.title}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-2.5 shrink-0">
+                            {columnTitle && (
+                              <span className="collie-mono-meta">
+                                {columnTitle}
+                              </span>
+                            )}
+                            {issue.linkedThread && (
+                              <ThreadStatusBadge
+                                thread={issue.linkedThread}
+                                compact
+                              />
+                            )}
+                            {missingTime && (
+                              <span
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11.5px] font-medium leading-none"
+                                style={{
+                                  background: "var(--collie-warning-soft)",
+                                  color: "var(--collie-warning)",
+                                }}
+                              >
+                                <span
+                                  className="w-1.5 h-1.5 rounded-full"
+                                  style={{ background: "var(--collie-warning)" }}
+                                />
+                                缺工时
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (issue.linkedThread) {
+                                  if (
+                                    issue.linkedThread.launcherId === "t3code"
+                                  ) {
+                                    void api
+                                      .openInT3Code(issue.linkedThread.repoPath)
+                                      .then(() =>
+                                        showToast("已在 T3 Code 中打开会话", "info")
+                                      )
+                                      .catch(() =>
+                                        openDetail({
+                                          kind: "issue",
+                                          projectId: project.id,
+                                          iid: issue.iid,
+                                        })
+                                      );
+                                  } else {
+                                    openDetail({
+                                      kind: "issue",
+                                      projectId: project.id,
+                                      iid: issue.iid,
+                                    });
+                                  }
+                                } else {
+                                  openLaunchModal({
+                                    projectId: project.id,
+                                    issueIid: issue.iid,
+                                  });
+                                }
+                              }}
+                              className="h-7 px-2.5 rounded-lg text-[12.5px] font-medium opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                              style={{
+                                background: "var(--collie-accent-soft)",
+                                color: "var(--collie-accent-text)",
+                              }}
+                            >
+                              {issue.linkedThread ? "继续" : "处理"}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
-              );
-            })}
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Section 3: 关注 MR */}
+        <section>
+          <div className="flex items-baseline gap-2.5 mb-3">
+            <h2 className="text-[16px] font-semibold tracking-[-0.01em]">
+              关注 MR
+            </h2>
+            <span className="collie-mono-meta">{watchedMrs.length}</span>
           </div>
-        )}
-      </section>
+
+          {watchedMrs.length === 0 ? (
+            <div
+              className="py-6 text-[13.5px]"
+              style={{ color: "var(--collie-text-muted)" }}
+            >
+              暂无需要关注的 Open MR
+            </div>
+          ) : (
+            <div
+              className="divide-y"
+              style={{ borderColor: "var(--collie-border)" }}
+            >
+              {watchedMrs.map(({ mr, project, reason }) => {
+                const reviewLabels = getEffectiveMrReviewLabels(mr, project);
+                return (
+                  <div
+                    key={`${project.id}-${mr.iid}`}
+                    onClick={() =>
+                      openDetail({
+                        kind: "mr",
+                        projectId: project.id,
+                        iid: mr.iid,
+                        todoId: mr.todoId,
+                      })
+                    }
+                    className="py-3.5 px-3 -mx-3 rounded-xl flex items-center justify-between gap-4 cursor-pointer transition-colors hover:bg-[var(--collie-glass-subtle)]"
+                    style={{ borderColor: "var(--collie-border)" }}
+                  >
+                    <div className="min-w-0 flex items-center gap-2.5 flex-1">
+                      <span className="collie-mono-meta shrink-0">
+                        !{mr.iid}
+                      </span>
+                      <span className="text-[14px] font-medium leading-[1.55] truncate">
+                        {mr.title}
+                      </span>
+                      <span className="collie-mono-meta shrink-0">
+                        {project.name}
+                      </span>
+                      {reason === "manager_review" && (
+                        <span
+                          className="px-1.5 py-0.5 rounded-md text-[11.5px] font-medium leading-none shrink-0"
+                          style={{
+                            background: "var(--collie-accent-soft)",
+                            color: "var(--collie-accent-text)",
+                          }}
+                        >
+                          待把关
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      {reviewLabels.slice(0, 2).map((lbl) => (
+                        <LabelChip key={lbl.name} label={lbl} compact />
+                      ))}
+                      {mr.hasConflicts && (
+                        <span
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11.5px] font-medium leading-none"
+                          style={{
+                            background: "var(--collie-danger-soft)",
+                            color: "var(--collie-danger)",
+                          }}
+                        >
+                          <AlertTriangle className="w-3 h-3" strokeWidth={1.6} />
+                          冲突
+                        </span>
+                      )}
+                      <CiStatusDot status={mr.pipelineStatus} />
+                      <UserAvatar user={mr.author} size="xs" />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </div>
     </div>
   );
 }
@@ -620,8 +589,7 @@ function CiStatusDot({ status }: { status?: string | null }) {
   };
   return (
     <span
-      className="inline-flex items-center gap-1 text-[11px]"
-      style={{ color: meta.color }}
+      className="inline-flex items-center justify-center w-4 h-4"
       title={meta.label}
     >
       <span

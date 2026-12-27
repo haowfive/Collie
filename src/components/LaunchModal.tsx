@@ -6,7 +6,6 @@ import {
   GitBranch,
   Play,
   Search,
-  Terminal,
   X,
 } from "lucide-react";
 import { api } from "../services/bridge";
@@ -136,7 +135,7 @@ export function LaunchModal() {
   if (!launchTarget || !project || !issue) return null;
 
   const launcherOptions = [
-    { id: "t3code", name: "T3 Code（直连真实会话）" },
+    { id: "t3code", name: "T3 Code" },
     ...(settings?.customLaunchers ?? []).map((l) => ({
       id: l.id,
       name: l.name,
@@ -213,7 +212,7 @@ export function LaunchModal() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center p-6"
       style={{ background: "var(--collie-backdrop)" }}
       onClick={closeLaunchModal}
     >
@@ -223,25 +222,18 @@ export function LaunchModal() {
       >
         {/* Header */}
         <div
-          className="px-4 py-3 border-b flex items-center justify-between gap-2"
+          className="px-6 py-5 border-b flex items-start justify-between gap-3"
           style={{ borderColor: "var(--collie-border)" }}
         >
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5 text-xs">
-              <Terminal
-                className="w-3.5 h-3.5"
-                style={{ color: "var(--collie-accent)" }}
-              />
-              <span className="font-semibold">去处理</span>
-              <span
-                className="font-mono tabular-nums"
-                style={{ color: "var(--collie-text-muted)" }}
-              >
-                #{issue.iid}
-              </span>
+          <div className="min-w-0 space-y-1">
+            <div className="flex items-center gap-2">
+              <h2 className="text-[16px] font-semibold tracking-[-0.01em]">
+                启动开发会话
+              </h2>
+              <span className="collie-mono-meta">#{issue.iid}</span>
             </div>
             <p
-              className="text-xs truncate mt-0.5"
+              className="text-[13.5px] truncate"
               style={{ color: "var(--collie-text-secondary)" }}
             >
               {issue.title}
@@ -250,42 +242,40 @@ export function LaunchModal() {
           <button
             type="button"
             onClick={closeLaunchModal}
-            className="glass-pill w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
+            className="collie-ghost w-8 h-8 rounded-lg flex items-center justify-center shrink-0"
+            aria-label="关闭"
           >
-            <X className="w-3.5 h-3.5" />
+            <X className="w-4 h-4" strokeWidth={1.6} />
           </button>
         </div>
 
         {/* Body */}
-        <div className="p-4 overflow-y-auto collie-scroll space-y-3.5 text-xs">
+        <div className="p-6 overflow-y-auto collie-scroll space-y-5 text-[13.5px]">
           {missingRepoPath && (
             <div
-              className="rounded-xl p-2.5 border flex items-center gap-2"
+              className="rounded-xl p-3.5 flex items-center gap-2.5 text-[13px]"
               style={{
                 background: "var(--collie-danger-soft)",
-                borderColor: "rgba(220, 38, 38, 0.25)",
                 color: "var(--collie-danger)",
               }}
             >
-              <AlertTriangle className="w-4 h-4 shrink-0" />
-              <span>
-                该项目尚未配置本地仓库目录，请先在「设置 → 账号与项目」中绑定本地路径。
-              </span>
+              <AlertTriangle className="w-4 h-4 shrink-0" strokeWidth={1.6} />
+              <span>尚未绑定本地仓库路径，请先在设置中配置。</span>
             </div>
           )}
 
           {/* Launcher */}
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             <label
-              className="block font-medium"
+              className="block text-[13px] font-medium"
               style={{ color: "var(--collie-text-secondary)" }}
             >
-              执行器（Launcher）
+              执行器
             </label>
             <select
               value={launcherId}
               onChange={(e) => setLauncherId(e.target.value)}
-              className="glass-input w-full h-9 px-2.5 rounded-xl text-xs"
+              className="glass-input w-full h-10 px-3 rounded-xl text-[13.5px]"
             >
               {launcherOptions.map((opt) => (
                 <option key={opt.id} value={opt.id}>
@@ -298,31 +288,26 @@ export function LaunchModal() {
           {/* T3 Code Model Override Toggle */}
           {launcherId === "t3code" && (
             <div
-              className="rounded-xl p-2.5 border space-y-2"
-              style={{
-                background: "var(--collie-glass-subtle)",
-                borderColor: "var(--collie-border)",
-              }}
+              className="rounded-xl p-3.5 space-y-2.5"
+              style={{ background: "var(--collie-glass-subtle)" }}
             >
               <button
                 type="button"
                 onClick={() => setOverrideModel((v) => !v)}
-                className="w-full flex items-center justify-between text-left"
+                className="w-full flex items-center justify-between text-left text-[13px]"
               >
                 <span className="font-medium">
-                  {overrideModel
-                    ? "本次临时指定模型参数"
-                    : "继承 T3 Code 项目默认模型"}
+                  {overrideModel ? "本次临时指定模型" : "使用项目默认模型"}
                 </span>
                 <span
-                  className="inline-flex items-center gap-1 text-[11px]"
+                  className="inline-flex items-center gap-1 text-[12.5px]"
                   style={{ color: "var(--collie-accent-text)" }}
                 >
-                  {overrideModel ? "收起" : "临时切换模型"}
+                  {overrideModel ? "收起" : "切换模型"}
                   {overrideModel ? (
-                    <ChevronDown className="w-3.5 h-3.5" />
+                    <ChevronDown className="w-3.5 h-3.5" strokeWidth={1.6} />
                   ) : (
-                    <ChevronRight className="w-3.5 h-3.5" />
+                    <ChevronRight className="w-3.5 h-3.5" strokeWidth={1.6} />
                   )}
                 </span>
               </button>
@@ -333,45 +318,42 @@ export function LaunchModal() {
                     type="text"
                     value={provider}
                     onChange={(e) => setProvider(e.target.value)}
-                    placeholder="provider (可选)"
-                    className="glass-input h-8 px-2 rounded-lg text-xs"
+                    placeholder="provider"
+                    className="glass-input h-9 px-2.5 rounded-lg text-[13px]"
                   />
                   <input
                     type="text"
                     value={model}
                     onChange={(e) => setModel(e.target.value)}
-                    placeholder="model (可选)"
-                    className="glass-input h-8 px-2 rounded-lg text-xs"
+                    placeholder="model"
+                    className="glass-input h-9 px-2.5 rounded-lg text-[13px]"
                   />
                   <input
                     type="text"
                     value={modelOption}
                     onChange={(e) => setModelOption(e.target.value)}
-                    placeholder="option (可选)"
-                    className="glass-input h-8 px-2 rounded-lg text-xs"
+                    placeholder="option"
+                    className="glass-input h-9 px-2.5 rounded-lg text-[13px]"
                   />
                 </div>
               )}
             </div>
           )}
 
-          {/* Base Branch (Live Searchable Dropdown) */}
-          <div className="space-y-1" ref={branchBoxRef}>
+          {/* Base Branch */}
+          <div className="space-y-1.5" ref={branchBoxRef}>
             <div className="flex items-center justify-between">
               <label
-                className="font-medium"
+                className="text-[13px] font-medium"
                 style={{ color: "var(--collie-text-secondary)" }}
               >
-                基准分支（母分支）
+                基准分支
               </label>
-              <span
-                className="text-[11px]"
-                style={{ color: "var(--collie-text-muted)" }}
-              >
+              <span className="collie-mono-meta">
                 {inspectingGit
-                  ? "正在读取分支..."
+                  ? "读取中"
                   : gitStatus?.isGitRepo
-                  ? `已读取 ${branches.length} 个分支`
+                  ? `${branches.length} 个分支`
                   : "可手动输入"}
               </span>
             </div>
@@ -380,26 +362,26 @@ export function LaunchModal() {
               <button
                 type="button"
                 onClick={() => setBranchDropdownOpen((v) => !v)}
-                className="glass-input w-full h-9 px-2.5 rounded-xl flex items-center justify-between gap-2 text-left font-mono text-xs"
+                className="glass-input w-full h-10 px-3 rounded-xl flex items-center justify-between gap-2 text-left font-mono text-[13px]"
               >
-                <span className="inline-flex items-center gap-1.5 truncate">
-                  <GitBranch className="w-3.5 h-3.5 shrink-0 opacity-70" />
+                <span className="inline-flex items-center gap-2 truncate">
+                  <GitBranch className="w-4 h-4 shrink-0 opacity-60" strokeWidth={1.6} />
                   <span className="truncate">{baseBranch}</span>
                 </span>
-                <ChevronDown className="w-3.5 h-3.5 shrink-0 opacity-70" />
+                <ChevronDown className="w-4 h-4 shrink-0 opacity-60" strokeWidth={1.6} />
               </button>
 
               {branchDropdownOpen && (
-                <div className="glass-popover absolute left-0 right-0 top-10 rounded-xl p-2 z-30 space-y-1.5">
+                <div className="glass-popover absolute left-0 right-0 top-11 rounded-xl p-2 z-30 space-y-2">
                   <div className="relative">
-                    <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 opacity-60" />
+                    <Search className="w-4 h-4 absolute left-2.5 top-2.5 opacity-50" strokeWidth={1.6} />
                     <input
                       type="text"
                       value={branchSearch}
                       onChange={(e) => setBranchSearch(e.target.value)}
-                      placeholder="搜索本地/远端分支，或直接输入分支名..."
+                      placeholder="搜索或输入分支名"
                       autoFocus
-                      className="glass-input w-full h-8 pl-8 pr-2.5 rounded-lg text-xs font-mono"
+                      className="glass-input w-full h-9 pl-9 pr-3 rounded-lg text-[13px] font-mono"
                     />
                   </div>
                   <div className="max-h-44 overflow-y-auto collie-scroll space-y-0.5">
@@ -411,7 +393,7 @@ export function LaunchModal() {
                           setBaseBranch(br.name);
                           setBranchDropdownOpen(false);
                         }}
-                        className="w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between text-left font-mono text-xs transition-colors"
+                        className="w-full px-3 py-2 rounded-lg flex items-center justify-between text-left font-mono text-[12.5px] transition-colors"
                         style={{
                           background:
                             baseBranch === br.name
@@ -424,10 +406,7 @@ export function LaunchModal() {
                         }}
                       >
                         <span className="truncate">{br.name}</span>
-                        <span
-                          className="font-sans text-[10px] shrink-0"
-                          style={{ color: "var(--collie-text-muted)" }}
-                        >
+                        <span className="collie-mono-meta font-sans shrink-0">
                           {br.isCurrent
                             ? "当前"
                             : br.isRemote
@@ -446,10 +425,10 @@ export function LaunchModal() {
                             setBaseBranch(branchSearch.trim());
                             setBranchDropdownOpen(false);
                           }}
-                          className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs"
+                          className="w-full px-3 py-2 rounded-lg text-left text-[13px]"
                           style={{ color: "var(--collie-accent-text)" }}
                         >
-                          使用自定义基准分支：{branchSearch.trim()}
+                          使用：{branchSearch.trim()}
                         </button>
                       )}
                   </div>
@@ -457,21 +436,21 @@ export function LaunchModal() {
               )}
             </div>
 
-            <label className="inline-flex items-center gap-2 pt-1 cursor-pointer select-none">
+            <label className="inline-flex items-center gap-2 pt-1 text-[13px] cursor-pointer select-none" style={{ color: "var(--collie-text-secondary)" }}>
               <input
                 type="checkbox"
                 checked={fetchFirst}
                 onChange={(e) => setFetchFirst(e.target.checked)}
                 className="rounded accent-[var(--collie-accent)]"
               />
-              <span>切分支前先 git fetch origin 拉取最新代码</span>
+              <span>切分支前执行 git fetch origin</span>
             </label>
           </div>
 
           {/* New Branch Name */}
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             <label
-              className="block font-medium"
+              className="block text-[13px] font-medium"
               style={{ color: "var(--collie-text-secondary)" }}
             >
               新分支名
@@ -480,23 +459,23 @@ export function LaunchModal() {
               type="text"
               value={newBranch}
               onChange={(e) => setNewBranch(e.target.value)}
-              className="glass-input w-full h-9 px-2.5 rounded-xl font-mono text-xs"
+              className="glass-input w-full h-10 px-3 rounded-xl font-mono text-[13px]"
             />
           </div>
 
           {/* Workspace Mode */}
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             <label
-              className="block font-medium"
+              className="block text-[13px] font-medium"
               style={{ color: "var(--collie-text-secondary)" }}
             >
-              工作区模式
+              工作区
             </label>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-3">
               <button
                 type="button"
                 onClick={() => setWorkspaceMode("worktree")}
-                className="p-2.5 rounded-xl border text-left transition-colors"
+                className="p-3.5 rounded-xl border text-left transition-colors"
                 style={{
                   background:
                     workspaceMode === "worktree"
@@ -505,21 +484,21 @@ export function LaunchModal() {
                   borderColor:
                     workspaceMode === "worktree"
                       ? "var(--collie-accent)"
-                      : "var(--collie-border)",
+                      : "transparent",
                 }}
               >
-                <div className="font-medium">独立 Worktree（推荐）</div>
+                <div className="font-medium text-[13.5px]">独立 Worktree</div>
                 <div
-                  className="text-[11px] mt-0.5"
+                  className="text-[12px] mt-0.5"
                   style={{ color: "var(--collie-text-muted)" }}
                 >
-                  多任务并行隔离，不碰主目录
+                  并行隔离，不碰主目录
                 </div>
               </button>
               <button
                 type="button"
                 onClick={() => setWorkspaceMode("current")}
-                className="p-2.5 rounded-xl border text-left transition-colors"
+                className="p-3.5 rounded-xl border text-left transition-colors"
                 style={{
                   background:
                     workspaceMode === "current"
@@ -528,76 +507,75 @@ export function LaunchModal() {
                   borderColor:
                     workspaceMode === "current"
                       ? "var(--collie-accent)"
-                      : "var(--collie-border)",
+                      : "transparent",
                 }}
               >
-                <div className="font-medium">当前目录切分支</div>
+                <div className="font-medium text-[13.5px]">当前目录切分支</div>
                 <div
-                  className="text-[11px] mt-0.5"
+                  className="text-[12px] mt-0.5"
                   style={{ color: "var(--collie-text-muted)" }}
                 >
-                  直接在主工作区切换分支
+                  直接在主工作区切换
                 </div>
               </button>
             </div>
 
             {showDirtyWarning && (
               <div
-                className="rounded-xl p-2.5 border flex items-start gap-2"
+                className="rounded-xl p-3 flex items-start gap-2.5 text-[13px]"
                 style={{
                   background: "var(--collie-danger-soft)",
-                  borderColor: "rgba(220, 38, 38, 0.3)",
                   color: "var(--collie-danger)",
                 }}
               >
-                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.6} />
                 <span>
-                  当前主目录存在未提交改动（working tree dirty），直接切分支可能失败或污染改动，建议改用「独立 Worktree」。
+                  主目录有未提交改动，建议使用独立 Worktree 避免冲突。
                 </span>
               </div>
             )}
           </div>
 
           {/* Optional User Note */}
-          <div className="space-y-1">
+          <div className="space-y-1.5">
             <label
-              className="block font-medium"
+              className="block text-[13px] font-medium"
               style={{ color: "var(--collie-text-secondary)" }}
             >
-              补充指令（可选）
+              补充说明（可选）
             </label>
             <input
               type="text"
               value={userNote}
               onChange={(e) => setUserNote(e.target.value)}
-              placeholder="例如：先核查缓存 key 逻辑并补单测，再给改动方案"
-              className="glass-input w-full h-9 px-2.5 rounded-xl text-xs"
+              placeholder="输入额外要求或排查重点"
+              className="glass-input w-full h-10 px-3 rounded-xl text-[13.5px]"
             />
           </div>
 
           {/* Auto move to in-progress */}
           {inProgressList && currentList?.id !== inProgressList.id && (
-            <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+            <label className="inline-flex items-center gap-2 text-[13px] cursor-pointer select-none" style={{ color: "var(--collie-text-secondary)" }}>
               <input
                 type="checkbox"
                 checked={autoMoveInProgress}
                 onChange={(e) => setAutoMoveInProgress(e.target.checked)}
                 className="rounded accent-[var(--collie-accent)]"
               />
-              <span>启动后自动移到「{inProgressList.title}」列</span>
+              <span>启动后移到「{inProgressList.title}」</span>
             </label>
           )}
         </div>
 
         {/* Footer */}
         <div
-          className="px-4 py-3 border-t flex items-center justify-end gap-2"
+          className="px-6 py-4 border-t flex items-center justify-end gap-2.5"
           style={{ borderColor: "var(--collie-border)" }}
         >
           <button
             type="button"
             onClick={closeLaunchModal}
-            className="glass-pill h-8 px-3.5 rounded-xl text-xs font-medium"
+            className="glass-pill h-9 px-4 rounded-xl text-[13.5px] font-medium"
           >
             取消
           </button>
@@ -605,10 +583,10 @@ export function LaunchModal() {
             type="button"
             disabled={submitting || missingRepoPath || !newBranch.trim()}
             onClick={() => void handleLaunch()}
-            className="glass-btn-primary h-8 px-4 rounded-xl text-xs font-medium inline-flex items-center gap-1.5"
+            className="glass-btn-primary h-9 px-5 rounded-xl text-[13.5px] font-medium inline-flex items-center gap-1.5"
           >
-            <Play className="w-3.5 h-3.5" strokeWidth={2} />
-            {submitting ? "正在启动..." : "立即启动"}
+            <Play className="w-3.5 h-3.5" strokeWidth={1.6} />
+            {submitting ? "启动中" : "立即启动"}
           </button>
         </div>
       </div>

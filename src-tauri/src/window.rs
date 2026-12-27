@@ -11,10 +11,10 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 pub const TRAY_ID: &str = "collie-tray";
 const MAIN_WINDOW_LABEL: &str = "main";
-const COMPACT_WIDTH: f64 = 440.0;
-const COMPACT_HEIGHT: f64 = 640.0;
-const EXPANDED_WIDTH: f64 = 1160.0;
-const EXPANDED_HEIGHT: f64 = 700.0;
+const COMPACT_WIDTH: f64 = 480.0;
+const COMPACT_HEIGHT: f64 = 680.0;
+const EXPANDED_WIDTH: f64 = 1180.0;
+const EXPANDED_HEIGHT: f64 = 740.0;
 const EDGE_MARGIN_LOGICAL: f64 = 12.0;
 
 pub fn setup_tray_and_window(app: &App, shortcut_str: &str) -> Result<()> {
@@ -90,16 +90,6 @@ pub fn setup_tray_and_window(app: &App, shortcut_str: &str) -> Result<()> {
     tray_builder.build(app)?;
 
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
-        #[cfg(target_os = "macos")]
-        {
-            let _ = window_vibrancy::apply_vibrancy(
-                &window,
-                window_vibrancy::NSVisualEffectMaterial::Popover,
-                Some(window_vibrancy::NSVisualEffectState::Active),
-                Some(16.0),
-            );
-        }
-
         position_for_current_mode(app.handle(), &window);
 
         let app_handle = app.handle().clone();

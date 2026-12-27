@@ -86,7 +86,7 @@ function ProxiedImage({
   if (failed) {
     return (
       <span
-        className="inline-block px-2 py-1 rounded-md text-xs border"
+        className="inline-block px-2.5 py-1.5 rounded-lg text-[12.5px] border"
         style={{
           borderColor: "var(--collie-border)",
           color: "var(--collie-text-muted)",
@@ -100,11 +100,8 @@ function ProxiedImage({
   if (!resolvedSrc) {
     return (
       <span
-        className="inline-block h-24 w-48 rounded-lg border"
-        style={{
-          background: "var(--collie-glass-subtle)",
-          borderColor: "var(--collie-border)",
-        }}
+        className="inline-block h-24 w-48 rounded-lg"
+        style={{ background: "var(--collie-glass-subtle)" }}
       />
     );
   }
@@ -194,7 +191,6 @@ export function DetailDrawer() {
     return findPrimaryListForIssue(activeBoard, issue);
   }, [issue, activeBoard]);
 
-  // Fetch notes & refresh T3 linked thread on selection change
   useEffect(() => {
     if (!selectedItem) return;
     let cancelled = false;
@@ -364,97 +360,92 @@ export function DetailDrawer() {
   const drawerContent = (
     <aside
       className={`h-full flex flex-col border-l select-text ${
-        isDocked ? "w-[440px] shrink-0 glass-panel" : "w-[460px] max-w-[92vw] glass-popover"
+        isDocked ? "w-[460px] shrink-0" : "w-[480px] max-w-[92vw]"
       }`}
-      style={{ borderColor: "var(--collie-border)" }}
+      style={{
+        background: "var(--collie-shell-bg)",
+        borderColor: "var(--collie-border)",
+        boxShadow: isDocked ? "none" : "var(--collie-shadow-lg)",
+      }}
     >
       {/* Header */}
       <div
-        className="px-4 py-3 border-b flex items-start justify-between gap-2 shrink-0"
+        className="px-6 py-5 border-b flex items-start justify-between gap-3 shrink-0"
         style={{ borderColor: "var(--collie-border)" }}
       >
-        <div className="min-w-0">
-          <div className="flex items-center gap-1.5 text-[11px]">
-            <span
-              className="font-medium truncate"
-              style={{ color: "var(--collie-accent-text)" }}
-            >
+        <div className="min-w-0 space-y-1.5">
+          <div className="flex items-center gap-2 collie-mono-meta">
+            <span className="truncate font-sans text-[12px] font-medium" style={{ color: "var(--collie-text-secondary)" }}>
               {project?.name ?? target?.projectName ?? ""}
             </span>
-            <span
-              className="font-mono tabular-nums font-medium"
-              style={{ color: "var(--collie-text-muted)" }}
-            >
+            <span>·</span>
+            <span>
               {selectedItem.kind === "mr" ? "!" : "#"}
               {selectedItem.iid}
             </span>
             {target && (
-              <span
-                className="px-1.5 py-0.5 rounded text-[10px]"
-                style={{
-                  background:
-                    target.state === "closed"
-                      ? "var(--collie-success-soft)"
-                      : "var(--collie-glass-subtle)",
-                  color:
-                    target.state === "closed"
-                      ? "var(--collie-success)"
-                      : "var(--collie-text-secondary)",
-                }}
-              >
-                {target.state}
-              </span>
+              <>
+                <span>·</span>
+                <span
+                  style={{
+                    color:
+                      target.state === "closed"
+                        ? "var(--collie-success)"
+                        : "var(--collie-text-muted)",
+                  }}
+                >
+                  {target.state}
+                </span>
+              </>
             )}
           </div>
-          <h2 className="text-[14px] font-semibold leading-snug mt-1">
-            {target?.title ?? "加载详情中..."}
+          <h2 className="text-[16px] font-semibold leading-[1.45] tracking-[-0.01em]">
+            {target?.title ?? "正在加载详情"}
           </h2>
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-0.5 shrink-0">
           {target?.webUrl && (
             <button
               type="button"
               onClick={() => void api.openExternalUrl(target.webUrl)}
-              className="glass-pill w-7 h-7 rounded-lg flex items-center justify-center"
+              className="collie-ghost w-8 h-8 rounded-lg flex items-center justify-center"
               title="在浏览器打开原文"
+              aria-label="在浏览器打开原文"
             >
-              <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.75} />
+              <ExternalLink className="w-4 h-4" strokeWidth={1.6} />
             </button>
           )}
           <button
             type="button"
             onClick={closeDetail}
-            className="glass-pill w-7 h-7 rounded-lg flex items-center justify-center"
-            title="关闭抽屉 (Esc)"
+            className="collie-ghost w-8 h-8 rounded-lg flex items-center justify-center"
+            title="关闭 (Esc)"
+            aria-label="关闭"
           >
-            <X className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <X className="w-4 h-4" strokeWidth={1.6} />
           </button>
         </div>
       </div>
 
       {/* Scrollable Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto collie-scroll p-4 space-y-4">
+      <div className="flex-1 min-h-0 overflow-y-auto collie-scroll px-6 py-5 space-y-6">
         {!target ? (
           <div
-            className="py-12 text-center text-xs"
+            className="py-14 text-center text-[13.5px]"
             style={{ color: "var(--collie-text-muted)" }}
           >
-            正在同步详情数据...
+            正在同步详情
           </div>
         ) : (
           <>
-            {/* Metadata & Actions */}
+            {/* Open Metadata Block */}
             <div
-              className="rounded-xl p-3 border space-y-2.5 text-xs"
-              style={{
-                background: "var(--collie-glass-subtle)",
-                borderColor: "var(--collie-border)",
-              }}
+              className="pb-5 border-b space-y-3.5 text-[13.5px]"
+              style={{ borderColor: "var(--collie-border)" }}
             >
-              {/* Labels */}
               {target.labels.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1">
+                <div className="flex flex-wrap items-center gap-1.5">
                   {mr &&
                     getEffectiveMrReviewLabels(mr, project).map((lbl) => (
                       <LabelChip key={`rev-${lbl.name}`} label={lbl} />
@@ -473,65 +464,55 @@ export function DetailDrawer() {
                 </div>
               )}
 
-              {/* Meta grid */}
               <div
-                className="grid grid-cols-2 gap-2 text-[11.5px]"
+                className="grid grid-cols-2 gap-3 text-[13px]"
                 style={{ color: "var(--collie-text-secondary)" }}
               >
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <span style={{ color: "var(--collie-text-muted)" }}>指派：</span>
+                <div className="flex items-center gap-2 min-w-0">
+                  <span style={{ color: "var(--collie-text-muted)" }}>指派</span>
                   {target.assignees.length > 0 ? (
-                    <span className="inline-flex items-center gap-1 truncate">
+                    <span className="inline-flex items-center gap-1.5 truncate">
                       <UserAvatar user={target.assignees[0]} size="xs" />
                       <span className="truncate">
                         {target.assignees.map((a) => a.name).join("、")}
                       </span>
                     </span>
                   ) : (
-                    <span>未指派</span>
+                    <span style={{ color: "var(--collie-text-muted)" }}>未指派</span>
                   )}
                 </div>
 
                 {issue && (
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span style={{ color: "var(--collie-text-muted)" }}>迭代：</span>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span style={{ color: "var(--collie-text-muted)" }}>迭代</span>
                     <span className="truncate">
-                      {issue.milestone?.title ?? "无 Milestone"}
+                      {issue.milestone?.title ?? "无"}
                     </span>
                   </div>
                 )}
 
                 {mr && (
-                  <div className="col-span-2 flex items-center gap-1.5 font-mono text-[11px]">
-                    <GitBranch className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{mr.sourceBranch}</span>
-                    <span>→</span>
-                    <span>{mr.targetBranch}</span>
+                  <div className="col-span-2 flex items-center gap-2 collie-mono-meta">
+                    <GitBranch className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
+                    <span className="truncate">
+                      {mr.sourceBranch} → {mr.targetBranch}
+                    </span>
                     {mr.hasConflicts && (
                       <span
-                        className="ml-auto inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-sans"
-                        style={{
-                          background: "var(--collie-danger-soft)",
-                          color: "var(--collie-danger)",
-                        }}
+                        className="ml-auto inline-flex items-center gap-1 font-sans text-[12px] font-medium"
+                        style={{ color: "var(--collie-danger)" }}
                       >
-                        <AlertTriangle className="w-3 h-3" />
-                        存在冲突
+                        <AlertTriangle className="w-3.5 h-3.5" strokeWidth={1.6} />
+                        冲突
                       </span>
                     )}
                   </div>
                 )}
               </div>
 
-              {/* Column quick move (Issue) */}
               {issue && activeBoard && !offline && (
-                <div className="flex items-center justify-between gap-2 pt-1 border-t" style={{ borderColor: "var(--collie-border)" }}>
-                  <span
-                    className="text-[11px]"
-                    style={{ color: "var(--collie-text-muted)" }}
-                  >
-                    看板列
-                  </span>
+                <div className="flex items-center justify-between gap-2 text-[13px]">
+                  <span style={{ color: "var(--collie-text-muted)" }}>看板列</span>
                   <select
                     value={currentBoardList?.id ?? ""}
                     onChange={(e) => {
@@ -545,7 +526,7 @@ export function DetailDrawer() {
                         );
                       }
                     }}
-                    className="glass-input h-6 px-2 rounded-md text-[11px]"
+                    className="glass-input h-8 px-2.5 rounded-lg text-[13px]"
                   >
                     {getVisibleBoardLists(activeBoard).map((list) => (
                       <option key={list.id} value={list.id}>
@@ -556,16 +537,12 @@ export function DetailDrawer() {
                 </div>
               )}
 
-              {/* Spent time + inline quick pills (Issue) */}
               {issue && (
-                <div
-                  className="pt-2 border-t flex flex-wrap items-center justify-between gap-2"
-                  style={{ borderColor: "var(--collie-border)" }}
-                >
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
                   <div className="flex items-center gap-1.5">
                     <Clock
-                      className="w-3.5 h-3.5"
-                      strokeWidth={1.75}
+                      className="w-4 h-4"
+                      strokeWidth={1.6}
                       style={{
                         color:
                           issue.timeStats.totalTimeSpent === 0
@@ -573,10 +550,8 @@ export function DetailDrawer() {
                             : "var(--collie-text-muted)",
                       }}
                     />
-                    <span style={{ color: "var(--collie-text-muted)" }}>
-                      已记工时：
-                    </span>
-                    <span className="tabular-nums font-medium">
+                    <span style={{ color: "var(--collie-text-muted)" }}>工时</span>
+                    <span className="collie-mono-meta" style={{ color: "var(--collie-text-primary)", fontWeight: 500 }}>
                       {issue.timeStats.humanTotalTimeSpent ||
                         formatDurationSeconds(issue.timeStats.totalTimeSpent)}
                     </span>
@@ -588,7 +563,8 @@ export function DetailDrawer() {
                         type="button"
                         disabled={offline || loggingDuration !== null}
                         onClick={() => void handleQuickLogTime(dur)}
-                        className="glass-pill h-6 px-1.5 rounded-md text-[11px] tabular-nums"
+                        className="collie-ghost h-7 px-2 rounded-lg collie-mono-meta"
+                        style={{ color: "var(--collie-text-secondary)" }}
                       >
                         +{dur}
                       </button>
@@ -598,24 +574,21 @@ export function DetailDrawer() {
               )}
             </div>
 
-            {/* T3 Code L2 Linked Thread Section (Issues) */}
+            {/* T3 Code Linked Thread */}
             {issue && (
               <div
-                className="rounded-xl p-3 border space-y-2.5"
-                style={{
-                  background: "var(--collie-glass-bg)",
-                  borderColor: "var(--collie-border)",
-                }}
+                className="rounded-xl p-4 space-y-3"
+                style={{ background: "var(--collie-glass-subtle)" }}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-2">
                     <Bot
                       className="w-4 h-4"
-                      strokeWidth={1.75}
+                      strokeWidth={1.6}
                       style={{ color: "var(--collie-accent)" }}
                     />
-                    <span className="text-xs font-semibold">
-                      T3 Code 关联会话
+                    <span className="text-[13.5px] font-semibold">
+                      T3 Code 会话
                     </span>
                     {issue.linkedThread && (
                       <ThreadStatusBadge thread={issue.linkedThread} compact />
@@ -626,11 +599,12 @@ export function DetailDrawer() {
                       type="button"
                       onClick={() => void handleRefreshThread()}
                       disabled={refreshingThread}
-                      className="glass-pill w-6 h-6 rounded-md flex items-center justify-center"
+                      className="collie-ghost w-7 h-7 rounded-lg flex items-center justify-center"
                       title="刷新会话状态"
                     >
                       <RefreshCw
-                        className={`w-3 h-3 ${refreshingThread ? "animate-spin" : ""}`}
+                        className={`w-3.5 h-3.5 ${refreshingThread ? "animate-spin" : ""}`}
+                        strokeWidth={1.6}
                       />
                     </button>
                   )}
@@ -638,32 +612,25 @@ export function DetailDrawer() {
 
                 {issue.linkedThread ? (
                   <>
-                    <div
-                      className="text-[11px] font-mono flex flex-wrap items-center gap-2"
-                      style={{ color: "var(--collie-text-secondary)" }}
-                    >
+                    <div className="collie-mono-meta flex flex-wrap items-center gap-2">
                       {issue.linkedThread.branchName && (
                         <span className="inline-flex items-center gap-1">
-                          <GitBranch className="w-3 h-3" />
+                          <GitBranch className="w-3.5 h-3.5" strokeWidth={1.6} />
                           {issue.linkedThread.branchName}
                         </span>
                       )}
                       {issue.linkedThread.updatedAt && (
-                        <span
-                          className="font-sans"
-                          style={{ color: "var(--collie-text-muted)" }}
-                        >
-                          更新于 {formatRelativeTime(issue.linkedThread.updatedAt)}
+                        <span>
+                          · {formatRelativeTime(issue.linkedThread.updatedAt)}
                         </span>
                       )}
                     </div>
 
                     {issue.linkedThread.lastReply && (
                       <div
-                        className="rounded-lg p-2.5 text-xs leading-relaxed border"
+                        className="rounded-lg p-3 text-[13.5px] leading-[1.6]"
                         style={{
-                          background: "var(--collie-glass-subtle)",
-                          borderColor: "var(--collie-border)",
+                          background: "var(--collie-glass-strong)",
                           color: "var(--collie-text-secondary)",
                         }}
                       >
@@ -671,8 +638,7 @@ export function DetailDrawer() {
                       </div>
                     )}
 
-                    {/* Quick follow-up input */}
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-2">
                       <input
                         type="text"
                         value={followupText}
@@ -683,22 +649,21 @@ export function DetailDrawer() {
                             void handleSendFollowup();
                           }
                         }}
-                        placeholder="直接向关联 T3 会话发续聊指令..."
-                        className="glass-input flex-1 h-8 px-2.5 rounded-lg text-xs"
+                        placeholder="向关联会话发续聊指令"
+                        className="glass-input flex-1 h-9 px-3 rounded-lg text-[13.5px]"
                       />
                       <button
                         type="button"
                         disabled={!followupText.trim() || sendingFollowup}
                         onClick={() => void handleSendFollowup()}
-                        className="glass-btn-primary h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1"
+                        className="glass-btn-primary h-9 px-3 rounded-lg text-[13px] font-medium inline-flex items-center gap-1.5"
                       >
-                        <Send className="w-3 h-3" />
+                        <Send className="w-3.5 h-3.5" strokeWidth={1.6} />
                         续聊
                       </button>
                     </div>
 
-                    {/* Continue Session + Dropdown New Session + Worktree Cleanup */}
-                    <div className="flex items-center gap-1.5 pt-0.5">
+                    <div className="flex items-center gap-2 pt-0.5">
                       <button
                         type="button"
                         onClick={() =>
@@ -706,23 +671,23 @@ export function DetailDrawer() {
                             .openInT3Code(issue.linkedThread!.repoPath)
                             .then(() => showToast("已在 T3 Code 中打开", "info"))
                         }
-                        className="glass-btn-primary flex-1 h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center justify-center gap-1.5"
+                        className="glass-btn-primary flex-1 h-9 px-3 rounded-lg text-[13.5px] font-medium inline-flex items-center justify-center gap-1.5"
                       >
-                        <Play className="w-3 h-3" strokeWidth={2} />
-                        继续会话（打开 T3 Code）
+                        <Play className="w-3.5 h-3.5" strokeWidth={1.6} />
+                        打开 T3 Code
                       </button>
 
                       <div className="relative" ref={threadMenuRef}>
                         <button
                           type="button"
                           onClick={() => setThreadMenuOpen((v) => !v)}
-                          className="glass-pill h-8 px-2 rounded-lg inline-flex items-center justify-center"
+                          className="glass-pill h-9 px-2.5 rounded-lg inline-flex items-center justify-center"
                           title="更多会话操作"
                         >
-                          <ChevronDown className="w-3.5 h-3.5" />
+                          <ChevronDown className="w-4 h-4" strokeWidth={1.6} />
                         </button>
                         {threadMenuOpen && (
-                          <div className="glass-popover absolute right-0 top-9 w-36 rounded-xl p-1 z-30">
+                          <div className="glass-popover absolute right-0 top-10 w-36 rounded-xl p-1.5 z-30">
                             <button
                               type="button"
                               onClick={() => {
@@ -734,9 +699,10 @@ export function DetailDrawer() {
                                   fromListId: currentBoardList?.id,
                                 });
                               }}
-                              className="w-full px-2.5 py-1.5 rounded-lg text-xs text-left flex items-center gap-1.5 transition-colors hover:bg-black/5 dark:hover:bg-white/5"
+                              className="collie-ghost w-full px-2.5 py-2 rounded-lg text-[13px] text-left flex items-center gap-1.5"
+                              style={{ color: "var(--collie-text-primary)" }}
                             >
-                              <Plus className="w-3.5 h-3.5" />
+                              <Plus className="w-3.5 h-3.5" strokeWidth={1.6} />
                               新建会话
                             </button>
                           </div>
@@ -750,23 +716,23 @@ export function DetailDrawer() {
                             type="button"
                             disabled={cleaningWorktree}
                             onClick={() => void handleCleanupWorktree()}
-                            className="glass-pill h-8 px-2.5 rounded-lg text-xs inline-flex items-center gap-1"
+                            className="glass-pill h-9 px-3 rounded-lg text-[13px] inline-flex items-center gap-1.5"
                             style={{ color: "var(--collie-danger)" }}
                             title={issue.linkedThread.worktreePath}
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            清理 Worktree
+                            <Trash2 className="w-3.5 h-3.5" strokeWidth={1.6} />
+                            清理
                           </button>
                         )}
                     </div>
                   </>
                 ) : (
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-3">
                     <span
-                      className="text-xs"
-                      style={{ color: "var(--collie-text-muted)" }}
+                      className="text-[13px]"
+                      style={{ color: "var(--collie-text-secondary)" }}
                     >
-                      尚未关联编码会话，点击一键切分支并启动
+                      尚未关联会话
                     </span>
                     <button
                       type="button"
@@ -778,9 +744,9 @@ export function DetailDrawer() {
                           fromListId: currentBoardList?.id,
                         })
                       }
-                      className="glass-btn-primary h-8 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 shrink-0"
+                      className="glass-btn-primary h-8 px-3.5 rounded-lg text-[13px] font-medium inline-flex items-center gap-1.5 shrink-0"
                     >
-                      <Play className="w-3 h-3" strokeWidth={2} />
+                      <Play className="w-3.5 h-3.5" strokeWidth={1.6} />
                       去处理
                     </button>
                   </div>
@@ -789,12 +755,12 @@ export function DetailDrawer() {
             )}
 
             {/* Description Markdown */}
-            <div className="space-y-1.5">
+            <div className="space-y-2">
               <h3
-                className="text-xs font-semibold"
+                className="text-[13.5px] font-semibold"
                 style={{ color: "var(--collie-text-secondary)" }}
               >
-                需求与说明
+                需求说明
               </h3>
               {target.description?.trim() ? (
                 <div className="collie-markdown">
@@ -807,48 +773,56 @@ export function DetailDrawer() {
                 </div>
               ) : (
                 <p
-                  className="text-xs"
+                  className="text-[13.5px]"
                   style={{ color: "var(--collie-text-muted)" }}
                 >
-                  暂无描述内容
+                  暂无描述
                 </p>
               )}
             </div>
 
             {/* Comments Timeline */}
             <div
-              className="space-y-2.5 pt-3 border-t"
+              className="space-y-3 pt-5 border-t"
               style={{ borderColor: "var(--collie-border)" }}
             >
-              <h3
-                className="text-xs font-semibold"
-                style={{ color: "var(--collie-text-secondary)" }}
-              >
-                评论时间线（{notes.filter((n) => !n.system).length}）
-              </h3>
+              <div className="flex items-baseline gap-2">
+                <h3
+                  className="text-[13.5px] font-semibold"
+                  style={{ color: "var(--collie-text-secondary)" }}
+                >
+                  评论
+                </h3>
+                <span className="collie-mono-meta">
+                  {notes.filter((n) => !n.system).length}
+                </span>
+              </div>
 
               {loadingNotes ? (
                 <div
-                  className="py-4 text-center text-xs"
+                  className="py-5 text-center text-[13.5px]"
                   style={{ color: "var(--collie-text-muted)" }}
                 >
-                  正在加载评论...
+                  正在加载评论
                 </div>
               ) : notes.length === 0 ? (
                 <div
-                  className="py-4 text-center text-xs"
+                  className="py-5 text-center text-[13.5px]"
                   style={{ color: "var(--collie-text-muted)" }}
                 >
-                  暂无评论记录
+                  暂无评论
                 </div>
               ) : (
-                <div className="space-y-2">
+                <div
+                  className="divide-y"
+                  style={{ borderColor: "var(--collie-border)" }}
+                >
                   {notes.map((note) =>
                     note.system ? (
                       <div
                         key={note.id}
-                        className="text-[11px] px-2 py-1"
-                        style={{ color: "var(--collie-text-muted)" }}
+                        className="py-2.5 collie-mono-meta"
+                        style={{ borderColor: "var(--collie-border)" }}
                       >
                         {note.author?.name ?? "系统"} {note.body} ·{" "}
                         {formatRelativeTime(note.createdAt)}
@@ -856,22 +830,19 @@ export function DetailDrawer() {
                     ) : (
                       <div
                         key={note.id}
-                        className="rounded-xl p-2.5 border space-y-1"
-                        style={{
-                          background: "var(--collie-glass-subtle)",
-                          borderColor: "var(--collie-border)",
-                        }}
+                        className="py-4 space-y-2"
+                        style={{ borderColor: "var(--collie-border)" }}
                       >
-                        <div className="flex items-center justify-between text-[11px]">
-                          <span className="inline-flex items-center gap-1.5 font-medium">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-2 text-[13px] font-medium">
                             <UserAvatar user={note.author} size="xs" />
                             {note.author?.name ?? "未知用户"}
                           </span>
-                          <span style={{ color: "var(--collie-text-muted)" }}>
+                          <span className="collie-mono-meta">
                             {formatRelativeTime(note.createdAt)}
                           </span>
                         </div>
-                        <div className="collie-markdown text-xs">
+                        <div className="collie-markdown">
                           <ReactMarkdown
                             remarkPlugins={[remarkGfm]}
                             components={markdownComponents}
@@ -892,10 +863,10 @@ export function DetailDrawer() {
       {/* Bottom Reply Footer */}
       {target && (
         <div
-          className="p-3 border-t space-y-2 shrink-0"
+          className="px-6 py-4 border-t space-y-3 shrink-0"
           style={{
             borderColor: "var(--collie-border)",
-            background: "var(--collie-glass-bg)",
+            background: "var(--collie-shell-bg)",
           }}
         >
           <textarea
@@ -909,34 +880,30 @@ export function DetailDrawer() {
             }}
             rows={2}
             disabled={offline}
-            placeholder={
-              offline
-                ? "当前源暂不可用，无法发送评论"
-                : "输入回复内容，⌘+Enter 快速发送..."
-            }
-            className="glass-input w-full rounded-xl px-3 py-2 text-xs resize-none"
+            placeholder={offline ? "当前源暂不可用" : "回复评论（⌘+Enter 发送）"}
+            className="glass-input w-full rounded-xl px-3.5 py-2.5 text-[13.5px] leading-[1.55] resize-none"
           />
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1">
               {todoId && project && (
                 <button
                   type="button"
                   disabled={offline}
                   onClick={() => void markTodoDone(project.accountId, todoId)}
-                  className="glass-pill h-7 px-2.5 rounded-lg text-xs inline-flex items-center gap-1"
+                  className="collie-ghost h-8 px-2.5 rounded-lg text-[13px] font-medium inline-flex items-center gap-1"
                   style={{ color: "var(--collie-danger)" }}
                 >
-                  <AtSign className="w-3 h-3" />
+                  <AtSign className="w-3.5 h-3.5" strokeWidth={1.6} />
                   消除 @我
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => void api.openExternalUrl(target.webUrl)}
-                className="glass-pill h-7 px-2.5 rounded-lg text-xs inline-flex items-center gap-1"
+                className="collie-ghost h-8 px-2.5 rounded-lg text-[13px] inline-flex items-center gap-1"
               >
-                <ExternalLink className="w-3 h-3" />
-                浏览器打开原文
+                <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.6} />
+                原文
               </button>
             </div>
 
@@ -944,10 +911,10 @@ export function DetailDrawer() {
               type="button"
               disabled={offline || !replyText.trim() || submittingReply}
               onClick={() => void handleSubmitReply()}
-              className="glass-btn-primary h-7 px-3 rounded-lg text-xs font-medium inline-flex items-center gap-1"
+              className="glass-btn-primary h-8 px-4 rounded-lg text-[13.5px] font-medium inline-flex items-center gap-1.5"
             >
-              <Check className="w-3.5 h-3.5" />
-              {submittingReply ? "发送中..." : "回复"}
+              <Check className="w-4 h-4" strokeWidth={1.6} />
+              {submittingReply ? "发送中" : "回复"}
             </button>
           </div>
         </div>

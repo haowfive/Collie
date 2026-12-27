@@ -1,24 +1,19 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
-  AtSign,
   Check,
   ChevronDown,
   ChevronRight,
   ChevronUp,
   Clock,
-  Columns3,
   FileText,
-  GitPullRequest,
   Maximize2,
-  Play,
   RefreshCw,
   Settings,
-  Sparkles,
   WifiOff,
-  Zap,
 } from "lucide-react";
 import { useCollieStore } from "../stores/useCollieStore";
+import type { IssueItem, LabelInfo } from "../types/collie";
 import {
   classifyIssuesIntoLists,
   formatRelativeTime,
@@ -29,6 +24,67 @@ import {
 import { CollieMark, LabelChip, ThreadStatusBadge } from "./CollieMark";
 
 type CompactTab = "board" | "mentions" | "mrs";
+
+function buildQuietRowMeta(issue: IssueItem, visibleLabels: LabelInfo[]): ReactNode[] {
+  const signals: ReactNode[] = [];
+
+  if (issue.hasMentionForMe) {
+    signals.push(
+      <span
+        key="mention"
+        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11.5px] font-medium leading-none"
+        style={{
+          background: "var(--collie-danger-soft)",
+          color: "var(--collie-danger)",
+        }}
+      >
+        <span
+          className="w-1.5 h-1.5 rounded-full"
+          style={{ background: "var(--collie-danger)" }}
+        />
+        @我
+      </span>
+    );
+  }
+
+  if (signals.length < 2 && isMissingActualTime(issue)) {
+    signals.push(
+      <span
+        key="missing-time"
+        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11.5px] font-medium leading-none"
+        style={{
+          background: "var(--collie-warning-soft)",
+          color: "var(--collie-warning)",
+        }}
+      >
+        <span
+          className="w-1.5 h-1.5 rounded-full"
+          style={{ background: "var(--collie-warning)" }}
+        />
+        缺工时
+      </span>
+    );
+  }
+
+  if (signals.length < 2 && issue.linkedThread) {
+    const badge = <ThreadStatusBadge key="thread" thread={issue.linkedThread} compact />;
+    if (
+      issue.linkedThread.waitingForInput ||
+      issue.linkedThread.status === "waiting" ||
+      issue.linkedThread.status === "running" ||
+      issue.linkedThread.status === "completed"
+    ) {
+      signals.push(badge);
+    }
+  }
+
+  for (const lb of visibleLabels) {
+    if (signals.length >= 2) break;
+    signals.push(<LabelChip key={`lb-${lb.name}`} label={lb} compact />);
+  }
+
+  return signals;
+}
 
 export function CompactPopover() {
   const settings = useCollieStore((s) => s.settings);
@@ -59,6 +115,17 @@ export function CompactPopover() {
   const [collapsedLanes, setCollapsedLanes] = useState<Record<string, boolean>>(
     {}
   );
+  const pickerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onOutside = (e: MouseEvent) => {
+      if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) {
+        setProjectPickerOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onOutside);
+    return () => document.removeEventListener("mousedown", onOutside);
+  }, []);
 
   const enabledProjects = useMemo(
     () => (settings?.projects ?? []).filter((p) => p.enabled),
@@ -133,8 +200,8 @@ export function CompactPopover() {
         return [
           {
             id: "all-open",
-            title: "未关闭 Issue",
-            color: "#3b82f6",
+            title: "未关闭",
+            color: "#4f46e5",
             items: filteredIssues
               .filter((i) => i.state === "opened")
               .map((issue) => ({ issue, visibleLabels: issue.labels })),
@@ -154,7 +221,6 @@ export function CompactPopover() {
         }));
     }
 
-    // Overview compact view: group by project
     return enabledProjects.map((proj) => {
       const snap = snapshots[proj.id];
       const acc = accountsById.get(proj.accountId);
@@ -168,8 +234,8 @@ export function CompactPopover() {
         .map((issue) => ({ issue, visibleLabels: issue.labels }));
       return {
         id: proj.id,
-        title: `${proj.name}${proj.role === "manager" ? " · 管理" : ""}`,
-        color: proj.role === "manager" ? "#2563eb" : "#10b981",
+        title: proj.name,
+        color: proj.role === "manager" ? "#4f46e5" : "#15803d",
         items,
       };
     });
@@ -207,219 +273,209 @@ export function CompactPopover() {
     !settings?.demoMode && (settings?.accounts.length ?? 0) === 0;
 
   return (
-    <div className="h-full w-full flex flex-col overflow-hidden">
-      {/* Compact Header (Magpie-style menu bar popover top) */}
+    <div
+      className="h-full w-full flex flex-col overflow-hidden"
+      style={{ background: "var(--collie-shell-bg)" }}
+    >
+      {/* Quiet Borderless Header */}
       <header
         data-tauri-drag-region
-        className="h-11 px-3 flex items-center justify-between gap-2 border-b shrink-0 relative z-30"
-        style={{
-          borderColor: "var(--collie-border)",
-          background: "var(--collie-glass-bg)",
-        }}
+        className="h-14 px-5 flex items-center justify-between gap-2 border-b shrink-0 relative z-30"
+        style={{ borderColor: "var(--collie-border)" }}
       >
-        <div className="flex items-center gap-1.5 min-w-0 relative">
+        <div className="flex items-center gap-2 min-w-0 relative" ref={pickerRef}>
           <span
-            className="w-6 h-6 rounded-lg flex items-center justify-center shrink-0"
-            style={{
-              background: "var(--collie-glass-strong)",
-              border: "1px solid var(--collie-border-strong)",
-            }}
+            className="flex items-center justify-center shrink-0"
+            style={{ color: "var(--collie-text-primary)" }}
             data-tauri-drag-region
           >
-            <CollieMark className="w-4 h-4" />
+            <CollieMark className="w-5 h-5" />
           </span>
 
           <button
             type="button"
             onClick={() => setProjectPickerOpen((v) => !v)}
-            className="glass-pill h-7 px-2 rounded-lg flex items-center gap-1 text-xs font-semibold min-w-0 max-w-[175px]"
+            className="collie-ghost h-8 px-2 rounded-lg flex items-center gap-1.5 text-[14px] font-semibold min-w-0 max-w-[220px]"
+            style={{ color: "var(--collie-text-primary)" }}
           >
-            {activeProject ? (
-              <span className="truncate">{activeProject.name}</span>
-            ) : (
-              <>
-                <Zap
-                  className="w-3 h-3 shrink-0"
-                  style={{ color: "var(--collie-accent)" }}
-                />
-                <span className="truncate">全项目总览</span>
-              </>
-            )}
-            <ChevronDown className="w-3 h-3 opacity-60 shrink-0" />
+            <span className="truncate">
+              {activeProject ? activeProject.name : "全项目总览"}
+            </span>
+            <ChevronDown
+              className="w-4 h-4 shrink-0"
+              strokeWidth={1.6}
+              style={{ color: "var(--collie-text-muted)" }}
+            />
           </button>
 
           {projectPickerOpen && (
-            <div className="absolute left-0 top-9 w-60 glass-popover rounded-xl p-1.5 z-50">
+            <div className="absolute left-0 top-10 w-64 glass-popover rounded-xl p-1.5 z-50">
               <button
                 type="button"
                 onClick={() => {
                   selectOverview();
                   setProjectPickerOpen(false);
                 }}
-                className="w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between text-xs hover:bg-black/5 dark:hover:bg-white/10"
+                className="w-full px-3 py-2 rounded-lg flex items-center justify-between text-[13.5px] transition-colors"
+                style={{
+                  background:
+                    activeView === "overview"
+                      ? "var(--collie-accent-soft)"
+                      : "transparent",
+                  color:
+                    activeView === "overview"
+                      ? "var(--collie-accent-text)"
+                      : "var(--collie-text-primary)",
+                }}
               >
-                <span className="flex items-center gap-1.5 font-medium">
-                  <Zap
-                    className="w-3.5 h-3.5"
-                    style={{ color: "var(--collie-accent)" }}
-                  />
-                  全项目总览
-                </span>
-                {activeView === "overview" && <Check className="w-3.5 h-3.5" />}
+                <span className="font-medium">全项目总览</span>
+                {activeView === "overview" && (
+                  <Check className="w-4 h-4" strokeWidth={1.6} />
+                )}
               </button>
               {enabledProjects.length > 0 && (
                 <div
-                  className="my-1 border-t"
+                  className="my-1.5 border-t"
                   style={{ borderColor: "var(--collie-border)" }}
                 />
               )}
-              {enabledProjects.map((proj) => {
-                const offline = offlineAccountIds.has(proj.accountId);
-                return (
-                  <button
-                    key={proj.id}
-                    type="button"
-                    onClick={() => {
-                      selectProject(proj.id, "board");
-                      setProjectPickerOpen(false);
-                    }}
-                    className="w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between text-xs hover:bg-black/5 dark:hover:bg-white/10"
-                  >
-                    <span className="truncate font-medium">{proj.name}</span>
-                    <span className="flex items-center gap-1 shrink-0">
-                      {offline && (
-                        <WifiOff
-                          className="w-3 h-3"
-                          style={{ color: "var(--collie-text-muted)" }}
-                        />
-                      )}
-                      <span
-                        className="px-1.5 py-0.5 rounded text-[10px]"
-                        style={{
-                          background: "var(--collie-glass-subtle)",
-                          color: "var(--collie-text-muted)",
-                        }}
-                      >
-                        {proj.role === "manager" ? "管理" : "参与"}
+              <div className="max-h-60 overflow-y-auto collie-scroll space-y-0.5">
+                {enabledProjects.map((proj) => {
+                  const offline = offlineAccountIds.has(proj.accountId);
+                  const selected =
+                    activeView === "project" && activeProjectId === proj.id;
+                  return (
+                    <button
+                      key={proj.id}
+                      type="button"
+                      onClick={() => {
+                        selectProject(proj.id, "board");
+                        setProjectPickerOpen(false);
+                      }}
+                      className="w-full px-3 py-2 rounded-lg flex items-center justify-between gap-2 text-[13.5px] transition-colors"
+                      style={{
+                        background: selected
+                          ? "var(--collie-accent-soft)"
+                          : "transparent",
+                        color: selected
+                          ? "var(--collie-accent-text)"
+                          : "var(--collie-text-primary)",
+                      }}
+                    >
+                      <span className="truncate font-medium">{proj.name}</span>
+                      <span className="flex items-center gap-1.5 shrink-0">
+                        {offline && (
+                          <WifiOff
+                            className="w-3.5 h-3.5"
+                            strokeWidth={1.6}
+                            style={{ color: "var(--collie-text-muted)" }}
+                          />
+                        )}
+                        <span className="collie-mono-meta">
+                          {proj.role === "manager" ? "管理" : "参与"}
+                        </span>
                       </span>
-                    </span>
-                  </button>
-                );
-              })}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-0.5 shrink-0">
           <button
             type="button"
             onClick={() => void syncActive(true)}
             disabled={syncing}
-            className="glass-pill w-7 h-7 rounded-lg flex items-center justify-center"
+            className="collie-ghost w-8 h-8 rounded-lg flex items-center justify-center"
             title="同步刷新 (⌘R)"
+            aria-label="同步刷新"
           >
             <RefreshCw
-              className={`w-3.5 h-3.5 ${syncing ? "animate-spin" : ""}`}
+              className={`w-4 h-4 ${syncing ? "animate-spin" : ""}`}
+              strokeWidth={1.6}
             />
           </button>
           <button
             type="button"
             onClick={() => void setWindowMode("expanded")}
-            className="glass-pill h-7 px-2 rounded-lg flex items-center gap-1 text-[11px] font-medium"
-            style={{
-              background: "var(--collie-accent-soft)",
-              color: "var(--collie-accent-text)",
-              borderColor: "var(--collie-accent)",
-            }}
-            title="展开为完整多列看板"
+            className="collie-ghost w-8 h-8 rounded-lg flex items-center justify-center"
+            title="展开完整看板"
+            aria-label="展开完整看板"
           >
-            <Maximize2 className="w-3 h-3" />
-            <span>大看板</span>
+            <Maximize2 className="w-4 h-4" strokeWidth={1.6} />
           </button>
           <button
             type="button"
             onClick={() => setShowSettings(true)}
-            className="glass-pill w-7 h-7 rounded-lg flex items-center justify-center"
+            className="collie-ghost w-8 h-8 rounded-lg flex items-center justify-center"
             title="设置"
+            aria-label="设置"
           >
-            <Settings className="w-3.5 h-3.5" />
+            <Settings className="w-4 h-4" strokeWidth={1.6} />
           </button>
           <button
             type="button"
             onClick={() => void hideWindow()}
-            className="glass-pill w-7 h-7 rounded-lg flex items-center justify-center"
-            title="收起到顶部菜单栏 (Esc)"
+            className="collie-ghost w-8 h-8 rounded-lg flex items-center justify-center"
+            title="收起到菜单栏 (Esc)"
+            aria-label="收起到菜单栏"
           >
-            <ChevronUp className="w-3.5 h-3.5" />
+            <ChevronUp className="w-4 h-4" strokeWidth={1.6} />
           </button>
         </div>
       </header>
 
-      {/* Quick Sub-bar */}
+      {/* Clean Underline Tab Bar */}
       <div
-        className="px-3 py-2 flex items-center justify-between gap-2 border-b shrink-0"
-        style={{
-          borderColor: "var(--collie-border)",
-          background: "var(--collie-glass-subtle)",
-        }}
+        className="px-5 flex items-center justify-between gap-2 border-b shrink-0"
+        style={{ borderColor: "var(--collie-border)" }}
       >
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setCompactTab("board")}
-            className="h-7 px-2.5 rounded-lg text-xs font-medium flex items-center gap-1 transition-colors"
-            style={{
-              background:
-                compactTab === "board"
-                  ? "var(--collie-glass-strong)"
-                  : "transparent",
-              color:
-                compactTab === "board"
-                  ? "var(--collie-text-primary)"
-                  : "var(--collie-text-muted)",
-            }}
-          >
-            <Columns3 className="w-3.5 h-3.5" />
-            <span>看板</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setCompactTab("mentions")}
-            className="h-7 px-2.5 rounded-lg text-xs font-medium flex items-center gap-1 transition-colors"
-            style={{
-              background:
-                compactTab === "mentions"
-                  ? "var(--collie-glass-strong)"
-                  : "transparent",
-              color:
-                todos.length > 0
-                  ? "var(--collie-danger)"
-                  : compactTab === "mentions"
+        <div className="flex items-center gap-5">
+          {(
+            [
+              { id: "board", label: "看板", count: null },
+              { id: "mentions", label: "@我", count: todos.length },
+              { id: "mrs", label: "MR", count: compactMrs.length },
+            ] as const
+          ).map((item) => {
+            const active = compactTab === item.id;
+            const highlightMention = item.id === "mentions" && todos.length > 0;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setCompactTab(item.id)}
+                className="relative py-2.5 text-[13.5px] font-medium inline-flex items-center gap-1.5 transition-colors"
+                style={{
+                  color: active
                     ? "var(--collie-text-primary)"
-                    : "var(--collie-text-muted)",
-            }}
-          >
-            <AtSign className="w-3.5 h-3.5" />
-            <span className="tabular-nums">{todos.length}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setCompactTab("mrs")}
-            className="h-7 px-2.5 rounded-lg text-xs font-medium flex items-center gap-1 transition-colors"
-            style={{
-              background:
-                compactTab === "mrs"
-                  ? "var(--collie-glass-strong)"
-                  : "transparent",
-              color:
-                compactTab === "mrs"
-                  ? "var(--collie-text-primary)"
-                  : "var(--collie-text-muted)",
-            }}
-          >
-            <GitPullRequest className="w-3.5 h-3.5" />
-            <span className="tabular-nums">{compactMrs.length}</span>
-          </button>
+                    : "var(--collie-text-secondary)",
+                }}
+              >
+                <span>{item.label}</span>
+                {item.count !== null && (
+                  <span
+                    className="collie-mono-meta"
+                    style={
+                      highlightMention
+                        ? { color: "var(--collie-danger)", fontWeight: 600 }
+                        : undefined
+                    }
+                  >
+                    {item.count}
+                  </span>
+                )}
+                {active && (
+                  <span
+                    className="absolute left-0 right-0 bottom-0 h-[2px] rounded-full"
+                    style={{ background: "var(--collie-accent)" }}
+                  />
+                )}
+              </button>
+            );
+          })}
         </div>
 
         <div className="flex items-center gap-1">
@@ -428,15 +484,15 @@ export function CompactPopover() {
             onClick={() =>
               setScopeFilter(scopeFilter === "mine" ? "all" : "mine")
             }
-            className="glass-pill h-7 px-2 rounded-lg text-[11px] font-medium"
-            title="切换 只看我的 / 看全部"
+            className="collie-ghost h-7 px-2 rounded-lg text-[12.5px] font-medium"
+            title="切换 我的 / 全部"
           >
-            {scopeFilter === "mine" ? "只看我的" : "全部"}
+            {scopeFilter === "mine" ? "我的" : "全部"}
           </button>
           <button
             type="button"
             onClick={() => setShowMissingTime(true)}
-            className="glass-pill h-7 px-2 rounded-lg flex items-center gap-1 text-[11px] font-medium"
+            className="collie-ghost h-7 px-2 rounded-lg inline-flex items-center gap-1 text-[12.5px] font-medium"
             style={
               missingTimeCount > 0
                 ? {
@@ -445,52 +501,67 @@ export function CompactPopover() {
                   }
                 : undefined
             }
-            title="补录缺失工时"
+            title="补录工时"
           >
-            <Clock className="w-3 h-3" />
-            <span className="tabular-nums">{missingTimeCount}</span>
+            <Clock className="w-3.5 h-3.5" strokeWidth={1.6} />
+            <span>工时</span>
+            {missingTimeCount > 0 && (
+              <span
+                className="collie-mono-meta"
+                style={{ color: "var(--collie-warning)", fontWeight: 600 }}
+              >
+                {missingTimeCount}
+              </span>
+            )}
           </button>
           <button
             type="button"
             onClick={() => setShowWeeklyReport(true)}
-            className="glass-pill w-7 h-7 rounded-lg flex items-center justify-center"
-            title="生成周报"
+            className="collie-ghost h-7 px-2 rounded-lg inline-flex items-center gap-1 text-[12.5px] font-medium"
+            title="周报"
           >
-            <FileText className="w-3.5 h-3.5" />
+            <FileText className="w-3.5 h-3.5" strokeWidth={1.6} />
+            <span>周报</span>
           </button>
         </div>
       </div>
 
-      {/* Main Scrollable Mini-Board Content */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-3 py-2.5 space-y-2.5">
+      {/* Main Scrollable Open List Content */}
+      <div className="flex-1 min-h-0 overflow-y-auto collie-scroll px-5 py-4">
         {needsOnboarding ? (
-          <div className="glass-card rounded-2xl p-4 text-center space-y-3 mt-4">
-            <div className="w-10 h-10 rounded-2xl mx-auto flex items-center justify-center glass-pill">
+          <div className="py-14 px-4 text-center space-y-5">
+            <div
+              className="w-11 h-11 rounded-2xl mx-auto flex items-center justify-center"
+              style={{
+                background: "var(--collie-accent-soft)",
+                color: "var(--collie-accent)",
+              }}
+            >
               <CollieMark className="w-6 h-6" />
             </div>
-            <div className="space-y-1">
-              <h2 className="text-sm font-semibold">欢迎使用 Collie 顶部看板</h2>
+            <div className="space-y-1.5">
+              <h2 className="text-[16px] font-semibold tracking-[-0.01em]">
+                连接 GitLab 看板
+              </h2>
               <p
-                className="text-xs leading-relaxed"
-                style={{ color: "var(--collie-text-muted)" }}
+                className="text-[13.5px] leading-[1.6]"
+                style={{ color: "var(--collie-text-secondary)" }}
               >
-                连接公司 GitLab 同步原样看板，或先一键开启演示模式体验全部交互。
+                同步项目看板与 MR 状态，一键准备分支并启动会话。
               </p>
             </div>
-            <div className="flex items-center justify-center gap-2 pt-1">
+            <div className="flex items-center justify-center gap-2.5 pt-1">
               <button
                 type="button"
                 onClick={() => void enableDemoMode()}
-                className="h-8 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 text-white"
-                style={{ background: "var(--collie-accent)" }}
+                className="glass-btn-primary h-9 px-4 rounded-xl text-[13.5px] font-medium"
               >
-                <Sparkles className="w-3.5 h-3.5" />
                 开启演示模式
               </button>
               <button
                 type="button"
                 onClick={() => setShowSettings(true)}
-                className="glass-pill h-8 px-3 rounded-lg text-xs font-medium"
+                className="glass-pill h-9 px-4 rounded-xl text-[13.5px] font-medium"
               >
                 配置 GitLab
               </button>
@@ -499,147 +570,132 @@ export function CompactPopover() {
         ) : compactTab === "board" ? (
           compactLanes.every((l) => l.items.length === 0) ? (
             <div
-              className="py-12 text-center text-xs"
+              className="py-16 text-center text-[13.5px]"
               style={{ color: "var(--collie-text-muted)" }}
             >
-              当前筛选下暂无 Issue，可切「全部」或展开完整大看板查看
+              当前筛选下暂无 Issue
             </div>
           ) : (
-            compactLanes.map((lane) => {
-              const collapsed = !!collapsedLanes[lane.id];
-              return (
-                <section
-                  key={lane.id}
-                  className="glass-card rounded-xl overflow-hidden"
-                >
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setCollapsedLanes((prev) => ({
-                        ...prev,
-                        [lane.id]: !prev[lane.id],
-                      }))
-                    }
-                    className="w-full px-3 py-2 flex items-center justify-between text-xs font-semibold hover:bg-black/5 dark:hover:bg-white/5"
-                  >
-                    <span className="flex items-center gap-2 min-w-0">
-                      <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{ background: lane.color }}
-                      />
-                      <span className="truncate">{lane.title}</span>
-                      <span
-                        className="tabular-nums text-[11px] font-normal"
-                        style={{ color: "var(--collie-text-muted)" }}
-                      >
-                        {lane.items.length}
-                      </span>
-                    </span>
-                    {collapsed ? (
-                      <ChevronRight className="w-3.5 h-3.5 opacity-60" />
-                    ) : (
-                      <ChevronDown className="w-3.5 h-3.5 opacity-60" />
-                    )}
-                  </button>
-
-                  {!collapsed && lane.items.length > 0 && (
-                    <div
-                      className="divide-y border-t"
-                      style={{
-                        borderColor: "var(--collie-border)",
-                      }}
+            <div>
+              {compactLanes.map((lane) => {
+                const collapsed = !!collapsedLanes[lane.id];
+                return (
+                  <section key={lane.id} className="mt-5 first:mt-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCollapsedLanes((prev) => ({
+                          ...prev,
+                          [lane.id]: !prev[lane.id],
+                        }))
+                      }
+                      className="w-full mb-2 py-1 flex items-center justify-between text-left"
                     >
-                      {lane.items.map(({ issue, visibleLabels }) => (
-                        <div
-                          key={`${issue.projectId}-${issue.iid}`}
-                          onClick={() =>
-                            openDetail({
-                              kind: "issue",
-                              projectId: issue.projectId,
-                              iid: issue.iid,
-                              todoId: issue.todoId,
-                            })
-                          }
-                          className="px-3 py-2 hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer group space-y-1.5"
-                          style={{ borderColor: "var(--collie-border)" }}
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="w-[7px] h-[7px] rounded-full shrink-0"
+                          style={{ background: lane.color }}
+                        />
+                        <span
+                          className="text-[13.5px] font-semibold truncate"
+                          style={{ color: "var(--collie-text-primary)" }}
                         >
-                          <div className="flex items-start justify-between gap-2">
-                            <p className="text-xs font-medium leading-snug line-clamp-2">
-                              <span
-                                className="tabular-nums mr-1.5"
-                                style={{ color: "var(--collie-text-muted)" }}
-                              >
-                                #{issue.iid}
-                              </span>
-                              {issue.title}
-                            </p>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openLaunchModal({
-                                  projectId: issue.projectId,
-                                  issueIid: issue.iid,
-                                });
-                              }}
-                              className="glass-pill h-6 px-2 rounded-md text-[10px] font-medium flex items-center gap-1 shrink-0 opacity-85 group-hover:opacity-100"
-                              title={
-                                issue.linkedThread ? "继续会话" : "去处理"
-                              }
-                            >
-                              <Play className="w-2.5 h-2.5" />
-                              {issue.linkedThread ? "继续" : "处理"}
-                            </button>
-                          </div>
+                          {lane.title}
+                        </span>
+                        <span className="collie-mono-meta">
+                          {lane.items.length}
+                        </span>
+                      </span>
+                      {collapsed ? (
+                        <ChevronRight
+                          className="w-4 h-4 shrink-0"
+                          strokeWidth={1.6}
+                          style={{ color: "var(--collie-text-muted)" }}
+                        />
+                      ) : (
+                        <ChevronDown
+                          className="w-4 h-4 shrink-0"
+                          strokeWidth={1.6}
+                          style={{ color: "var(--collie-text-muted)" }}
+                        />
+                      )}
+                    </button>
 
-                          <div className="flex items-center flex-wrap gap-1">
-                            {visibleLabels.slice(0, 3).map((lb) => (
-                              <LabelChip key={lb.name} label={lb} compact />
-                            ))}
-                            {issue.linkedThread && (
-                              <ThreadStatusBadge thread={issue.linkedThread} />
-                            )}
-                            {issue.hasMentionForMe && (
-                              <span
-                                className="px-1.5 py-0.5 rounded text-[10px] font-medium"
-                                style={{
-                                  background: "var(--collie-danger-soft)",
-                                  color: "var(--collie-danger)",
-                                }}
-                              >
-                                @我
-                              </span>
-                            )}
-                            {isMissingActualTime(issue) && (
-                              <span
-                                className="px-1.5 py-0.5 rounded text-[10px] font-medium"
-                                style={{
-                                  background: "var(--collie-warning-soft)",
-                                  color: "var(--collie-warning)",
-                                }}
-                              >
-                                缺工时
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </section>
-              );
-            })
+                    {!collapsed && lane.items.length > 0 && (
+                      <div
+                        className="divide-y"
+                        style={{ borderColor: "var(--collie-border)" }}
+                      >
+                        {lane.items.map(({ issue, visibleLabels }) => {
+                          const rowMeta = buildQuietRowMeta(issue, visibleLabels);
+                          return (
+                            <div
+                              key={`${issue.projectId}-${issue.iid}`}
+                              onClick={() =>
+                                openDetail({
+                                  kind: "issue",
+                                  projectId: issue.projectId,
+                                  iid: issue.iid,
+                                  todoId: issue.todoId,
+                                })
+                              }
+                              className="py-3 px-2.5 -mx-2.5 rounded-lg cursor-pointer group transition-colors hover:bg-[var(--collie-glass-subtle)] space-y-1.5"
+                              style={{ borderColor: "var(--collie-border)" }}
+                            >
+                              <div className="flex items-start justify-between gap-3">
+                                <p className="text-[14px] font-medium leading-[1.55] line-clamp-2 flex-1 min-w-0">
+                                  <span className="collie-mono-meta mr-2">
+                                    #{issue.iid}
+                                  </span>
+                                  {issue.title}
+                                </p>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    openLaunchModal({
+                                      projectId: issue.projectId,
+                                      issueIid: issue.iid,
+                                    });
+                                  }}
+                                  className="h-7 px-2.5 rounded-lg text-[12.5px] font-medium shrink-0 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                                  style={{
+                                    background: "var(--collie-accent-soft)",
+                                    color: "var(--collie-accent-text)",
+                                  }}
+                                >
+                                  {issue.linkedThread ? "继续" : "处理"}
+                                </button>
+                              </div>
+
+                              {rowMeta.length > 0 && (
+                                <div className="flex items-center flex-wrap gap-1.5">
+                                  {rowMeta}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+                );
+              })}
+            </div>
           )
         ) : compactTab === "mentions" ? (
           todos.length === 0 ? (
             <div
-              className="py-12 text-center text-xs"
+              className="py-16 text-center text-[13.5px]"
               style={{ color: "var(--collie-text-muted)" }}
             >
-              暂无待回应的 @我 消息
+              暂无待回应消息
             </div>
           ) : (
-            <div className="space-y-2">
+            <div
+              className="divide-y"
+              style={{ borderColor: "var(--collie-border)" }}
+            >
               {todos.map((todo) => (
                 <div
                   key={todo.id}
@@ -654,16 +710,14 @@ export function CompactPopover() {
                       });
                     }
                   }}
-                  className="glass-card rounded-xl p-2.5 cursor-pointer hover:bg-black/5 dark:hover:bg-white/5 space-y-1"
+                  className="py-3.5 px-2.5 -mx-2.5 rounded-lg cursor-pointer group transition-colors hover:bg-[var(--collie-glass-subtle)] space-y-1.5"
+                  style={{ borderColor: "var(--collie-border)" }}
                 >
-                  <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <span
-                      className="font-medium truncate"
-                      style={{ color: "var(--collie-accent-text)" }}
-                    >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="collie-mono-meta truncate">
                       {todo.projectName} ·{" "}
                       {todo.targetType === "MergeRequest" ? "!" : "#"}
-                      {todo.targetIid}
+                      {todo.targetIid} · {formatRelativeTime(todo.createdAt)}
                     </span>
                     <button
                       type="button"
@@ -671,17 +725,17 @@ export function CompactPopover() {
                         e.stopPropagation();
                         void markTodoDone(todo.accountId, todo.id);
                       }}
-                      className="glass-pill px-1.5 py-0.5 rounded text-[10px] shrink-0"
+                      className="collie-ghost h-6 px-2 rounded-md text-[12px] font-medium shrink-0 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
                     >
                       已读
                     </button>
                   </div>
-                  <p className="text-xs font-medium line-clamp-1">
+                  <p className="text-[14px] font-medium leading-[1.5] line-clamp-1">
                     {todo.targetTitle}
                   </p>
                   <p
-                    className="text-[11px] line-clamp-2"
-                    style={{ color: "var(--collie-text-muted)" }}
+                    className="text-[13px] leading-[1.55] line-clamp-1"
+                    style={{ color: "var(--collie-text-secondary)" }}
                   >
                     {todo.author ? `${todo.author.name}：` : ""}
                     {todo.body}
@@ -692,13 +746,16 @@ export function CompactPopover() {
           )
         ) : compactMrs.length === 0 ? (
           <div
-            className="py-12 text-center text-xs"
+            className="py-16 text-center text-[13.5px]"
             style={{ color: "var(--collie-text-muted)" }}
           >
-            当前暂无待处理的 MR / PR
+            暂无待处理的 MR
           </div>
         ) : (
-          <div className="space-y-2">
+          <div
+            className="divide-y"
+            style={{ borderColor: "var(--collie-border)" }}
+          >
             {compactMrs.map(({ proj, mr }) => (
               <div
                 key={`${proj.id}-${mr.iid}`}
@@ -710,57 +767,40 @@ export function CompactPopover() {
                     todoId: mr.todoId,
                   })
                 }
-                className="glass-card rounded-xl p-2.5 cursor-pointer hover:bg-black/5 dark:hover:bg-white/5 space-y-1.5"
+                className="py-3.5 px-2.5 -mx-2.5 rounded-lg cursor-pointer transition-colors hover:bg-[var(--collie-glass-subtle)] space-y-1.5"
+                style={{ borderColor: "var(--collie-border)" }}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <p className="text-xs font-medium line-clamp-2">
-                    <span
-                      className="tabular-nums mr-1"
-                      style={{ color: "var(--collie-text-muted)" }}
-                    >
-                      !{mr.iid}
-                    </span>
+                  <p className="text-[14px] font-medium leading-[1.55] line-clamp-2 flex-1 min-w-0">
+                    <span className="collie-mono-meta mr-2">!{mr.iid}</span>
                     {mr.title}
                   </p>
                   {mr.hasConflicts && (
                     <AlertTriangle
-                      className="w-3.5 h-3.5 shrink-0"
+                      className="w-4 h-4 shrink-0 mt-0.5"
+                      strokeWidth={1.6}
                       style={{ color: "var(--collie-danger)" }}
                     />
                   )}
                 </div>
-                <div className="flex items-center flex-wrap gap-1">
-                  <span
-                    className="text-[10px] px-1.5 py-0.5 rounded"
-                    style={{
-                      background: "var(--collie-glass-subtle)",
-                      color: "var(--collie-text-muted)",
-                    }}
-                  >
-                    {proj.name}
-                  </span>
-                  {mr.reviewLabels.map((lb) => (
+                <div className="flex items-center flex-wrap gap-2">
+                  <span className="collie-mono-meta">{proj.name}</span>
+                  {mr.reviewLabels.slice(0, 1).map((lb) => (
                     <LabelChip key={lb.name} label={lb} compact />
                   ))}
                   {mr.pipelineStatus && (
                     <span
-                      className="text-[10px] px-1.5 py-0.5 rounded"
+                      className="collie-mono-meta"
                       style={{
-                        background:
-                          mr.pipelineStatus === "success"
-                            ? "var(--collie-success-soft)"
-                            : mr.pipelineStatus === "failed"
-                              ? "var(--collie-danger-soft)"
-                              : "var(--collie-glass-subtle)",
                         color:
                           mr.pipelineStatus === "success"
                             ? "var(--collie-success)"
                             : mr.pipelineStatus === "failed"
-                              ? "var(--collie-danger)"
-                              : "var(--collie-text-muted)",
+                            ? "var(--collie-danger)"
+                            : "var(--collie-text-muted)",
                       }}
                     >
-                      CI: {mr.pipelineStatus}
+                      CI {mr.pipelineStatus}
                     </span>
                   )}
                 </div>
@@ -770,28 +810,23 @@ export function CompactPopover() {
         )}
       </div>
 
-      {/* Footer */}
+      {/* Quiet Footer */}
       <footer
-        className="h-9 px-3 border-t flex items-center justify-between text-[11px] shrink-0"
-        style={{
-          borderColor: "var(--collie-border)",
-          background: "var(--collie-glass-bg)",
-          color: "var(--collie-text-muted)",
-        }}
+        className="h-11 px-5 border-t flex items-center justify-between shrink-0"
+        style={{ borderColor: "var(--collie-border)" }}
       >
-        <span>
+        <span className="collie-mono-meta">
           {overview?.syncedAt
             ? `已同步 · ${formatRelativeTime(overview.syncedAt)}`
-            : "点击顶部图标随时展开"}
+            : "就绪"}
         </span>
         <button
           type="button"
           onClick={() => void setWindowMode("expanded")}
-          className="font-medium hover:underline flex items-center gap-1"
+          className="text-[13px] font-medium hover:underline transition-colors"
           style={{ color: "var(--collie-accent-text)" }}
         >
-          <span>展开完整多列看板</span>
-          <Maximize2 className="w-3 h-3" />
+          展开完整看板
         </button>
       </footer>
     </div>

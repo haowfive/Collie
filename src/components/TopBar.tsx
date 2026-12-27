@@ -5,16 +5,13 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
-  Columns3,
   FileText,
-  GitPullRequest,
   Minimize2,
   Pin,
   PinOff,
   RefreshCw,
   Settings,
   WifiOff,
-  Zap,
 } from "lucide-react";
 import { useCollieStore } from "../stores/useCollieStore";
 import {
@@ -148,27 +145,20 @@ export function TopBar() {
   return (
     <header
       data-tauri-drag-region
-      className="h-12 px-3 flex items-center justify-between gap-2 border-b shrink-0 relative z-30"
+      className="h-14 px-5 flex items-center justify-between gap-3 border-b shrink-0 relative z-30"
       style={{
         borderColor: "var(--collie-border)",
-        background: "var(--collie-glass-bg)",
+        background: "var(--collie-shell-bg)",
       }}
     >
-      {/* Left: Brand + Project Switcher + Main Tabs + Board Switcher */}
-      <div className="flex items-center gap-2 min-w-0">
+      {/* Left: Brand + Project Switcher + Borderless Nav Tabs + Board Switcher */}
+      <div className="flex items-center gap-2 min-w-0 h-full">
         <div
-          className="flex items-center gap-1.5 pr-1 shrink-0"
+          className="flex items-center shrink-0 pr-0.5"
+          style={{ color: "var(--collie-text-primary)" }}
           data-tauri-drag-region
         >
-          <span
-            className="w-6 h-6 rounded-lg flex items-center justify-center"
-            style={{
-              background: "var(--collie-accent-soft)",
-              color: "var(--collie-accent-text)",
-            }}
-          >
-            <CollieMark className="w-4 h-4" />
-          </span>
+          <CollieMark className="w-5 h-5" />
         </div>
 
         {/* Project Switcher Dropdown */}
@@ -176,53 +166,35 @@ export function TopBar() {
           <button
             type="button"
             onClick={() => setProjectMenuOpen((v) => !v)}
-            className="glass-pill h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-[13px] font-medium max-w-[210px]"
+            className="collie-ghost h-9 px-2.5 rounded-lg flex items-center gap-2 text-[14px] font-semibold max-w-[240px]"
             style={{ color: "var(--collie-text-primary)" }}
           >
-            {activeView === "overview" || !activeProject ? (
-              <>
-                <Zap
-                  className="w-3.5 h-3.5 shrink-0"
-                  strokeWidth={1.8}
-                  style={{ color: "var(--collie-accent)" }}
-                />
-                <span className="truncate">全项目总览</span>
-              </>
-            ) : (
-              <>
-                <span className="truncate">{activeProject.name}</span>
-                <span
-                  className="px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0"
-                  style={{
-                    background:
-                      activeProject.role === "manager"
-                        ? "var(--collie-accent-soft)"
-                        : "var(--collie-glass-subtle)",
-                    color:
-                      activeProject.role === "manager"
-                        ? "var(--collie-accent-text)"
-                        : "var(--collie-text-muted)",
-                  }}
-                >
-                  {activeProject.role === "manager" ? "管理" : "参与"}
-                </span>
-              </>
+            <span className="truncate">
+              {activeView === "overview" || !activeProject
+                ? "全项目总览"
+                : activeProject.name}
+            </span>
+            {activeView === "project" && activeProject && (
+              <span className="collie-mono-meta shrink-0">
+                {activeProject.role === "manager" ? "管理" : "参与"}
+              </span>
             )}
             <ChevronDown
-              className="w-3.5 h-3.5 shrink-0 opacity-65"
-              strokeWidth={1.75}
+              className="w-4 h-4 shrink-0"
+              strokeWidth={1.6}
+              style={{ color: "var(--collie-text-muted)" }}
             />
           </button>
 
           {projectMenuOpen && (
-            <div className="glass-popover absolute left-0 top-10 w-72 rounded-xl p-1.5 z-50">
+            <div className="glass-popover absolute left-0 top-11 w-72 rounded-xl p-1.5 z-50">
               <button
                 type="button"
                 onClick={() => {
                   selectOverview();
                   setProjectMenuOpen(false);
                 }}
-                className="w-full px-2.5 py-2 rounded-lg flex items-center justify-between text-left transition-colors"
+                className="w-full px-3 py-2 rounded-lg flex items-center justify-between text-left text-[13.5px] transition-colors"
                 style={{
                   background:
                     activeView === "overview"
@@ -234,12 +206,9 @@ export function TopBar() {
                       : "var(--collie-text-primary)",
                 }}
               >
-                <span className="flex items-center gap-2 font-medium">
-                  <Zap className="w-3.5 h-3.5" strokeWidth={1.8} />
-                  全项目总览
-                </span>
+                <span className="font-medium">全项目总览</span>
                 {activeView === "overview" && (
-                  <Check className="w-3.5 h-3.5" strokeWidth={2} />
+                  <Check className="w-4 h-4" strokeWidth={1.6} />
                 )}
               </button>
 
@@ -265,7 +234,7 @@ export function TopBar() {
                         selectProject(proj.id);
                         setProjectMenuOpen(false);
                       }}
-                      className="w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 text-left transition-colors"
+                      className="w-full px-3 py-2 rounded-lg flex items-center justify-between gap-2 text-left transition-colors"
                       style={{
                         background: isSelected
                           ? "var(--collie-accent-soft)"
@@ -273,53 +242,33 @@ export function TopBar() {
                       }}
                     >
                       <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-2">
                           <span
-                            className="truncate font-medium"
+                            className="truncate text-[13.5px] font-medium"
                             style={{ color: "var(--collie-text-primary)" }}
                           >
                             {proj.name}
                           </span>
-                          <span
-                            className="px-1.5 py-0.5 rounded text-[10px] shrink-0"
-                            style={{
-                              background:
-                                proj.role === "manager"
-                                  ? "var(--collie-accent-soft)"
-                                  : "var(--collie-glass-subtle)",
-                              color:
-                                proj.role === "manager"
-                                  ? "var(--collie-accent-text)"
-                                  : "var(--collie-text-muted)",
-                            }}
-                          >
+                          <span className="collie-mono-meta shrink-0">
                             {proj.role === "manager" ? "管理" : "参与"}
                           </span>
                         </div>
-                        <div
-                          className="text-[11px] truncate"
-                          style={{ color: "var(--collie-text-muted)" }}
-                        >
+                        <div className="collie-mono-meta truncate mt-0.5">
                           {proj.pathWithNamespace}
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
                         {isOffline && (
-                          <span
-                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px]"
-                            style={{
-                              background: "var(--collie-warning-soft)",
-                              color: "var(--collie-warning)",
-                            }}
-                          >
-                            <WifiOff className="w-2.5 h-2.5" strokeWidth={1.8} />
-                            暂不可用
-                          </span>
+                          <WifiOff
+                            className="w-3.5 h-3.5"
+                            strokeWidth={1.6}
+                            style={{ color: "var(--collie-warning)" }}
+                          />
                         )}
                         {isSelected && (
                           <Check
-                            className="w-3.5 h-3.5"
-                            strokeWidth={2}
+                            className="w-4 h-4"
+                            strokeWidth={1.6}
                             style={{ color: "var(--collie-accent)" }}
                           />
                         )}
@@ -329,7 +278,7 @@ export function TopBar() {
                 })}
                 {enabledProjects.length === 0 && (
                   <div
-                    className="px-2.5 py-3 text-xs text-center"
+                    className="px-3 py-4 text-[13px] text-center"
                     style={{ color: "var(--collie-text-muted)" }}
                   >
                     尚未启用项目，可在设置中添加
@@ -340,85 +289,75 @@ export function TopBar() {
           )}
         </div>
 
-        {/* Project Tabs (Issue Board | MR / PR) */}
+        {/* Borderless Ghost Navigation Tabs (看板 | MR) */}
         {activeView === "project" && activeProject && (
-          <div
-            className="flex items-center p-0.5 rounded-lg border"
-            style={{
-              background: "var(--collie-glass-subtle)",
-              borderColor: "var(--collie-border)",
-            }}
-          >
-            <button
-              type="button"
-              onClick={() => setActiveTab("board")}
-              className="h-7 px-2.5 rounded-md flex items-center gap-1.5 text-xs font-medium transition-colors"
-              style={{
-                background:
-                  activeTab === "board"
-                    ? "var(--collie-glass-strong)"
-                    : "transparent",
-                color:
-                  activeTab === "board"
-                    ? "var(--collie-text-primary)"
-                    : "var(--collie-text-secondary)",
-                boxShadow:
-                  activeTab === "board" ? "var(--collie-shadow-sm)" : "none",
-              }}
-            >
-              <Columns3 className="w-3.5 h-3.5" strokeWidth={1.75} />
-              Issue 看板
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab("mrs")}
-              className="h-7 px-2.5 rounded-md flex items-center gap-1.5 text-xs font-medium transition-colors"
-              style={{
-                background:
-                  activeTab === "mrs"
-                    ? "var(--collie-glass-strong)"
-                    : "transparent",
-                color:
-                  activeTab === "mrs"
-                    ? "var(--collie-text-primary)"
-                    : "var(--collie-text-secondary)",
-                boxShadow:
-                  activeTab === "mrs" ? "var(--collie-shadow-sm)" : "none",
-              }}
-            >
-              <GitPullRequest className="w-3.5 h-3.5" strokeWidth={1.75} />
-              MR / PR
-              <span
-                className="tabular-nums text-[11px] px-1.5 rounded-full"
+          <>
+            <span
+              className="h-4 w-px mx-1 shrink-0"
+              style={{ background: "var(--collie-border-strong)" }}
+            />
+            <nav className="flex items-center gap-1 h-full">
+              <button
+                type="button"
+                onClick={() => setActiveTab("board")}
+                className="relative h-full px-3 flex items-center text-[13.5px] font-medium transition-colors"
                 style={{
-                  background: "var(--collie-glass-subtle)",
-                  color: "var(--collie-text-muted)",
+                  color:
+                    activeTab === "board"
+                      ? "var(--collie-text-primary)"
+                      : "var(--collie-text-secondary)",
                 }}
               >
-                {openMrCount}
-              </span>
-            </button>
-          </div>
+                看板
+                {activeTab === "board" && (
+                  <span
+                    className="absolute left-2.5 right-2.5 bottom-0 h-[2px] rounded-full"
+                    style={{ background: "var(--collie-accent)" }}
+                  />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("mrs")}
+                className="relative h-full px-3 flex items-center gap-1.5 text-[13.5px] font-medium transition-colors"
+                style={{
+                  color:
+                    activeTab === "mrs"
+                      ? "var(--collie-text-primary)"
+                      : "var(--collie-text-secondary)",
+                }}
+              >
+                <span>MR</span>
+                <span className="collie-mono-meta">{openMrCount}</span>
+                {activeTab === "mrs" && (
+                  <span
+                    className="absolute left-2.5 right-2.5 bottom-0 h-[2px] rounded-full"
+                    style={{ background: "var(--collie-accent)" }}
+                  />
+                )}
+              </button>
+            </nav>
+          </>
         )}
 
-        {/* Board Selector Pill when project has > 1 board */}
+        {/* Board Selector (Borderless ghost when project has > 1 board) */}
         {activeView === "project" &&
           activeTab === "board" &&
           activeProject &&
           activeBoards.length > 1 && (
-            <div className="relative" ref={boardMenuRef}>
+            <div className="relative ml-1" ref={boardMenuRef}>
               <button
                 type="button"
                 onClick={() => setBoardMenuOpen((v) => !v)}
-                className="glass-pill h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-medium max-w-[156px]"
+                className="collie-ghost h-8 px-2.5 rounded-lg flex items-center gap-1 text-[13px] font-medium max-w-[168px]"
               >
                 <span className="truncate">
                   {activeBoard?.name ?? "默认看板"}
                 </span>
-                <ChevronDown className="w-3 h-3 shrink-0 opacity-70" />
+                <ChevronDown className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
               </button>
               {boardMenuOpen && (
-                <div className="glass-popover absolute left-0 top-10 w-52 rounded-xl p-1 z-50">
+                <div className="glass-popover absolute left-0 top-10 w-52 rounded-xl p-1.5 z-50">
                   {activeBoards.map((board) => (
                     <button
                       key={board.id}
@@ -427,7 +366,7 @@ export function TopBar() {
                         setActiveBoardId(activeProject.id, board.id);
                         setBoardMenuOpen(false);
                       }}
-                      className="w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between text-xs text-left transition-colors"
+                      className="w-full px-3 py-2 rounded-lg flex items-center justify-between text-[13px] text-left transition-colors"
                       style={{
                         background:
                           board.id === activeBoardId
@@ -441,7 +380,7 @@ export function TopBar() {
                     >
                       <span className="truncate">{board.name}</span>
                       {board.id === activeBoardId && (
-                        <Check className="w-3.5 h-3.5 shrink-0" />
+                        <Check className="w-4 h-4 shrink-0" strokeWidth={1.6} />
                       )}
                     </button>
                   ))}
@@ -454,63 +393,64 @@ export function TopBar() {
       {/* Drag spacer */}
       <div className="flex-1 h-full" data-tauri-drag-region />
 
-      {/* Right Controls */}
-      <div className="flex items-center gap-1.5 shrink-0">
+      {/* Streamlined Right Controls */}
+      <div className="flex items-center gap-1 shrink-0">
         {/* @我 Mentions Popover */}
         <div className="relative" ref={mentionsRef}>
           <button
             type="button"
             onClick={() => setShowMentionsPopover(!showMentionsPopover)}
-            className="glass-pill h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-medium"
+            className="collie-ghost h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-[13px] font-medium"
             style={
               todos.length > 0
                 ? {
-                    borderColor: "var(--collie-danger)",
                     color: "var(--collie-danger)",
                     background: "var(--collie-danger-soft)",
                   }
                 : undefined
             }
-            title="查看待回应的 @我 消息"
+            title="待回应的 @我 消息"
           >
-            <AtSign className="w-3.5 h-3.5" strokeWidth={1.8} />
+            <AtSign className="w-4 h-4" strokeWidth={1.6} />
             <span>我</span>
-            <span className="tabular-nums font-semibold">{todos.length}</span>
+            {todos.length > 0 && (
+              <span
+                className="collie-mono-meta"
+                style={{ color: "var(--collie-danger)", fontWeight: 600 }}
+              >
+                {todos.length}
+              </span>
+            )}
           </button>
 
           {showMentionsPopover && (
-            <div className="glass-popover absolute right-0 top-10 w-96 rounded-xl p-2 z-50">
+            <div className="glass-popover absolute right-0 top-10 w-[400px] rounded-2xl p-3 z-50">
               <div
-                className="px-2 py-1.5 flex items-center justify-between border-b mb-1"
+                className="px-2 pb-2.5 flex items-center justify-between border-b"
                 style={{ borderColor: "var(--collie-border)" }}
               >
-                <span className="text-xs font-semibold">
-                  @我 待回应（{todos.length}）
+                <span className="text-[13.5px] font-semibold">
+                  待回应
                 </span>
-                <span
-                  className="text-[11px]"
-                  style={{ color: "var(--collie-text-muted)" }}
-                >
-                  点击直达详情抽屉
-                </span>
+                <span className="collie-mono-meta">{todos.length}</span>
               </div>
               {todos.length === 0 ? (
                 <div
-                  className="py-8 text-center text-xs"
+                  className="py-10 text-center text-[13px]"
                   style={{ color: "var(--collie-text-muted)" }}
                 >
                   暂无待处理的 @我 消息
                 </div>
               ) : (
-                <div className="max-h-80 overflow-y-auto collie-scroll space-y-1">
+                <div
+                  className="max-h-80 overflow-y-auto collie-scroll divide-y mt-1"
+                  style={{ borderColor: "var(--collie-border)" }}
+                >
                   {todos.map((todo) => (
                     <div
                       key={todo.id}
-                      className="p-2 rounded-lg border transition-colors cursor-pointer"
-                      style={{
-                        borderColor: "var(--collie-border)",
-                        background: "var(--collie-glass-bg)",
-                      }}
+                      className="px-2 py-3 rounded-lg hover:bg-[var(--collie-glass-subtle)] transition-colors cursor-pointer group"
+                      style={{ borderColor: "var(--collie-border)" }}
                       onClick={() => {
                         if (todo.projectId) {
                           openDetail({
@@ -526,30 +466,17 @@ export function TopBar() {
                       }}
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5 text-[11px]">
-                            <span
-                              className="font-medium truncate"
-                              style={{ color: "var(--collie-accent-text)" }}
-                            >
-                              {todo.projectName}
-                            </span>
-                            <span
-                              className="tabular-nums"
-                              style={{ color: "var(--collie-text-muted)" }}
-                            >
-                              {todo.targetType === "MergeRequest" ? "!" : "#"}
-                              {todo.targetIid}
-                            </span>
-                            <span style={{ color: "var(--collie-text-muted)" }}>
-                              · {formatRelativeTime(todo.createdAt)}
-                            </span>
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="collie-mono-meta truncate">
+                            {todo.projectName} ·{" "}
+                            {todo.targetType === "MergeRequest" ? "!" : "#"}
+                            {todo.targetIid} · {formatRelativeTime(todo.createdAt)}
                           </div>
-                          <div className="text-xs font-medium mt-0.5 line-clamp-1">
+                          <div className="text-[13.5px] font-medium line-clamp-1">
                             {todo.targetTitle}
                           </div>
                           <p
-                            className="text-[11px] mt-0.5 line-clamp-2"
+                            className="text-[12.5px] line-clamp-1"
                             style={{ color: "var(--collie-text-secondary)" }}
                           >
                             {todo.author ? `${todo.author.name}：` : ""}
@@ -562,8 +489,7 @@ export function TopBar() {
                             e.stopPropagation();
                             void markTodoDone(todo.accountId, todo.id);
                           }}
-                          className="glass-pill px-2 py-1 rounded-md text-[11px] shrink-0"
-                          title="标为已读"
+                          className="collie-ghost h-7 px-2 rounded-md text-[12px] font-medium shrink-0 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
                         >
                           已读
                         </button>
@@ -580,47 +506,50 @@ export function TopBar() {
         <button
           type="button"
           onClick={() => setShowMissingTime(true)}
-          className="glass-pill h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-medium"
+          className="collie-ghost h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-[13px] font-medium"
           style={
             missingTimeCount > 0
               ? {
                   color: "var(--collie-warning)",
                   background: "var(--collie-warning-soft)",
-                  borderColor: "rgba(217, 119, 6, 0.28)",
                 }
               : undefined
           }
-          title="查看未填实际工时的 Issue"
+          title="补录工时"
         >
-          <Clock className="w-3.5 h-3.5" strokeWidth={1.75} />
-          <span>缺工时</span>
-          <span className="tabular-nums font-semibold">{missingTimeCount}</span>
+          <Clock className="w-4 h-4" strokeWidth={1.6} />
+          <span>工时</span>
+          {missingTimeCount > 0 && (
+            <span
+              className="collie-mono-meta"
+              style={{ color: "var(--collie-warning)", fontWeight: 600 }}
+            >
+              {missingTimeCount}
+            </span>
+          )}
         </button>
 
         {/* Weekly Report */}
         <button
           type="button"
           onClick={() => setShowWeeklyReport(true)}
-          className="glass-pill h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-medium"
-          title="生成周报"
+          className="collie-ghost h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-[13px] font-medium"
+          title="周报"
         >
-          <FileText className="w-3.5 h-3.5" strokeWidth={1.75} />
+          <FileText className="w-4 h-4" strokeWidth={1.6} />
           <span>周报</span>
         </button>
 
-        {/* Scope Segmented Pill (Mine | All) */}
+        {/* Scope Segmented Switch (我的 | 全部) */}
         {activeView === "project" && (
           <div
-            className="flex items-center p-0.5 rounded-lg border"
-            style={{
-              background: "var(--collie-glass-subtle)",
-              borderColor: "var(--collie-border)",
-            }}
+            className="flex items-center p-0.5 rounded-lg ml-1"
+            style={{ background: "var(--collie-glass-subtle)" }}
           >
             <button
               type="button"
               onClick={() => setScopeFilter("mine")}
-              className="h-7 px-2 rounded-md text-xs font-medium transition-colors"
+              className="h-7 px-2.5 rounded-md text-[12.5px] font-medium transition-colors"
               style={{
                 background:
                   scopeFilter === "mine"
@@ -629,7 +558,9 @@ export function TopBar() {
                 color:
                   scopeFilter === "mine"
                     ? "var(--collie-text-primary)"
-                    : "var(--collie-text-muted)",
+                    : "var(--collie-text-secondary)",
+                boxShadow:
+                  scopeFilter === "mine" ? "var(--collie-shadow-sm)" : "none",
               }}
             >
               我的
@@ -637,7 +568,7 @@ export function TopBar() {
             <button
               type="button"
               onClick={() => setScopeFilter("all")}
-              className="h-7 px-2 rounded-md text-xs font-medium transition-colors"
+              className="h-7 px-2.5 rounded-md text-[12.5px] font-medium transition-colors"
               style={{
                 background:
                   scopeFilter === "all"
@@ -646,7 +577,9 @@ export function TopBar() {
                 color:
                   scopeFilter === "all"
                     ? "var(--collie-text-primary)"
-                    : "var(--collie-text-muted)",
+                    : "var(--collie-text-secondary)",
+                boxShadow:
+                  scopeFilter === "all" ? "var(--collie-shadow-sm)" : "none",
               }}
             >
               全部
@@ -654,76 +587,76 @@ export function TopBar() {
           </div>
         )}
 
-        {/* Sync */}
+        <span
+          className="h-4 w-px mx-1.5 shrink-0"
+          style={{ background: "var(--collie-border-strong)" }}
+        />
+
+        {/* Icon-only utilities (consistent 16px, strokeWidth 1.6) */}
         <button
           type="button"
           onClick={() => void syncActive(true)}
           disabled={syncing}
-          className="glass-pill w-8 h-8 rounded-lg flex items-center justify-center"
-          title="同步当前视图 (⌘R)"
+          className="collie-ghost w-8 h-8 rounded-lg flex items-center justify-center"
+          title="同步刷新 (⌘R)"
           aria-label="同步"
         >
           <RefreshCw
-            className={`w-3.5 h-3.5 ${syncing ? "animate-spin" : ""}`}
-            strokeWidth={1.75}
+            className={`w-4 h-4 ${syncing ? "animate-spin" : ""}`}
+            strokeWidth={1.6}
           />
         </button>
 
-        {/* Pin Toggle */}
         <button
           type="button"
           onClick={() => void togglePinned()}
-          className="glass-pill w-8 h-8 rounded-lg flex items-center justify-center"
+          className="collie-ghost w-8 h-8 rounded-lg flex items-center justify-center"
           style={
             pinned
               ? {
                   background: "var(--collie-accent-soft)",
                   color: "var(--collie-accent-text)",
-                  borderColor: "var(--collie-accent)",
                 }
               : undefined
           }
-          title={pinned ? "取消钉住（切回顶部浮窗）" : "钉住独立窗口"}
+          title={pinned ? "取消钉住" : "钉住窗口"}
           aria-label={pinned ? "取消钉住" : "钉住"}
         >
           {pinned ? (
-            <Pin className="w-3.5 h-3.5" strokeWidth={1.8} />
+            <Pin className="w-4 h-4" strokeWidth={1.6} />
           ) : (
-            <PinOff className="w-3.5 h-3.5" strokeWidth={1.75} />
+            <PinOff className="w-4 h-4" strokeWidth={1.6} />
           )}
         </button>
 
-        {/* Settings */}
         <button
           type="button"
           onClick={() => setShowSettings(true)}
-          className="glass-pill w-8 h-8 rounded-lg flex items-center justify-center"
+          className="collie-ghost w-8 h-8 rounded-lg flex items-center justify-center"
           title="设置"
           aria-label="设置"
         >
-          <Settings className="w-3.5 h-3.5" strokeWidth={1.75} />
+          <Settings className="w-4 h-4" strokeWidth={1.6} />
         </button>
 
-        {/* Shrink back to top menu-bar compact board */}
         <button
           type="button"
           onClick={() => void setWindowMode("compact")}
-          className="glass-pill w-8 h-8 rounded-lg flex items-center justify-center"
-          title="缩小回顶部菜单栏小看板"
-          aria-label="缩小为顶部小窗"
+          className="collie-ghost w-8 h-8 rounded-lg flex items-center justify-center"
+          title="缩小回顶部小窗"
+          aria-label="缩小回顶部小窗"
         >
-          <Minimize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+          <Minimize2 className="w-4 h-4" strokeWidth={1.6} />
         </button>
 
-        {/* Collapse / Hide to top menu bar */}
         <button
           type="button"
           onClick={() => void hideWindow()}
-          className="glass-pill w-8 h-8 rounded-lg flex items-center justify-center"
-          title="收起到顶部菜单栏 (Esc)"
-          aria-label="收起到顶部菜单栏"
+          className="collie-ghost w-8 h-8 rounded-lg flex items-center justify-center"
+          title="收起到菜单栏 (Esc)"
+          aria-label="收起到菜单栏"
         >
-          <ChevronUp className="w-4 h-4" strokeWidth={1.9} />
+          <ChevronUp className="w-4 h-4" strokeWidth={1.6} />
         </button>
       </div>
     </header>

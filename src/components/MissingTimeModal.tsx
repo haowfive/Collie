@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Clock, Sparkles, X } from "lucide-react";
+import { Clock, X } from "lucide-react";
 import { api } from "../services/bridge";
 import { useCollieStore } from "../stores/useCollieStore";
 import type { IssueItem, TimeSuggestion } from "../types/collie";
@@ -116,7 +116,7 @@ export function MissingTimeModal() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center p-6"
       style={{ background: "var(--collie-backdrop)" }}
       onClick={() => setShowMissingTime(false)}
     >
@@ -126,22 +126,23 @@ export function MissingTimeModal() {
       >
         {/* Header */}
         <div
-          className="px-4 py-3 border-b flex items-center justify-between gap-3"
+          className="px-6 py-5 border-b flex items-center justify-between gap-3"
           style={{ borderColor: "var(--collie-border)" }}
         >
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             <Clock
               className="w-4 h-4"
-              strokeWidth={1.8}
+              strokeWidth={1.6}
               style={{ color: "var(--collie-warning)" }}
             />
-            <h2 className="text-sm font-semibold">
-              缺实际工时 Issue（{missingIssues.length}）
+            <h2 className="text-[16px] font-semibold tracking-[-0.01em]">
+              缺工时 Issue
             </h2>
+            <span className="collie-mono-meta">{missingIssues.length}</span>
           </div>
 
-          <div className="flex items-center gap-2">
-            <label className="inline-flex items-center gap-1.5 text-xs cursor-pointer select-none">
+          <div className="flex items-center gap-3">
+            <label className="inline-flex items-center gap-2 text-[13px] cursor-pointer select-none">
               <input
                 type="checkbox"
                 checked={includeBacklog}
@@ -149,45 +150,51 @@ export function MissingTimeModal() {
                 className="rounded accent-[var(--collie-accent)]"
               />
               <span style={{ color: "var(--collie-text-secondary)" }}>
-                包含待办/排期中
+                包含待办
               </span>
             </label>
             <button
               type="button"
               onClick={() => setShowMissingTime(false)}
-              className="glass-pill w-7 h-7 rounded-lg flex items-center justify-center"
+              className="collie-ghost w-8 h-8 rounded-lg flex items-center justify-center"
+              aria-label="关闭"
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-4 h-4" strokeWidth={1.6} />
             </button>
           </div>
         </div>
 
         {/* Body */}
-        <div className="flex-1 min-h-0 overflow-y-auto collie-scroll p-4 space-y-2.5">
+        <div className="flex-1 min-h-0 overflow-y-auto collie-scroll px-6 py-4">
           {missingIssues.length === 0 ? (
             <div
-              className="py-12 text-center text-xs"
+              className="py-16 text-center text-[13.5px]"
               style={{ color: "var(--collie-text-muted)" }}
             >
-              当前范围内所有推进/关闭的 Issue 均已填报实际工时
+              当前范围内已全部填报实际工时
             </div>
           ) : (
-            missingIssues.map((issue) => {
-              const key = `${issue.projectId}:${issue.iid}`;
-              const suggestion = suggestions[key];
-              const recommended = suggestion?.suggestedLabel;
-              const isBusy = submittingKey === key;
+            <div
+              className="divide-y"
+              style={{ borderColor: "var(--collie-border)" }}
+            >
+              {missingIssues.map((issue) => {
+                const key = `${issue.projectId}:${issue.iid}`;
+                const suggestion = suggestions[key];
+                const recommended = suggestion?.suggestedLabel;
+                const isBusy = submittingKey === key;
 
-              const pills = recommended && !BASE_DURATIONS.includes(recommended)
-                ? ["30m", "1h", recommended, "2h", "4h"]
-                : BASE_DURATIONS;
+                const pills =
+                  recommended && !BASE_DURATIONS.includes(recommended)
+                    ? ["30m", "1h", recommended, "2h", "4h"]
+                    : BASE_DURATIONS;
 
-              return (
-                <div
-                  key={key}
-                  className="glass-card rounded-xl p-3 space-y-2"
-                >
-                  <div className="flex items-start justify-between gap-2">
+                return (
+                  <div
+                    key={key}
+                    className="py-4 space-y-2.5"
+                    style={{ borderColor: "var(--collie-border)" }}
+                  >
                     <button
                       type="button"
                       onClick={() => {
@@ -199,114 +206,92 @@ export function MissingTimeModal() {
                           todoId: issue.todoId,
                         });
                       }}
-                      className="text-left min-w-0 flex-1 group"
+                      className="text-left w-full group space-y-1"
                     >
-                      <div className="flex items-center gap-1.5 text-[11px]">
-                        <span
-                          className="font-medium"
-                          style={{ color: "var(--collie-accent-text)" }}
-                        >
-                          {issue.projectName}
-                        </span>
-                        <span
-                          className="font-mono tabular-nums"
-                          style={{ color: "var(--collie-text-muted)" }}
-                        >
-                          #{issue.iid}
-                        </span>
-                        <span
-                          className="px-1.5 py-0.5 rounded text-[10px]"
-                          style={{
-                            background: "var(--collie-glass-subtle)",
-                            color: "var(--collie-text-muted)",
-                          }}
-                        >
+                      <div className="collie-mono-meta flex items-center gap-1.5">
+                        <span>{issue.projectName}</span>
+                        <span>·</span>
+                        <span>#{issue.iid}</span>
+                        <span>·</span>
+                        <span>
                           {issue.state === "closed"
                             ? "Closed"
                             : issue.labels[0]?.name ?? "Opened"}
                         </span>
                       </div>
-                      <div className="text-[13px] font-medium mt-0.5 group-hover:underline">
+                      <div className="text-[14px] font-medium leading-[1.5] group-hover:underline">
                         {issue.title}
                       </div>
                     </button>
-                  </div>
 
-                  {/* Pure-code time basis summary */}
-                  <div
-                    className="text-[11px] flex items-center gap-1.5"
-                    style={{ color: "var(--collie-text-secondary)" }}
-                  >
-                    <Sparkles
-                      className="w-3 h-3 shrink-0"
-                      style={{ color: "var(--collie-accent)" }}
-                    />
-                    <span>
+                    <div
+                      className="text-[12.5px]"
+                      style={{ color: "var(--collie-text-secondary)" }}
+                    >
                       {suggestion
-                        ? `参考：${suggestion.basisSummary}`
-                        : "正在计算 T3 会话与 Git 提交活跃参考时长..."}
-                    </span>
-                  </div>
+                        ? suggestion.basisSummary
+                        : "正在估算活跃时长"}
+                    </div>
 
-                  {/* 1-click duration pills */}
-                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                    {pills.map((dur) => {
-                      const isRec = recommended === dur;
-                      return (
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      {pills.map((dur) => {
+                        const isRec = recommended === dur;
+                        return (
+                          <button
+                            key={dur}
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleLog(issue, dur)}
+                            className={`h-8 px-3 rounded-lg text-[13px] font-medium tabular-nums ${
+                              isRec ? "glass-btn-primary" : "glass-pill"
+                            }`}
+                          >
+                            {isRec ? `推荐 ${dur}` : dur}
+                          </button>
+                        );
+                      })}
+
+                      {customOpenKey === key ? (
+                        <div className="inline-flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={customValue}
+                            onChange={(e) => setCustomValue(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") {
+                                void handleLog(issue, customValue);
+                              }
+                            }}
+                            placeholder="如 1h30m"
+                            autoFocus
+                            className="glass-input h-8 w-24 px-2.5 rounded-lg text-[13px] font-mono"
+                          />
+                          <button
+                            type="button"
+                            disabled={isBusy || !customValue.trim()}
+                            onClick={() => void handleLog(issue, customValue)}
+                            className="glass-btn-primary h-8 px-3 rounded-lg text-[13px] font-medium"
+                          >
+                            确定
+                          </button>
+                        </div>
+                      ) : (
                         <button
-                          key={dur}
                           type="button"
-                          disabled={isBusy}
-                          onClick={() => void handleLog(issue, dur)}
-                          className={`h-7 px-2.5 rounded-lg text-xs font-medium tabular-nums transition-colors ${
-                            isRec ? "glass-btn-primary" : "glass-pill"
-                          }`}
-                        >
-                          {isRec ? `推荐 ${dur}` : dur}
-                        </button>
-                      );
-                    })}
-
-                    {customOpenKey === key ? (
-                      <div className="inline-flex items-center gap-1">
-                        <input
-                          type="text"
-                          value={customValue}
-                          onChange={(e) => setCustomValue(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              void handleLog(issue, customValue);
-                            }
+                          onClick={() => {
+                            setCustomOpenKey(key);
+                            setCustomValue("");
                           }}
-                          placeholder="如 1h30m"
-                          autoFocus
-                          className="glass-input h-7 w-24 px-2 rounded-lg text-xs"
-                        />
-                        <button
-                          type="button"
-                          disabled={isBusy || !customValue.trim()}
-                          onClick={() => void handleLog(issue, customValue)}
-                          className="glass-btn-primary h-7 px-2.5 rounded-lg text-xs"
+                          className="collie-ghost h-8 px-3 rounded-lg text-[13px]"
                         >
-                          确定
+                          自定义
                         </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setCustomOpenKey(key);
-                          setCustomValue("");
-                        }}
-                        className="glass-pill h-7 px-2.5 rounded-lg text-xs"
-                      >
-                        自定义
-                      </button>
-                    )}
+                      )}
+                    </div>
                   </div>
-                </div>
-              );
-            })
+                );
+              })}
+            </div>
           )}
         </div>
       </div>

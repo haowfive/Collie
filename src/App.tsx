@@ -138,16 +138,22 @@ export function App() {
           <div className="flex-1 min-h-0 flex overflow-hidden">
             <main className="flex-1 min-w-0 flex flex-col overflow-hidden">
               {!initialized ? (
-                <div className="flex-1 flex items-center justify-center gap-2 text-xs" style={{ color: "var(--collie-text-muted)" }}>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  正在加载 Collie...
+                <div
+                  className="flex-1 flex items-center justify-center gap-2 text-[13.5px]"
+                  style={{ color: "var(--collie-text-muted)" }}
+                >
+                  <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.6} />
+                  正在加载 Collie
                 </div>
               ) : activeView === "overview" || !activeProject ? (
                 <OverviewPage />
               ) : !activeSnapshot ? (
-                <div className="flex-1 flex items-center justify-center gap-2 text-xs" style={{ color: "var(--collie-text-muted)" }}>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  正在同步「{activeProject.name}」...
+                <div
+                  className="flex-1 flex items-center justify-center gap-2 text-[13.5px]"
+                  style={{ color: "var(--collie-text-muted)" }}
+                >
+                  <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.6} />
+                  正在同步「{activeProject.name}」
                 </div>
               ) : (
                 <>
@@ -169,10 +175,10 @@ export function App() {
                       />
                     ) : (
                       <div
-                        className="h-full flex items-center justify-center text-xs"
+                        className="h-full flex items-center justify-center text-[13.5px]"
                         style={{ color: "var(--collie-text-muted)" }}
                       >
-                        该项目在远端暂无可用 Issue 看板
+                        暂无可用 Issue 看板
                       </div>
                     )}
                   </div>
@@ -194,22 +200,25 @@ export function App() {
 
       {toast && (
         <div
-          className="fixed left-1/2 -translate-x-1/2 bottom-4 z-[60] glass-popover rounded-xl px-3.5 py-2 flex items-center gap-2 text-xs max-w-md"
+          className="fixed left-1/2 -translate-x-1/2 bottom-5 z-[60] glass-popover rounded-xl px-4 py-2.5 flex items-center gap-2.5 text-[13.5px] max-w-md"
           role="status"
         >
           {toast.tone === "success" ? (
             <CheckCircle2
               className="w-4 h-4 shrink-0"
+              strokeWidth={1.6}
               style={{ color: "var(--collie-success)" }}
             />
           ) : toast.tone === "error" ? (
             <AlertCircle
               className="w-4 h-4 shrink-0"
+              strokeWidth={1.6}
               style={{ color: "var(--collie-danger)" }}
             />
           ) : (
             <Info
               className="w-4 h-4 shrink-0"
+              strokeWidth={1.6}
               style={{ color: "var(--collie-accent)" }}
             />
           )}
@@ -217,10 +226,10 @@ export function App() {
           <button
             type="button"
             onClick={clearToast}
-            className="opacity-65 hover:opacity-100 ml-1 shrink-0"
+            className="collie-ghost w-6 h-6 rounded-md flex items-center justify-center ml-1 shrink-0"
             aria-label="关闭提示"
           >
-            <X className="w-3.5 h-3.5" />
+            <X className="w-3.5 h-3.5" strokeWidth={1.6} />
           </button>
         </div>
       )}

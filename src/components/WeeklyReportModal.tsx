@@ -5,9 +5,7 @@ import {
   Check,
   Copy,
   ExternalLink,
-  FileText,
   Loader2,
-  Sparkles,
   X,
 } from "lucide-react";
 import { api } from "../services/bridge";
@@ -59,7 +57,6 @@ export function WeeklyReportModal() {
   const [previewMode, setPreviewMode] = useState(false);
   const [copied, setCopied] = useState(false);
 
-  // Initialize defaults when modal opens
   useEffect(() => {
     if (!showWeeklyReport || !settings) return;
     const range = computeDefaultWeeklyRange(
@@ -86,7 +83,6 @@ export function WeeklyReportModal() {
     setPreviewMode(false);
   }, [showWeeklyReport, settings, enabledProjects]);
 
-  // Auto-load weekly materials when range/projects/perspective change
   useEffect(() => {
     if (
       !showWeeklyReport ||
@@ -143,7 +139,6 @@ export function WeeklyReportModal() {
     if (generating || selectedProjectIds.length === 0) return;
     setGenerating(true);
     try {
-      // Persist last selected projects
       void saveSettings(
         {
           ...settings,
@@ -193,48 +188,50 @@ export function WeeklyReportModal() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center p-6"
       style={{ background: "var(--collie-backdrop)" }}
       onClick={() => setShowWeeklyReport(false)}
     >
       <div
-        className="glass-popover w-full max-w-4xl rounded-2xl overflow-hidden flex flex-col max-h-[88vh]"
+        className="glass-popover w-full max-w-5xl rounded-2xl overflow-hidden flex flex-col max-h-[88vh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div
-          className="px-4 py-3 border-b flex items-center justify-between gap-3"
+          className="px-6 py-5 border-b flex items-center justify-between gap-3"
           style={{ borderColor: "var(--collie-border)" }}
         >
-          <div className="flex items-center gap-2">
-            <FileText
-              className="w-4 h-4"
-              strokeWidth={1.8}
-              style={{ color: "var(--collie-accent)" }}
-            />
-            <h2 className="text-sm font-semibold">周报生成器</h2>
-          </div>
+          <h2 className="text-[16px] font-semibold tracking-[-0.01em]">
+            生成周报
+          </h2>
           <button
             type="button"
             onClick={() => setShowWeeklyReport(false)}
-            className="glass-pill w-7 h-7 rounded-lg flex items-center justify-center"
+            className="collie-ghost w-8 h-8 rounded-lg flex items-center justify-center"
+            aria-label="关闭"
           >
-            <X className="w-3.5 h-3.5" />
+            <X className="w-4 h-4" strokeWidth={1.6} />
           </button>
         </div>
 
         {/* 2-Column Body */}
-        <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x overflow-hidden" style={{ borderColor: "var(--collie-border)" }}>
+        <div
+          className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x overflow-hidden"
+          style={{ borderColor: "var(--collie-border)" }}
+        >
           {/* Left: Filters + Materials + Channel */}
-          <div className="p-4 overflow-y-auto collie-scroll space-y-3.5 text-xs">
+          <div
+            className="p-6 overflow-y-auto collie-scroll space-y-5 text-[13.5px]"
+            style={{ borderColor: "var(--collie-border)" }}
+          >
             {/* Date Range + Presets */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
                 <label
-                  className="font-medium"
+                  className="text-[13px] font-medium"
                   style={{ color: "var(--collie-text-secondary)" }}
                 >
-                  时间范围（默认自动倒推）
+                  时间范围
                 </label>
                 <div className="flex items-center gap-1">
                   {PRESETS.map((p) => (
@@ -242,70 +239,75 @@ export function WeeklyReportModal() {
                       key={p.id}
                       type="button"
                       onClick={() => handleApplyPreset(p.id)}
-                      className="glass-pill h-6 px-2 rounded-md text-[11px]"
+                      className="collie-ghost h-7 px-2 rounded-md text-[12px]"
                     >
                       {p.label}
                     </button>
                   ))}
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-2.5">
                 <input
                   type="date"
                   value={startDate}
                   onChange={(e) => setStartDate(e.target.value)}
-                  className="glass-input h-8 px-2.5 rounded-lg text-xs tabular-nums"
+                  className="glass-input h-9 px-3 rounded-lg text-[13px] font-mono tabular-nums"
                 />
                 <input
                   type="date"
                   value={endDate}
                   onChange={(e) => setEndDate(e.target.value)}
-                  className="glass-input h-8 px-2.5 rounded-lg text-xs tabular-nums"
+                  className="glass-input h-9 px-3 rounded-lg text-[13px] font-mono tabular-nums"
                 />
               </div>
             </div>
 
             {/* Perspective & Projects */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
+            <div className="space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
                 <label
-                  className="font-medium"
+                  className="text-[13px] font-medium"
                   style={{ color: "var(--collie-text-secondary)" }}
                 >
-                  周报视角与项目范围
+                  视角与项目
                 </label>
                 <div
-                  className="flex items-center p-0.5 rounded-lg border"
-                  style={{
-                    background: "var(--collie-glass-subtle)",
-                    borderColor: "var(--collie-border)",
-                  }}
+                  className="flex items-center p-0.5 rounded-lg"
+                  style={{ background: "var(--collie-glass-subtle)" }}
                 >
                   <button
                     type="button"
                     onClick={() => setPerspective("personal")}
-                    className="h-6 px-2 rounded-md text-[11px] font-medium"
+                    className="h-7 px-2.5 rounded-md text-[12.5px] font-medium transition-colors"
                     style={{
                       background:
                         perspective === "personal"
                           ? "var(--collie-glass-strong)"
                           : "transparent",
+                      color:
+                        perspective === "personal"
+                          ? "var(--collie-text-primary)"
+                          : "var(--collie-text-secondary)",
                     }}
                   >
-                    个人周报
+                    个人
                   </button>
                   <button
                     type="button"
                     onClick={() => setPerspective("manager")}
-                    className="h-6 px-2 rounded-md text-[11px] font-medium"
+                    className="h-7 px-2.5 rounded-md text-[12.5px] font-medium transition-colors"
                     style={{
                       background:
                         perspective === "manager"
                           ? "var(--collie-glass-strong)"
                           : "transparent",
+                      color:
+                        perspective === "manager"
+                          ? "var(--collie-text-primary)"
+                          : "var(--collie-text-secondary)",
                     }}
                   >
-                    管理者项目周报
+                    项目视角
                   </button>
                 </div>
               </div>
@@ -318,17 +320,14 @@ export function WeeklyReportModal() {
                       key={proj.id}
                       type="button"
                       onClick={() => toggleProject(proj.id)}
-                      className="h-7 px-2.5 rounded-lg text-xs font-medium border transition-colors"
+                      className="h-8 px-3 rounded-lg text-[13px] font-medium transition-colors"
                       style={{
                         background: active
                           ? "var(--collie-accent-soft)"
-                          : "var(--collie-glass-bg)",
+                          : "var(--collie-glass-subtle)",
                         color: active
                           ? "var(--collie-accent-text)"
                           : "var(--collie-text-secondary)",
-                        borderColor: active
-                          ? "var(--collie-accent)"
-                          : "var(--collie-border)",
                       }}
                     >
                       {proj.name}
@@ -338,15 +337,20 @@ export function WeeklyReportModal() {
               </div>
             </div>
 
-            {/* Fetched Materials Checklist */}
-            <div className="space-y-1.5">
+            {/* Materials Checklist */}
+            <div className="space-y-2">
               <div className="flex items-center justify-between">
-                <label
-                  className="font-medium"
-                  style={{ color: "var(--collie-text-secondary)" }}
-                >
-                  工作素材清单（已选 {selectedCount}/{materials.length}）
-                </label>
+                <div className="flex items-baseline gap-2">
+                  <label
+                    className="text-[13px] font-medium"
+                    style={{ color: "var(--collie-text-secondary)" }}
+                  >
+                    工作素材
+                  </label>
+                  <span className="collie-mono-meta">
+                    {selectedCount}/{materials.length}
+                  </span>
+                </div>
                 {materials.length > 0 && (
                   <button
                     type="button"
@@ -356,7 +360,7 @@ export function WeeklyReportModal() {
                         prev.map((m) => ({ ...m, selected: !allSelected }))
                       );
                     }}
-                    className="text-[11px] hover:underline"
+                    className="text-[12.5px] hover:underline"
                     style={{ color: "var(--collie-accent-text)" }}
                   >
                     {selectedCount === materials.length ? "全不选" : "全选"}
@@ -365,69 +369,54 @@ export function WeeklyReportModal() {
               </div>
 
               <div
-                className="rounded-xl border max-h-44 overflow-y-auto collie-scroll p-1.5 space-y-1"
-                style={{
-                  background: "var(--collie-glass-subtle)",
-                  borderColor: "var(--collie-border)",
-                }}
+                className="rounded-xl max-h-48 overflow-y-auto collie-scroll p-2 space-y-0.5"
+                style={{ background: "var(--collie-glass-subtle)" }}
               >
                 {loadingMaterials ? (
                   <div
-                    className="py-6 text-center"
+                    className="py-8 text-center text-[13px]"
                     style={{ color: "var(--collie-text-muted)" }}
                   >
-                    正在拉取时段内 Issue 与 MR...
+                    正在拉取时段内素材
                   </div>
                 ) : materials.length === 0 ? (
                   <div
-                    className="py-6 text-center"
+                    className="py-8 text-center text-[13px]"
                     style={{ color: "var(--collie-text-muted)" }}
                   >
-                    该时段内暂无匹配素材
+                    暂无匹配素材
                   </div>
                 ) : (
                   materials.map((item) => (
                     <label
                       key={item.key}
-                      className="flex items-start gap-2 p-1.5 rounded-lg cursor-pointer hover:bg-black/[0.03] dark:hover:bg-white/[0.04]"
+                      className="flex items-start gap-2.5 p-2 rounded-lg cursor-pointer hover:bg-[var(--collie-glass-hover)] transition-colors"
                     >
                       <input
                         type="checkbox"
                         checked={item.selected}
                         onChange={() => toggleMaterial(item.key)}
-                        className="mt-0.5 rounded accent-[var(--collie-accent)]"
+                        className="mt-1 rounded accent-[var(--collie-accent)]"
                       />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5 text-[11px]">
-                          <span style={{ color: "var(--collie-accent-text)" }}>
-                            {item.projectName}
-                          </span>
-                          <span
-                            className="font-mono tabular-nums"
-                            style={{ color: "var(--collie-text-muted)" }}
-                          >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="text-[13.5px] font-medium truncate">
+                          {item.title}
+                        </div>
+                        <div className="collie-mono-meta flex items-center gap-1.5">
+                          <span>{item.projectName}</span>
+                          <span>·</span>
+                          <span>
                             {item.kind === "mr" ? "!" : "#"}
                             {item.iid}
                           </span>
-                          <span
-                            className="px-1 rounded text-[10px]"
-                            style={{
-                              background: "var(--collie-glass-bg)",
-                              color: "var(--collie-text-muted)",
-                            }}
-                          >
-                            {item.statusTag}
-                          </span>
+                          <span>·</span>
+                          <span>{item.statusTag}</span>
                           {item.timeSpentHuman && (
-                            <span
-                              className="tabular-nums ml-auto"
-                              style={{ color: "var(--collie-text-muted)" }}
-                            >
+                            <span className="ml-auto">
                               {item.timeSpentHuman}
                             </span>
                           )}
                         </div>
-                        <div className="truncate">{item.title}</div>
                       </div>
                     </label>
                   ))
@@ -436,30 +425,30 @@ export function WeeklyReportModal() {
             </div>
 
             {/* Extra Notes */}
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <label
-                className="font-medium"
+                className="text-[13px] font-medium"
                 style={{ color: "var(--collie-text-secondary)" }}
               >
-                补充事项（线下沟通 / 会议 / 临时支援）
+                补充事项（可选）
               </label>
               <textarea
                 value={extraNotes}
                 onChange={(e) => setExtraNotes(e.target.value)}
                 rows={2}
-                placeholder="可选，填写不在 GitLab 里的本周事项..."
-                className="glass-input w-full rounded-xl px-2.5 py-2 text-xs resize-none"
+                placeholder="会议、沟通或未记录在 GitLab 的事项"
+                className="glass-input w-full rounded-xl px-3 py-2 text-[13.5px] leading-[1.55] resize-none"
               />
             </div>
 
             {/* Template + Dual Channel */}
-            <div className="grid grid-cols-1 gap-2.5">
-              <div className="space-y-1">
+            <div className="space-y-3">
+              <div className="space-y-1.5">
                 <label
-                  className="font-medium"
+                  className="text-[13px] font-medium"
                   style={{ color: "var(--collie-text-secondary)" }}
                 >
-                  周报模板
+                  模板
                 </label>
                 <select
                   value={templateId}
@@ -468,7 +457,7 @@ export function WeeklyReportModal() {
                     const found = templates.find((t) => t.id === e.target.value);
                     if (found) setWriteToDingtalk(found.writeToDingtalk);
                   }}
-                  className="glass-input w-full h-8 px-2.5 rounded-lg text-xs"
+                  className="glass-input w-full h-9 px-3 rounded-lg text-[13.5px]"
                 >
                   {templates.map((tpl) => (
                     <option key={tpl.id} value={tpl.id}>
@@ -478,18 +467,18 @@ export function WeeklyReportModal() {
                 </select>
               </div>
 
-              <div className="space-y-1.5">
+              <div className="space-y-2">
                 <label
-                  className="font-medium"
+                  className="text-[13px] font-medium"
                   style={{ color: "var(--collie-text-secondary)" }}
                 >
-                  AI 生成通道
+                  生成通道
                 </label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-2.5">
                   <button
                     type="button"
                     onClick={() => setChannel("t3code")}
-                    className="p-2 rounded-xl border text-left transition-colors"
+                    className="p-3 rounded-xl border text-left transition-colors"
                     style={{
                       background:
                         channel === "t3code"
@@ -498,21 +487,21 @@ export function WeeklyReportModal() {
                       borderColor:
                         channel === "t3code"
                           ? "var(--collie-accent)"
-                          : "var(--collie-border)",
+                          : "transparent",
                     }}
                   >
-                    <div className="font-medium">通道 1：T3 Code</div>
+                    <div className="font-medium text-[13.5px]">T3 Code</div>
                     <div
-                      className="text-[10.5px] mt-0.5"
+                      className="text-[12px] mt-0.5"
                       style={{ color: "var(--collie-text-muted)" }}
                     >
-                      可复用钉钉 MCP 写回
+                      支持钉钉 MCP 写回
                     </div>
                   </button>
                   <button
                     type="button"
                     onClick={() => setChannel("generic")}
-                    className="p-2 rounded-xl border text-left transition-colors"
+                    className="p-3 rounded-xl border text-left transition-colors"
                     style={{
                       background:
                         channel === "generic"
@@ -521,28 +510,31 @@ export function WeeklyReportModal() {
                       borderColor:
                         channel === "generic"
                           ? "var(--collie-accent)"
-                          : "var(--collie-border)",
+                          : "transparent",
                     }}
                   >
-                    <div className="font-medium">通道 2：通用连接</div>
+                    <div className="font-medium text-[13.5px]">通用接口</div>
                     <div
-                      className="text-[10.5px] mt-0.5"
+                      className="text-[12px] mt-0.5"
                       style={{ color: "var(--collie-text-muted)" }}
                     >
-                      弹窗直出 Markdown
+                      直接生成 Markdown
                     </div>
                   </button>
                 </div>
 
                 {channel === "t3code" && (
-                  <label className="inline-flex items-center gap-2 pt-0.5 cursor-pointer select-none">
+                  <label
+                    className="inline-flex items-center gap-2 pt-1 text-[13px] cursor-pointer select-none"
+                    style={{ color: "var(--collie-text-secondary)" }}
+                  >
                     <input
                       type="checkbox"
                       checked={writeToDingtalk}
                       onChange={(e) => setWriteToDingtalk(e.target.checked)}
                       className="rounded accent-[var(--collie-accent)]"
                     />
-                    <span>在 T3 Code 会话中准备写入钉钉（确认草稿后通过钉钉 MCP 提交）</span>
+                    <span>草稿确认后在 T3 Code 中写入钉钉</span>
                   </label>
                 )}
               </div>
@@ -552,33 +544,30 @@ export function WeeklyReportModal() {
               type="button"
               disabled={generating || selectedProjectIds.length === 0}
               onClick={() => void handleGenerate()}
-              className="glass-btn-primary w-full h-9 rounded-xl text-xs font-medium inline-flex items-center justify-center gap-1.5"
+              className="glass-btn-primary w-full h-10 rounded-xl text-[14px] font-medium inline-flex items-center justify-center gap-2"
             >
               {generating ? (
                 <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  正在生成周报...
+                  <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.6} />
+                  正在生成
                 </>
               ) : (
-                <>
-                  <Sparkles className="w-3.5 h-3.5" />
-                  生成周报草稿
-                </>
+                "生成周报草稿"
               )}
             </button>
           </div>
 
-          {/* Right: Editable Markdown Output + Preview + Copy + T3 Link */}
+          {/* Right: Editable Markdown Output + Preview + Copy */}
           <div
-            className="p-4 flex flex-col min-h-0 space-y-2.5"
+            className="p-6 flex flex-col min-h-0 space-y-3"
             style={{ borderColor: "var(--collie-border)" }}
           >
             <div className="flex items-center justify-between gap-2">
               <span
-                className="text-xs font-semibold"
+                className="text-[13.5px] font-semibold"
                 style={{ color: "var(--collie-text-secondary)" }}
               >
-                周报成稿（可现场微调）
+                周报成稿
               </span>
               <div className="flex items-center gap-1.5">
                 {editableContent && (
@@ -586,19 +575,19 @@ export function WeeklyReportModal() {
                     <button
                       type="button"
                       onClick={() => setPreviewMode((v) => !v)}
-                      className="glass-pill h-7 px-2.5 rounded-lg text-xs"
+                      className="collie-ghost h-8 px-2.5 rounded-lg text-[13px]"
                     >
-                      {previewMode ? "编辑原文" : "预览渲染"}
+                      {previewMode ? "编辑" : "预览"}
                     </button>
                     <button
                       type="button"
                       onClick={() => void handleCopy()}
-                      className="glass-pill h-7 px-2.5 rounded-lg text-xs inline-flex items-center gap-1"
+                      className="collie-ghost h-8 px-2.5 rounded-lg text-[13px] inline-flex items-center gap-1.5"
                     >
                       {copied ? (
-                        <Check className="w-3.5 h-3.5" />
+                        <Check className="w-3.5 h-3.5" strokeWidth={1.6} />
                       ) : (
-                        <Copy className="w-3.5 h-3.5" />
+                        <Copy className="w-3.5 h-3.5" strokeWidth={1.6} />
                       )}
                       {copied ? "已复制" : "复制"}
                     </button>
@@ -617,9 +606,9 @@ export function WeeklyReportModal() {
                         void api.openExternalUrl(result.threadLink);
                       }
                     }}
-                    className="glass-btn-primary h-7 px-2.5 rounded-lg text-xs inline-flex items-center gap-1"
+                    className="glass-btn-primary h-8 px-3 rounded-lg text-[13px] font-medium inline-flex items-center gap-1.5"
                   >
-                    <ExternalLink className="w-3 h-3" />
+                    <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.6} />
                     打开 T3 会话
                   </button>
                 )}
@@ -628,21 +617,18 @@ export function WeeklyReportModal() {
 
             {!editableContent ? (
               <div
-                className="flex-1 rounded-xl border border-dashed flex items-center justify-center p-6 text-center text-xs"
+                className="flex-1 rounded-xl flex items-center justify-center p-8 text-center text-[13.5px]"
                 style={{
-                  borderColor: "var(--collie-border)",
+                  background: "var(--collie-glass-subtle)",
                   color: "var(--collie-text-muted)",
                 }}
               >
-                选择时间区间与素材后，点击左侧「生成周报草稿」
+                选择时间与素材后，点击左侧生成周报草稿
               </div>
             ) : previewMode ? (
               <div
-                className="flex-1 min-h-0 overflow-y-auto collie-scroll rounded-xl border p-3.5 collie-markdown select-text"
-                style={{
-                  background: "var(--collie-glass-subtle)",
-                  borderColor: "var(--collie-border)",
-                }}
+                className="flex-1 min-h-0 overflow-y-auto collie-scroll rounded-xl p-5 collie-markdown select-text"
+                style={{ background: "var(--collie-glass-subtle)" }}
               >
                 <ReactMarkdown remarkPlugins={[remarkGfm]}>
                   {editableContent}
@@ -652,7 +638,7 @@ export function WeeklyReportModal() {
               <textarea
                 value={editableContent}
                 onChange={(e) => setEditableContent(e.target.value)}
-                className="glass-input flex-1 min-h-[260px] w-full rounded-xl p-3 font-mono text-xs leading-relaxed resize-none select-text"
+                className="glass-input flex-1 min-h-[280px] w-full rounded-xl p-4 font-mono text-[13px] leading-[1.65] resize-none select-text"
               />
             )}
           </div>

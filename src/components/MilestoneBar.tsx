@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { Flag, Users } from "lucide-react";
+import { Flag } from "lucide-react";
 import { useCollieStore } from "../stores/useCollieStore";
 import type { BoardInfo, ProjectConfig, ProjectSnapshot } from "../types/collie";
 import { computeMilestoneProgress } from "../utils/boardHelpers";
@@ -50,25 +50,26 @@ export function MilestoneBar({ project, snapshot, board }: MilestoneBarProps) {
 
   return (
     <div
-      className="px-4 py-2 border-b flex flex-wrap items-center gap-3 shrink-0"
+      className="px-6 py-4 border-b flex flex-wrap items-center gap-6 shrink-0"
       style={{
         borderColor: "var(--collie-border)",
-        background: "var(--collie-glass-subtle)",
+        background: "var(--collie-shell-bg)",
       }}
     >
       {/* Milestone Selector */}
-      <div className="flex items-center gap-1.5 shrink-0">
+      <div className="flex items-center gap-2 shrink-0">
         <Flag
-          className="w-3.5 h-3.5"
-          strokeWidth={1.8}
-          style={{ color: "var(--collie-accent)" }}
+          className="w-4 h-4 shrink-0"
+          strokeWidth={1.6}
+          style={{ color: "var(--collie-text-muted)" }}
         />
         <select
           value={milestoneFilter ?? ""}
           onChange={(e) =>
             setMilestoneFilter(e.target.value ? Number(e.target.value) : null)
           }
-          className="glass-input h-7 px-2 rounded-lg text-xs font-medium max-w-[190px]"
+          className="collie-ghost h-8 px-2 rounded-lg text-[13.5px] font-medium max-w-[200px] cursor-pointer"
+          style={{ color: "var(--collie-text-primary)" }}
           aria-label="选择 Milestone"
         >
           <option value="">全部 Milestone</option>
@@ -81,11 +82,19 @@ export function MilestoneBar({ project, snapshot, board }: MilestoneBarProps) {
         </select>
       </div>
 
-      {/* Segmented Multi-Color Progress Bar */}
-      <div className="flex items-center gap-2.5 flex-1 min-w-[200px] max-w-[380px]">
+      {/* 20px Tabular Completion + Clean 6px Segmented Bar */}
+      <div className="flex items-center gap-3.5 flex-1 min-w-[220px] max-w-[400px]">
+        <div className="flex items-baseline gap-1.5 shrink-0">
+          <span className="text-[20px] font-semibold leading-none tabular-nums tracking-[-0.02em]">
+            {progress.percentage}%
+          </span>
+          <span className="collie-mono-meta">
+            {progress.completed}/{progress.total}
+          </span>
+        </div>
         <div
-          className="flex-1 h-2 rounded-full overflow-hidden flex"
-          style={{ background: "var(--collie-border)" }}
+          className="flex-1 h-1.5 rounded-full overflow-hidden flex"
+          style={{ background: "var(--collie-glass-hover)" }}
         >
           {progress.segments.map((seg) => (
             <div
@@ -98,26 +107,15 @@ export function MilestoneBar({ project, snapshot, board }: MilestoneBarProps) {
             />
           ))}
         </div>
-        <span
-          className="tabular-nums text-xs font-medium shrink-0"
-          style={{ color: "var(--collie-text-secondary)" }}
-        >
-          {progress.completed}/{progress.total} ({progress.percentage}%)
-        </span>
       </div>
 
-      {/* Member Quick-Filter Pills */}
+      {/* Quiet Borderless Member Filter Chips */}
       {memberCounts.length > 0 && (
-        <div className="flex items-center gap-1.5 overflow-x-auto collie-scroll ml-auto">
-          <Users
-            className="w-3.5 h-3.5 shrink-0"
-            strokeWidth={1.75}
-            style={{ color: "var(--collie-text-muted)" }}
-          />
+        <div className="flex items-center gap-1 overflow-x-auto collie-scroll ml-auto">
           <button
             type="button"
             onClick={() => setMemberFilter(null)}
-            className="h-6 px-2 rounded-md text-[11px] font-medium transition-colors shrink-0"
+            className="h-7 px-2.5 rounded-lg text-[12.5px] font-medium transition-colors shrink-0"
             style={{
               background:
                 memberFilter === null
@@ -137,25 +135,20 @@ export function MilestoneBar({ project, snapshot, board }: MilestoneBarProps) {
               <button
                 key={member.id}
                 type="button"
-                onClick={() =>
-                  setMemberFilter(active ? null : member.id)
-                }
-                className="h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 transition-colors shrink-0 border"
+                onClick={() => setMemberFilter(active ? null : member.id)}
+                className="h-7 px-2.5 rounded-lg text-[12.5px] font-medium inline-flex items-center gap-1.5 transition-colors shrink-0 hover:bg-[var(--collie-glass-hover)]"
                 style={{
                   background: active
                     ? "var(--collie-accent-soft)"
-                    : "var(--collie-glass-bg)",
+                    : "transparent",
                   color: active
                     ? "var(--collie-accent-text)"
                     : "var(--collie-text-secondary)",
-                  borderColor: active
-                    ? "var(--collie-accent)"
-                    : "var(--collie-border)",
                 }}
               >
                 <UserAvatar user={member} size="xs" />
                 <span>{member.name}</span>
-                <span className="tabular-nums opacity-75">{count}</span>
+                <span className="collie-mono-meta">{count}</span>
               </button>
             );
           })}

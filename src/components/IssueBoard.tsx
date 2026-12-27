@@ -12,11 +12,8 @@ import {
   type DragStartEvent,
 } from "@dnd-kit/core";
 import {
-  AtSign,
-  Clock,
   GitPullRequest,
   MessageSquare,
-  Play,
   WifiOff,
 } from "lucide-react";
 import { api } from "../services/bridge";
@@ -170,19 +167,21 @@ export function IssueBoard({ project, snapshot, board }: IssueBoardProps) {
   };
 
   return (
-    <div className="h-full flex flex-col min-h-0">
+    <div
+      className="h-full flex flex-col min-h-0"
+      style={{ background: "var(--collie-shell-bg)" }}
+    >
       {snapshot.offline && (
         <div
-          className="mx-4 mt-3 rounded-xl px-3 py-2 border flex items-center gap-2 text-xs shrink-0"
+          className="mx-6 mt-4 rounded-xl px-4 py-2.5 flex items-center gap-2 text-[13px] shrink-0"
           style={{
             background: "var(--collie-warning-soft)",
-            borderColor: "rgba(217, 119, 6, 0.25)",
             color: "var(--collie-warning)",
           }}
         >
-          <WifiOff className="w-3.5 h-3.5 shrink-0" />
+          <WifiOff className="w-4 h-4 shrink-0" strokeWidth={1.6} />
           <span>
-            暂不可用 · 当前展示上次缓存数据，拖拽写回已暂停
+            暂不可用，当前显示上次缓存，拖拽写回已暂停
             {snapshot.errorMessage ? `（${snapshot.errorMessage}）` : ""}
           </span>
         </div>
@@ -195,8 +194,8 @@ export function IssueBoard({ project, snapshot, board }: IssueBoardProps) {
         onDragEnd={handleDragEnd}
         onDragCancel={() => setActiveDrag(null)}
       >
-        <div className="flex-1 min-h-0 overflow-x-auto overflow-y-hidden collie-scroll p-3.5">
-          <div className="h-full flex items-stretch gap-3 min-w-max">
+        <div className="flex-1 min-h-0 overflow-x-auto overflow-y-hidden collie-scroll p-6">
+          <div className="h-full flex items-stretch gap-5 min-w-max">
             {columns.map(({ list, cards }) => (
               <BoardColumnView
                 key={list.id}
@@ -225,7 +224,7 @@ export function IssueBoard({ project, snapshot, board }: IssueBoardProps) {
 
         <DragOverlay dropAnimation={null}>
           {activeDrag ? (
-            <div className="w-[272px] opacity-95 rotate-[0.8deg] pointer-events-none">
+            <div className="w-[280px] opacity-95 pointer-events-none">
               <IssueCardContent
                 issue={activeDrag.card.issue}
                 remainingLabels={activeDrag.card.remainingLabels}
@@ -270,53 +269,34 @@ function BoardColumnView({
   return (
     <div
       ref={setNodeRef}
-      className="glass-column w-[280px] rounded-2xl flex flex-col max-h-full transition-colors"
+      className="glass-column w-[308px] rounded-2xl p-3.5 flex flex-col max-h-full transition-colors"
       style={{
-        borderColor: isOver ? "var(--collie-accent)" : "var(--collie-border)",
+        borderColor: isOver ? "var(--collie-accent)" : "transparent",
         boxShadow: isOver ? "0 0 0 2px var(--collie-accent-soft)" : undefined,
       }}
     >
-      {/* Column Header */}
-      <div
-        className="px-3 py-2.5 flex items-center justify-between gap-2 border-b shrink-0"
-        style={{ borderColor: "var(--collie-border)" }}
-      >
+      {/* Clean Column Header */}
+      <div className="px-1.5 pb-3 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <span
-            className="w-2.5 h-2.5 rounded-full shrink-0"
+            className="w-[7px] h-[7px] rounded-full shrink-0"
             style={{ backgroundColor: list.color || "#94a3b8" }}
           />
-          <h3 className="text-xs font-semibold truncate">{list.title}</h3>
+          <h3 className="text-[14px] font-semibold truncate">{list.title}</h3>
           {listTypeTag && (
-            <span
-              className="px-1 py-0.5 rounded text-[10px] shrink-0"
-              style={{
-                background: "var(--collie-glass-bg)",
-                color: "var(--collie-text-muted)",
-              }}
-            >
-              {listTypeTag}
-            </span>
+            <span className="collie-mono-meta shrink-0">{listTypeTag}</span>
           )}
         </div>
-        <span
-          className="tabular-nums text-[11px] font-medium px-1.5 py-0.5 rounded-md shrink-0"
-          style={{
-            background: "var(--collie-glass-bg)",
-            color: "var(--collie-text-muted)",
-          }}
-        >
-          {cards.length}
-        </span>
+        <span className="collie-mono-meta shrink-0">{cards.length}</span>
       </div>
 
       {/* Cards */}
-      <div className="flex-1 min-h-0 overflow-y-auto collie-scroll p-2 space-y-2">
+      <div className="flex-1 min-h-0 overflow-y-auto collie-scroll space-y-2.5 pr-0.5">
         {cards.length === 0 ? (
           <div
-            className="py-6 text-center text-[11px] rounded-xl border border-dashed"
+            className="py-10 text-center text-[12.5px] rounded-xl border border-dashed"
             style={{
-              borderColor: "var(--collie-border)",
+              borderColor: "var(--collie-border-strong)",
               color: "var(--collie-text-muted)",
             }}
           >
@@ -395,10 +375,16 @@ function IssueCardContent({
 }) {
   const missingTime = isMissingActualTime(issue);
   const firstAssignee = issue.assignees[0] ?? null;
+  const visibleLabels = remainingLabels.slice(0, 2);
+  const hasLine2 =
+    visibleLabels.length > 0 ||
+    Boolean(issue.linkedThread) ||
+    issue.hasMentionForMe ||
+    missingTime;
 
   return (
     <article
-      className="glass-card rounded-xl p-2.5 cursor-pointer group space-y-2"
+      className="glass-card rounded-xl p-4 cursor-pointer group space-y-2.5 hover:-translate-y-0.5 hover:border-[var(--collie-accent)]/40"
       style={{
         borderColor: isSelected ? "var(--collie-accent)" : undefined,
         boxShadow: isOverlay
@@ -408,26 +394,15 @@ function IssueCardContent({
           : undefined,
       }}
     >
-      {/* Line 1: #iid + Title (2-line clamp) */}
-      <div className="flex items-start gap-1.5">
-        <span
-          className="font-mono tabular-nums text-[11px] font-medium pt-0.5 shrink-0"
-          style={{ color: "var(--collie-text-muted)" }}
-        >
-          #{issue.iid}
-        </span>
-        <h4 className="text-[12.5px] font-medium leading-snug line-clamp-2 flex-1">
-          {issue.title}
-        </h4>
-      </div>
+      {/* Tier 1: Calm 14px Issue Title */}
+      <h4 className="text-[14px] font-medium leading-[1.55] line-clamp-2">
+        {issue.title}
+      </h4>
 
-      {/* Line 2: Original non-column GitLab labels + compact status badges */}
-      {(remainingLabels.length > 0 ||
-        issue.linkedThread ||
-        issue.hasMentionForMe ||
-        missingTime) && (
-        <div className="flex flex-wrap items-center gap-1">
-          {remainingLabels.map((lbl) => (
+      {/* Tier 2: Up to 2 dot-tinted labels + quiet status signals */}
+      {hasLine2 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {visibleLabels.map((lbl) => (
             <LabelChip key={lbl.name} label={lbl} compact />
           ))}
           {issue.linkedThread && (
@@ -435,62 +410,72 @@ function IssueCardContent({
           )}
           {issue.hasMentionForMe && (
             <span
-              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[11px] font-medium"
+              className="inline-flex items-center gap-1 px-1.5 py-1 rounded-md text-[11.5px] font-medium leading-none"
               style={{
                 background: "var(--collie-danger-soft)",
                 color: "var(--collie-danger)",
               }}
             >
-              <AtSign className="w-2.5 h-2.5" strokeWidth={2} />我
+              <span
+                className="w-1.5 h-1.5 rounded-full"
+                style={{ background: "var(--collie-danger)" }}
+              />
+              @我
             </span>
           )}
           {missingTime && (
             <span
-              className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[11px] font-medium"
+              className="inline-flex items-center gap-1 px-1.5 py-1 rounded-md text-[11.5px] font-medium leading-none"
               style={{
                 background: "var(--collie-warning-soft)",
                 color: "var(--collie-warning)",
               }}
             >
-              <Clock className="w-2.5 h-2.5" strokeWidth={1.8} />
+              <span
+                className="w-1.5 h-1.5 rounded-full"
+                style={{ background: "var(--collie-warning)" }}
+              />
               缺工时
             </span>
           )}
         </div>
       )}
 
-      {/* Line 3: Assignee + MR count + Comment count + hover quick action */}
+      {/* Tier 3: 11.5px mono #iid + quiet avatar/counts + hover-revealed action */}
       <div className="flex items-center justify-between gap-2 pt-0.5">
-        <div
-          className="flex items-center gap-2 min-w-0 text-[11px]"
-          style={{ color: "var(--collie-text-muted)" }}
-        >
-          {firstAssignee ? (
-            <span className="inline-flex items-center gap-1 min-w-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="collie-mono-meta shrink-0">#{issue.iid}</span>
+          {firstAssignee && (
+            <span className="inline-flex items-center gap-1.5 min-w-0">
               <UserAvatar user={firstAssignee} size="xs" />
-              <span className="truncate max-w-[72px]">{firstAssignee.name}</span>
+              <span
+                className="text-[12px] truncate max-w-[76px]"
+                style={{ color: "var(--collie-text-muted)" }}
+              >
+                {firstAssignee.name}
+              </span>
               {issue.assignees.length > 1 && (
-                <span className="tabular-nums">+{issue.assignees.length - 1}</span>
+                <span className="collie-mono-meta">
+                  +{issue.assignees.length - 1}
+                </span>
               )}
             </span>
-          ) : (
-            <span>未指派</span>
           )}
           {issue.mergeRequestsCount > 0 && (
             <span
-              className="inline-flex items-center gap-0.5 tabular-nums shrink-0"
+              className="collie-mono-meta inline-flex items-center gap-0.5 shrink-0"
               title="关联 MR 数"
             >
-              <GitPullRequest className="w-3 h-3" strokeWidth={1.75} />
+              <GitPullRequest className="w-3 h-3" strokeWidth={1.6} />
               {issue.mergeRequestsCount}
             </span>
           )}
           {issue.userNotesCount > 0 && (
             <span
-              className="inline-flex items-center gap-0.5 tabular-nums shrink-0"
+              className="collie-mono-meta inline-flex items-center gap-0.5 shrink-0"
               title="评论数"
             >
-              <MessageSquare className="w-3 h-3" strokeWidth={1.75} />
+              <MessageSquare className="w-3 h-3" strokeWidth={1.6} />
               {issue.userNotesCount}
             </span>
           )}
@@ -504,14 +489,13 @@ function IssueCardContent({
               e.stopPropagation();
               onQuickAction();
             }}
-            className="h-6 px-2 rounded-md text-[11px] font-medium inline-flex items-center gap-1 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity shrink-0"
+            className="h-7 px-2.5 rounded-lg text-[12.5px] font-medium opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity shrink-0"
             style={{
               background: "var(--collie-accent-soft)",
               color: "var(--collie-accent-text)",
             }}
           >
-            <Play className="w-2.5 h-2.5" strokeWidth={2} />
-            {issue.linkedThread ? "继续会话" : "去处理"}
+            {issue.linkedThread ? "继续" : "处理"}
           </button>
         )}
       </div>
