@@ -639,8 +639,8 @@ export function TopBar() {
                 }
               : undefined
           }
-          title={pinned ? "取消钉住" : "钉住窗口"}
-          aria-label={pinned ? "取消钉住" : "钉住"}
+          title={pinned ? "取消窗口置顶" : "窗口置顶"}
+          aria-label={pinned ? "取消窗口置顶" : "窗口置顶"}
         >
           {pinned ? (
             <Pin className="w-4 h-4" strokeWidth={1.6} />
@@ -674,7 +674,7 @@ export function TopBar() {
           type="button"
           onClick={() => void hideWindow()}
           className="collie-ghost w-8 h-8 rounded-lg flex items-center justify-center"
-          title="收起到菜单栏 (Esc)"
+          title="收起到菜单栏"
           aria-label="收起到菜单栏"
         >
           <ChevronUp className="w-4 h-4" strokeWidth={1.6} />

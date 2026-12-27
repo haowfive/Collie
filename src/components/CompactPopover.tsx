@@ -282,10 +282,10 @@ export function CompactPopover() {
       className="h-full w-full flex flex-col overflow-hidden"
       style={{ background: "var(--collie-shell-bg)" }}
     >
-      {/* Quiet Borderless Header */}
+      {/* Quiet Borderless Header (no macOS traffic lights in compact popover) */}
       <header
         data-tauri-drag-region
-        className="h-12 pl-[78px] pr-3.5 flex items-center justify-between gap-1.5 border-b shrink-0 relative z-30"
+        className="h-12 px-3.5 flex items-center justify-between gap-1.5 border-b shrink-0 relative z-30"
         style={{ borderColor: "var(--collie-border)" }}
       >
         <div className="flex items-center gap-2 min-w-0 relative" ref={pickerRef}>

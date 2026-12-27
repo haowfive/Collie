@@ -135,7 +135,16 @@ export function App() {
   }, [activeSnapshot, activeProjectId, activeBoardIds]);
 
   return (
-    <div className="collie-shell h-full w-full flex flex-col overflow-hidden relative">
+    <div
+      className={`collie-shell h-full w-full flex flex-col overflow-hidden relative ${
+        windowMode === "compact" ? "rounded-[14px] border" : ""
+      }`}
+      style={
+        windowMode === "compact"
+          ? { borderColor: "var(--collie-border-strong)" }
+          : undefined
+      }
+    >
       {windowMode === "compact" ? (
         <CompactPopover />
       ) : (

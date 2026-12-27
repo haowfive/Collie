@@ -86,7 +86,7 @@
     line-break: strict;
     font-style: normal;
     color: var(--collie-text-primary);
-    background: var(--collie-canvas);
+    background: transparent;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }

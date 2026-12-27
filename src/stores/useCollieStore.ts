@@ -795,7 +795,7 @@ export const useCollieStore = create<CollieState>((set, get) => ({
       set({ selectedItem: null });
       return;
     }
-    if (!state.pinned) {
+    if (state.windowMode === "compact") {
       void api.hideMainWindow().catch(() => {});
     }
   },

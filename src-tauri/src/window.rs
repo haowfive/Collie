@@ -18,6 +18,34 @@ const EXPANDED_WIDTH: f64 = 1180.0;
 const EXPANDED_HEIGHT: f64 = 740.0;
 const EDGE_MARGIN_LOGICAL: f64 = 12.0;
 
+fn current_window_mode(state: &AppState) -> String {
+    state
+        .window_mode
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| "compact".to_string())
+}
+
+fn is_compact_mode(state: &AppState) -> bool {
+    current_window_mode(state) != "expanded"
+}
+
+fn apply_window_chrome(window: &WebviewWindow, mode: &str, pinned: bool) {
+    if mode == "expanded" {
+        let _ = window.set_decorations(true);
+        #[cfg(target_os = "macos")]
+        {
+            let _ = window.set_title_bar_style(tauri::TitleBarStyle::Overlay);
+            // Triggers tao's reapply_traffic_light_inset to restore configured (14, 19) position.
+            let _ = window.set_title("");
+        }
+        let _ = window.set_always_on_top(pinned);
+    } else {
+        let _ = window.set_decorations(false);
+        let _ = window.set_always_on_top(true);
+    }
+}
+
 pub fn setup_tray_and_window(app: &App, shortcut_str: &str) -> Result<()> {
     let toggle_item = MenuItemBuilder::with_id("toggle", "打开 / 收起顶部看板").build(app)?;
     let compact_item = MenuItemBuilder::with_id("compact", "顶部小窗模式").build(app)?;
@@ -88,15 +116,15 @@ pub fn setup_tray_and_window(app: &App, shortcut_str: &str) -> Result<()> {
                     if just_hid_from_blur {
                         return;
                     }
-                    // Left-clicking the top menu bar icon defaults to compact top board unless pinned.
-                    if !state.pinned.load(Ordering::Relaxed) {
-                        let visible = app
-                            .get_webview_window(MAIN_WINDOW_LABEL)
-                            .and_then(|w| w.is_visible().ok())
-                            .unwrap_or(false);
-                        if !visible {
-                            let _ = set_window_mode(app, &state, "compact");
-                        }
+                    let visible = app
+                        .get_webview_window(MAIN_WINDOW_LABEL)
+                        .and_then(|w| w.is_visible().ok())
+                        .unwrap_or(false);
+                    if !visible {
+                        // Hidden -> open as borderless top menu-bar popover (Magpie style).
+                        let _ = set_window_mode(app, &state, "compact");
+                        show_main_window(app);
+                        return;
                     }
                 }
                 toggle_main_window(app);
@@ -111,13 +139,19 @@ pub fn setup_tray_and_window(app: &App, shortcut_str: &str) -> Result<()> {
     tray_builder.build(app)?;
 
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        // Start as borderless top compact popover with no traffic lights.
+        apply_window_chrome(&window, "compact", false);
         position_for_current_mode(app.handle(), &window);
+        let _ = window.show();
+        let _ = window.set_focus();
 
         let app_handle = app.handle().clone();
         window.on_window_event(move |event| match event {
             tauri::WindowEvent::Focused(false) => {
+                // Only compact popover auto-dismisses when clicking outside;
+                // expanded main board stays persistently open on desktop.
                 if let Some(state) = app_handle.try_state::<AppState>() {
-                    if !state.pinned.load(Ordering::Relaxed) {
+                    if is_compact_mode(&state) {
                         if let Some(win) = app_handle.get_webview_window(MAIN_WINDOW_LABEL) {
                             if win.is_visible().unwrap_or(false) {
                                 if let Ok(mut guard) = state.last_blur_hide_at.lock() {
@@ -173,15 +207,12 @@ pub fn position_for_current_mode(app: &AppHandle, window: &WebviewWindow) {
     let work_x = work.position.x;
     let work_y = work.position.y;
     let work_w = work.size.width as i32;
+    let work_h = work.size.height as i32;
 
     let (mode, anchor_x) = app
         .try_state::<AppState>()
         .map(|s| {
-            let m = s
-                .window_mode
-                .lock()
-                .map(|g| g.clone())
-                .unwrap_or_else(|_| "compact".to_string());
+            let m = current_window_mode(&s);
             let ax = s.tray_anchor_x.lock().ok().and_then(|g| *g);
             (m, ax)
         })
@@ -197,23 +228,28 @@ pub fn position_for_current_mode(app: &AppHandle, window: &WebviewWindow) {
         .outer_size()
         .map(|s| s.width as i32)
         .unwrap_or((logical_w * scale).round() as i32);
-    let _ = logical_h;
+    let win_h = window
+        .outer_size()
+        .map(|s| s.height as i32)
+        .unwrap_or((logical_h * scale).round() as i32);
     let margin = (EDGE_MARGIN_LOGICAL * scale).round() as i32;
 
-    let x = if mode == "compact" {
-        if let Some(ax) = anchor_x {
+    let (x, y) = if mode == "compact" {
+        let cx = if let Some(ax) = anchor_x {
             let desired = (ax - (win_w as f64 / 2.0)).round() as i32;
             let min_x = work_x + margin;
             let max_x = (work_x + work_w - win_w - margin).max(min_x);
             desired.clamp(min_x, max_x)
         } else {
             (work_x + work_w - win_w - margin).max(work_x + margin)
-        }
+        };
+        (cx, work_y + (6.0 * scale).round() as i32)
     } else {
-        work_x + ((work_w - win_w) / 2).max(0)
+        let ex = work_x + ((work_w - win_w) / 2).max(0);
+        let ey = work_y + ((work_h - win_h) / 2).max((24.0 * scale).round() as i32);
+        (ex, ey)
     };
 
-    let y = work_y + (6.0 * scale).round() as i32;
     let _ = window.set_position(PhysicalPosition::new(x, y));
 }
 
@@ -222,11 +258,11 @@ pub fn show_main_window(app: &AppHandle) {
         return;
     };
 
-    let pinned = app
+    let compact = app
         .try_state::<AppState>()
-        .map(|s| s.pinned.load(Ordering::Relaxed))
-        .unwrap_or(false);
-    if !pinned {
+        .map(|s| is_compact_mode(&s))
+        .unwrap_or(true);
+    if compact {
         position_for_current_mode(app, &window);
     }
 
@@ -268,6 +304,7 @@ pub fn set_window_mode(app: &AppHandle, state: &AppState, mode: &str) -> Result<
         "compact"
     };
 
+    let prev_mode = current_window_mode(state);
     if let Ok(mut guard) = state.window_mode.lock() {
         *guard = normalized.to_string();
     }
@@ -278,12 +315,18 @@ pub fn set_window_mode(app: &AppHandle, state: &AppState, mode: &str) -> Result<
         } else {
             (COMPACT_WIDTH, COMPACT_HEIGHT)
         };
-        let _ = window.set_size(Size::Logical(LogicalSize::new(w, h)));
-        if normalized == "compact" {
+        if normalized == "compact" || prev_mode != normalized {
             state.pinned.store(false, Ordering::Relaxed);
-            let _ = window.set_always_on_top(true);
         }
-        position_for_current_mode(app, &window);
+        let pinned = state.pinned.load(Ordering::Relaxed);
+        apply_window_chrome(&window, normalized, pinned);
+        let _ = window.set_size(Size::Logical(LogicalSize::new(w, h)));
+        if normalized == "compact" || prev_mode != normalized {
+            position_for_current_mode(app, &window);
+        }
+        if window.is_visible().unwrap_or(false) {
+            let _ = window.set_focus();
+        }
     }
 
     let _ = app.emit("collie://window-mode-changed", normalized);
@@ -293,7 +336,11 @@ pub fn set_window_mode(app: &AppHandle, state: &AppState, mode: &str) -> Result<
 pub fn set_window_pinned(app: &AppHandle, state: &AppState, pinned: bool) -> bool {
     state.pinned.store(pinned, Ordering::Relaxed);
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
-        let _ = window.set_always_on_top(!pinned);
+        if is_compact_mode(state) {
+            let _ = window.set_always_on_top(true);
+        } else {
+            let _ = window.set_always_on_top(pinned);
+        }
     }
     pinned
 }
