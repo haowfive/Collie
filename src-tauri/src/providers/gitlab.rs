@@ -13,10 +13,11 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 pub fn build_http_client(timeout_secs: u64, insecure_tls: bool) -> Result<Client> {
-    let secs = timeout_secs.max(1);
+    let connect_secs = timeout_secs.max(1);
+    let request_secs = timeout_secs.max(20);
     Client::builder()
-        .timeout(Duration::from_secs(secs))
-        .connect_timeout(Duration::from_secs(secs))
+        .connect_timeout(Duration::from_secs(connect_secs))
+        .timeout(Duration::from_secs(request_secs))
         .danger_accept_invalid_certs(insecure_tls)
         .user_agent("Collie/0.1.0")
         .build()
