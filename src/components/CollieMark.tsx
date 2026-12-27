@@ -1,26 +1,23 @@
 import type { LabelInfo, LinkedThreadInfo, UserRef } from "../types/collie";
+import collieMarkUrl from "../assets/collie-mark.png";
 
 export function CollieMark({ className = "w-5 h-5" }: { className?: string }) {
   return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
+    <span
       aria-hidden="true"
-      className={className}
-    >
-      <path
-        d="M5.5 10.5L4 5.2C3.85 4.65 4.42 4.2 4.92 4.48L9.6 7.1C10.35 6.85 11.16 6.72 12 6.72C12.84 6.72 13.65 6.85 14.4 7.1L19.08 4.48C19.58 4.2 20.15 4.65 20 5.2L18.5 10.5C19.15 11.62 19.5 12.92 19.5 14.3C19.5 17.75 16.15 20 12 20C7.85 20 4.5 17.75 4.5 14.3C4.5 12.92 4.85 11.62 5.5 10.5Z"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M12 6.8V14.2M9.2 12.5H9.25M14.75 12.5H14.8M10.4 16.3C11.1 16.85 12.9 16.85 13.6 16.3"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-      />
-    </svg>
+      className={`inline-block shrink-0 ${className}`}
+      style={{
+        backgroundColor: "currentColor",
+        WebkitMaskImage: `url(${collieMarkUrl})`,
+        maskImage: `url(${collieMarkUrl})`,
+        WebkitMaskRepeat: "no-repeat",
+        maskRepeat: "no-repeat",
+        WebkitMaskPosition: "center",
+        maskPosition: "center",
+        WebkitMaskSize: "contain",
+        maskSize: "contain",
+      }}
+    />
   );
 }
 
