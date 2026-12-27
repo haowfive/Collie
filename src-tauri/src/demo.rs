@@ -145,9 +145,18 @@ impl DemoStore {
             web_url: Some("http://10.52.3.188/ai/bidmind/-/milestones/14".to_string()),
         };
 
+        let ms_v25 = MilestoneInfo {
+            id: 250,
+            iid: 15,
+            title: "v2.5 迭代".to_string(),
+            state: "active".to_string(),
+            due_date: Some("2027-01-31".to_string()),
+            web_url: Some("http://10.52.3.188/ai/bidmind/-/milestones/15".to_string()),
+        };
+
         let bidmind_board = BoardInfo {
             id: 1001,
-            name: "v2.4 研发看板".to_string(),
+            name: "研发看板".to_string(),
             hide_backlog_list: true,
             hide_closed_list: false,
             lists: vec![
@@ -445,7 +454,7 @@ impl DemoStore {
                 labels: vec![lbl("排期中", "#64748b"), lbl("前端", "#0891b2"), lbl("AI引擎", "#db2777")],
                 assignees: vec![user_ahao.clone()],
                 author: Some(user_zhou.clone()),
-                milestone: Some(ms_v24.clone()),
+                milestone: Some(ms_v25.clone()),
                 time_stats: TimeStats::default(),
                 user_notes_count: 0,
                 merge_requests_count: 0,
@@ -469,7 +478,7 @@ impl DemoStore {
                 labels: vec![lbl("排期中", "#64748b"), lbl("后端", "#7c3aed")],
                 assignees: vec![user_chen.clone()],
                 author: Some(user_ahao.clone()),
-                milestone: Some(ms_v24.clone()),
+                milestone: Some(ms_v25.clone()),
                 time_stats: TimeStats::default(),
                 user_notes_count: 0,
                 merge_requests_count: 0,
@@ -722,7 +731,7 @@ impl DemoStore {
             active_board_id: Some(1001),
             issues: bidmind_issues,
             merge_requests: bidmind_mrs,
-            milestones: vec![ms_v24],
+            milestones: vec![ms_v24, ms_v25],
             members: vec![
                 user_ahao.clone(),
                 user_lin.clone(),

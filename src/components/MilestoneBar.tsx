@@ -12,8 +12,10 @@ interface MilestoneBarProps {
 }
 
 export function MilestoneBar({ project, snapshot, board }: MilestoneBarProps) {
+  const scopeFilter = useCollieStore((s) => s.scopeFilter);
   const milestoneFilter = useCollieStore((s) => s.milestoneFilter);
   const memberFilter = useCollieStore((s) => s.memberFilter);
+  const setScopeFilter = useCollieStore((s) => s.setScopeFilter);
   const setMilestoneFilter = useCollieStore((s) => s.setMilestoneFilter);
   const setMemberFilter = useCollieStore((s) => s.setMemberFilter);
 
@@ -114,15 +116,18 @@ export function MilestoneBar({ project, snapshot, board }: MilestoneBarProps) {
         <div className="flex items-center gap-1 overflow-x-auto collie-scroll ml-auto">
           <button
             type="button"
-            onClick={() => setMemberFilter(null)}
+            onClick={() => {
+              setMemberFilter(null);
+              setScopeFilter("all");
+            }}
             className="h-7 px-2.5 rounded-lg text-[12.5px] font-medium transition-colors shrink-0"
             style={{
               background:
-                memberFilter === null
+                memberFilter === null && scopeFilter === "all"
                   ? "var(--collie-accent-soft)"
                   : "transparent",
               color:
-                memberFilter === null
+                memberFilter === null && scopeFilter === "all"
                   ? "var(--collie-accent-text)"
                   : "var(--collie-text-secondary)",
             }}

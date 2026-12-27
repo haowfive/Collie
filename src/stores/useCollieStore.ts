@@ -294,9 +294,17 @@ export const useCollieStore = create<CollieState>((set, get) => ({
     }));
   },
 
-  setScopeFilter: (scopeFilter) => set({ scopeFilter }),
+  setScopeFilter: (scopeFilter) =>
+    set((state) => ({
+      scopeFilter,
+      memberFilter: scopeFilter === "mine" ? null : state.memberFilter,
+    })),
   setMilestoneFilter: (milestoneFilter) => set({ milestoneFilter }),
-  setMemberFilter: (memberFilter) => set({ memberFilter }),
+  setMemberFilter: (memberFilter) =>
+    set((state) => ({
+      memberFilter,
+      scopeFilter: memberFilter !== null ? "all" : state.scopeFilter,
+    })),
   setMrReviewFilter: (mrReviewFilter) => set({ mrReviewFilter }),
 
   syncOverview: async (force = false) => {
