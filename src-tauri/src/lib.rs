@@ -31,6 +31,8 @@ pub struct AppState {
     pub cache: Mutex<CacheDb>,
     pub demo: Mutex<DemoStore>,
     pub pinned: AtomicBool,
+    pub window_mode: Mutex<String>,
+    pub tray_anchor_x: Mutex<Option<f64>>,
     pub http_clients: Mutex<HashMap<(u64, bool), Client>>,
     pub shortcut_registered: Mutex<Option<String>>,
 }
@@ -41,6 +43,8 @@ impl AppState {
             cache: Mutex::new(cache),
             demo: Mutex::new(DemoStore::new()),
             pinned: AtomicBool::new(false),
+            window_mode: Mutex::new("compact".to_string()),
+            tray_anchor_x: Mutex::new(None),
             http_clients: Mutex::new(HashMap::new()),
             shortcut_registered: Mutex::new(None),
         }
@@ -1210,6 +1214,15 @@ async fn generate_weekly_report(
 }
 
 #[tauri::command]
+fn set_window_mode(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    mode: String,
+) -> Result<String, String> {
+    window::set_window_mode(&app, &state, &mode).map_err(err_str)
+}
+
+#[tauri::command]
 fn set_window_pinned(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1290,6 +1303,7 @@ pub fn run() {
             cleanup_collie_worktree,
             collect_weekly_materials,
             generate_weekly_report,
+            set_window_mode,
             set_window_pinned,
             hide_main_window,
             update_tray_badge,

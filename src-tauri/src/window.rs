@@ -4,20 +4,32 @@ use std::sync::atomic::Ordering;
 use tauri::image::Image;
 use tauri::menu::{MenuBuilder, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{App, AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow};
+use tauri::{
+    App, AppHandle, Emitter, LogicalSize, Manager, PhysicalPosition, Position, Size, WebviewWindow,
+};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 pub const TRAY_ID: &str = "collie-tray";
 const MAIN_WINDOW_LABEL: &str = "main";
-const TOP_BAR_OFFSET_LOGICAL: f64 = 36.0;
+const COMPACT_WIDTH: f64 = 440.0;
+const COMPACT_HEIGHT: f64 = 640.0;
+const EXPANDED_WIDTH: f64 = 1160.0;
+const EXPANDED_HEIGHT: f64 = 700.0;
+const EDGE_MARGIN_LOGICAL: f64 = 12.0;
 
 pub fn setup_tray_and_window(app: &App, shortcut_str: &str) -> Result<()> {
-    let toggle_item = MenuItemBuilder::with_id("toggle", "打开 / 隐藏 Collie").build(app)?;
+    let toggle_item = MenuItemBuilder::with_id("toggle", "打开 / 收起顶部看板").build(app)?;
+    let compact_item = MenuItemBuilder::with_id("compact", "顶部小窗模式").build(app)?;
+    let expanded_item = MenuItemBuilder::with_id("expanded", "展开完整看板").build(app)?;
     let sync_item = MenuItemBuilder::with_id("sync", "同步刷新").build(app)?;
     let quit_item = MenuItemBuilder::with_id("quit", "退出 Collie").build(app)?;
 
     let menu = MenuBuilder::new(app)
         .item(&toggle_item)
+        .separator()
+        .item(&compact_item)
+        .item(&expanded_item)
+        .separator()
         .item(&sync_item)
         .separator()
         .item(&quit_item)
@@ -28,10 +40,23 @@ pub fn setup_tray_and_window(app: &App, shortcut_str: &str) -> Result<()> {
 
     let tray_builder = TrayIconBuilder::with_id(TRAY_ID)
         .menu(&menu)
-        .tooltip("Collie")
+        .title("Collie")
+        .tooltip("Collie · 点击展开顶部看板")
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "toggle" => toggle_main_window(app),
+            "compact" => {
+                if let Some(state) = app.try_state::<AppState>() {
+                    let _ = set_window_mode(app, &state, "compact");
+                    show_main_window(app);
+                }
+            }
+            "expanded" => {
+                if let Some(state) = app.try_state::<AppState>() {
+                    let _ = set_window_mode(app, &state, "expanded");
+                    show_main_window(app);
+                }
+            }
             "sync" => {
                 let _ = app.emit("collie://sync-requested", ());
             }
@@ -42,10 +67,18 @@ pub fn setup_tray_and_window(app: &App, shortcut_str: &str) -> Result<()> {
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
+                rect,
                 ..
             } = event
             {
-                toggle_main_window(tray.app_handle());
+                let app = tray.app_handle();
+                if let Some(state) = app.try_state::<AppState>() {
+                    let center_x = extract_rect_center_x(&rect);
+                    if let Ok(mut guard) = state.tray_anchor_x.lock() {
+                        *guard = Some(center_x);
+                    }
+                }
+                toggle_main_window(app);
             }
         });
 
@@ -61,13 +94,13 @@ pub fn setup_tray_and_window(app: &App, shortcut_str: &str) -> Result<()> {
         {
             let _ = window_vibrancy::apply_vibrancy(
                 &window,
-                window_vibrancy::NSVisualEffectMaterial::HudWindow,
+                window_vibrancy::NSVisualEffectMaterial::Popover,
                 Some(window_vibrancy::NSVisualEffectState::Active),
                 Some(16.0),
             );
         }
 
-        position_top_center(&window);
+        position_for_current_mode(app.handle(), &window);
 
         let app_handle = app.handle().clone();
         window.on_window_event(move |event| match event {
@@ -97,7 +130,19 @@ pub fn setup_tray_and_window(app: &App, shortcut_str: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn position_top_center(window: &WebviewWindow) {
+fn extract_rect_center_x(rect: &tauri::Rect) -> f64 {
+    let x = match rect.position {
+        Position::Physical(p) => p.x as f64,
+        Position::Logical(p) => p.x,
+    };
+    let w = match rect.size {
+        Size::Physical(s) => s.width as f64,
+        Size::Logical(s) => s.width,
+    };
+    x + w / 2.0
+}
+
+pub fn position_for_current_mode(app: &AppHandle, window: &WebviewWindow) {
     let monitor = window
         .current_monitor()
         .ok()
@@ -108,15 +153,70 @@ pub fn position_top_center(window: &WebviewWindow) {
     };
 
     let scale = mon.scale_factor();
-    let mon_pos = mon.position();
-    let mon_size = mon.size();
-    let win_size = window
-        .outer_size()
-        .unwrap_or(tauri::PhysicalSize::new((1120.0 * scale) as u32, (700.0 * scale) as u32));
+    let work = mon.work_area();
+    let work_x = work.position.x;
+    let work_y = work.position.y;
+    let work_w = work.size.width as i32;
 
-    let x = mon_pos.x + ((mon_size.width as i32 - win_size.width as i32) / 2).max(0);
-    let y = mon_pos.y + (TOP_BAR_OFFSET_LOGICAL * scale).round() as i32;
+    let (mode, anchor_x) = app
+        .try_state::<AppState>()
+        .map(|s| {
+            let m = s
+                .window_mode
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_else(|_| "compact".to_string());
+            let ax = s.tray_anchor_x.lock().ok().and_then(|g| *g);
+            (m, ax)
+        })
+        .unwrap_or_else(|| ("compact".to_string(), None));
+
+    let (logical_w, logical_h) = if mode == "expanded" {
+        (EXPANDED_WIDTH, EXPANDED_HEIGHT)
+    } else {
+        (COMPACT_WIDTH, COMPACT_HEIGHT)
+    };
+
+    let win_w = window
+        .outer_size()
+        .map(|s| s.width as i32)
+        .unwrap_or((logical_w * scale).round() as i32);
+    let _ = logical_h;
+    let margin = (EDGE_MARGIN_LOGICAL * scale).round() as i32;
+
+    let x = if mode == "compact" {
+        if let Some(ax) = anchor_x {
+            let desired = (ax - (win_w as f64 / 2.0)).round() as i32;
+            let min_x = work_x + margin;
+            let max_x = (work_x + work_w - win_w - margin).max(min_x);
+            desired.clamp(min_x, max_x)
+        } else {
+            (work_x + work_w - win_w - margin).max(work_x + margin)
+        }
+    } else {
+        work_x + ((work_w - win_w) / 2).max(0)
+    };
+
+    let y = work_y + (6.0 * scale).round() as i32;
     let _ = window.set_position(PhysicalPosition::new(x, y));
+}
+
+pub fn show_main_window(app: &AppHandle) {
+    let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
+        return;
+    };
+
+    let pinned = app
+        .try_state::<AppState>()
+        .map(|s| s.pinned.load(Ordering::Relaxed))
+        .unwrap_or(false);
+    if !pinned {
+        position_for_current_mode(app, &window);
+    }
+
+    let _ = window.show();
+    let _ = window.set_focus();
+    let _ = app.emit("collie://window-shown", ());
 }
 
 pub fn toggle_main_window(app: &AppHandle) {
@@ -131,23 +231,42 @@ pub fn toggle_main_window(app: &AppHandle) {
         return;
     }
 
-    let pinned = app
-        .try_state::<AppState>()
-        .map(|s| s.pinned.load(Ordering::Relaxed))
-        .unwrap_or(false);
-    if !pinned {
-        position_top_center(&window);
-    }
-
-    let _ = window.show();
-    let _ = window.set_focus();
-    let _ = app.emit("collie://window-shown", ());
+    show_main_window(app);
 }
 
 pub fn hide_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         let _ = window.hide();
     }
+}
+
+pub fn set_window_mode(app: &AppHandle, state: &AppState, mode: &str) -> Result<String> {
+    let normalized = if mode == "expanded" {
+        "expanded"
+    } else {
+        "compact"
+    };
+
+    if let Ok(mut guard) = state.window_mode.lock() {
+        *guard = normalized.to_string();
+    }
+
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        let (w, h) = if normalized == "expanded" {
+            (EXPANDED_WIDTH, EXPANDED_HEIGHT)
+        } else {
+            (COMPACT_WIDTH, COMPACT_HEIGHT)
+        };
+        let _ = window.set_size(Size::Logical(LogicalSize::new(w, h)));
+        if normalized == "compact" {
+            state.pinned.store(false, Ordering::Relaxed);
+            let _ = window.set_always_on_top(true);
+        }
+        position_for_current_mode(app, &window);
+    }
+
+    let _ = app.emit("collie://window-mode-changed", normalized);
+    Ok(normalized.to_string())
 }
 
 pub fn set_window_pinned(app: &AppHandle, state: &AppState, pinned: bool) -> bool {
@@ -161,9 +280,9 @@ pub fn set_window_pinned(app: &AppHandle, state: &AppState, pinned: bool) -> boo
 pub fn update_tray_badge(app: &AppHandle, mention_count: usize) -> Result<()> {
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         let title = if mention_count > 0 {
-            format!("@{mention_count}")
+            format!("Collie @{mention_count}")
         } else {
-            String::new()
+            "Collie".to_string()
         };
         tray.set_title(Some(title))
             .map_err(|e| anyhow!("更新菜单栏角标失败: {e}"))?;

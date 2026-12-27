@@ -142,7 +142,9 @@ export const collieApi = {
   generateWeeklyReport: (req: WeeklyReportRequest) =>
     call<WeeklyReportResult>("generate_weekly_report", { req }),
 
-  // Window management (macOS menu bar popover <-> pinned window)
+  // Window management (macOS menu bar popover <-> expanded board <-> pinned window)
+  setWindowMode: (mode: "compact" | "expanded") =>
+    call<"compact" | "expanded">("set_window_mode", { mode }),
   setWindowPinned: (pinned: boolean) =>
     call<boolean>("set_window_pinned", { pinned }),
   hideMainWindow: () => call<void>("hide_main_window"),

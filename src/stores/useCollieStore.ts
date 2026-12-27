@@ -17,6 +17,7 @@ import {
 export type ActiveView = "overview" | "project";
 export type ActiveTab = "overview" | "board" | "mrs";
 export type ScopeFilter = "mine" | "all";
+export type WindowMode = "compact" | "expanded";
 
 export interface SelectedItem {
   kind: "issue" | "mr";
@@ -72,6 +73,7 @@ export interface CollieState {
   overview: OverviewSnapshot | null;
   snapshots: Record<string, ProjectSnapshot>;
   lastSyncedAt: Record<string, number>;
+  windowMode: WindowMode;
   pinned: boolean;
   syncing: boolean;
   selectedItem: SelectedItem | null;
@@ -139,6 +141,9 @@ export interface CollieState {
   showToast: (message: string, tone?: ToastMessage["tone"]) => void;
   clearToast: () => void;
 
+  setWindowMode: (mode: WindowMode) => Promise<void>;
+  setWindowModeLocal: (mode: WindowMode) => void;
+  hideWindow: () => Promise<void>;
   togglePinned: () => Promise<void>;
   saveSettings: (next: AppSettings, resync?: boolean) => Promise<AppSettings | null>;
   enableDemoMode: () => Promise<void>;
@@ -160,6 +165,7 @@ export const useCollieStore = create<CollieState>((set, get) => ({
   overview: null,
   snapshots: {},
   lastSyncedAt: {},
+  windowMode: "compact",
   pinned: false,
   syncing: false,
   selectedItem: null,
@@ -615,17 +621,40 @@ export const useCollieStore = create<CollieState>((set, get) => ({
   },
 
   openDetail: (item) => {
+    if (get().windowMode === "compact") {
+      void get().setWindowMode("expanded");
+    }
     set({ selectedItem: item, showMentionsPopover: false });
     if (!get().snapshots[item.projectId]) {
       void get().syncProject(item.projectId, true);
     }
   },
   closeDetail: () => set({ selectedItem: null }),
-  openLaunchModal: (launchTarget) => set({ launchTarget }),
+  openLaunchModal: (launchTarget) => {
+    if (get().windowMode === "compact") {
+      void get().setWindowMode("expanded");
+    }
+    set({ launchTarget });
+  },
   closeLaunchModal: () => set({ launchTarget: null }),
-  setShowMissingTime: (showMissingTime) => set({ showMissingTime }),
-  setShowWeeklyReport: (showWeeklyReport) => set({ showWeeklyReport }),
-  setShowSettings: (showSettings) => set({ showSettings }),
+  setShowMissingTime: (showMissingTime) => {
+    if (showMissingTime && get().windowMode === "compact") {
+      void get().setWindowMode("expanded");
+    }
+    set({ showMissingTime });
+  },
+  setShowWeeklyReport: (showWeeklyReport) => {
+    if (showWeeklyReport && get().windowMode === "compact") {
+      void get().setWindowMode("expanded");
+    }
+    set({ showWeeklyReport });
+  },
+  setShowSettings: (showSettings) => {
+    if (showSettings && get().windowMode === "compact") {
+      void get().setWindowMode("expanded");
+    }
+    set({ showSettings });
+  },
   setShowMentionsPopover: (showMentionsPopover) => set({ showMentionsPopover }),
   dismissMissingTimeBubble: () => set({ missingTimeBubble: null }),
 
@@ -640,6 +669,33 @@ export const useCollieStore = create<CollieState>((set, get) => ({
     }, 3400);
   },
   clearToast: () => set({ toast: null }),
+
+  setWindowModeLocal: (mode) => {
+    set((state) => ({
+      windowMode: mode,
+      pinned: mode === "compact" ? false : state.pinned,
+    }));
+  },
+
+  setWindowMode: async (mode) => {
+    set((state) => ({
+      windowMode: mode,
+      pinned: mode === "compact" ? false : state.pinned,
+    }));
+    try {
+      await api.setWindowMode(mode);
+    } catch (err) {
+      get().showToast(`切换窗口模式失败：${formatError(err)}`, "error");
+    }
+  },
+
+  hideWindow: async () => {
+    try {
+      await api.hideMainWindow();
+    } catch {
+      // ignore outside Tauri
+    }
+  },
 
   togglePinned: async () => {
     const next = !get().pinned;

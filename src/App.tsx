@@ -1,5 +1,7 @@
 import { useEffect, useMemo } from "react";
+import { listen } from "@tauri-apps/api/event";
 import { AlertCircle, CheckCircle2, Info, Loader2, X } from "lucide-react";
+import { CompactPopover } from "./components/CompactPopover";
 import { DetailDrawer } from "./components/DetailDrawer";
 import { IssueBoard } from "./components/IssueBoard";
 import { LaunchModal } from "./components/LaunchModal";
@@ -11,7 +13,8 @@ import { OverviewPage } from "./components/OverviewPage";
 import { SettingsModal } from "./components/SettingsModal";
 import { TopBar } from "./components/TopBar";
 import { WeeklyReportModal } from "./components/WeeklyReportModal";
-import { useCollieStore } from "./stores/useCollieStore";
+import { isTauriRuntime } from "./services/collieApi";
+import { useCollieStore, type WindowMode } from "./stores/useCollieStore";
 
 export function App() {
   const settings = useCollieStore((s) => s.settings);
@@ -21,11 +24,13 @@ export function App() {
   const activeTab = useCollieStore((s) => s.activeTab);
   const activeBoardIds = useCollieStore((s) => s.activeBoardIds);
   const snapshots = useCollieStore((s) => s.snapshots);
+  const windowMode = useCollieStore((s) => s.windowMode);
   const toast = useCollieStore((s) => s.toast);
 
   const bootstrap = useCollieStore((s) => s.bootstrap);
   const syncActive = useCollieStore((s) => s.syncActive);
   const handleWindowVisible = useCollieStore((s) => s.handleWindowVisible);
+  const setWindowModeLocal = useCollieStore((s) => s.setWindowModeLocal);
   const closeTopOverlayOrHide = useCollieStore((s) => s.closeTopOverlayOrHide);
   const clearToast = useCollieStore((s) => s.clearToast);
 
@@ -68,7 +73,7 @@ export function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [syncActive, closeTopOverlayOrHide]);
 
-  // Focus & visibility-driven silent sync (zero polling timers)
+  // Focus & visibility-driven silent sync + Tauri tray events (zero polling timers)
   useEffect(() => {
     const onFocus = () => handleWindowVisible();
     const onVisibility = () => {
@@ -76,11 +81,30 @@ export function App() {
     };
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisibility);
+
+    let unlisteners: Array<() => void> = [];
+    if (isTauriRuntime()) {
+      void Promise.all([
+        listen<WindowMode>("collie://window-mode-changed", (e) => {
+          setWindowModeLocal(e.payload === "expanded" ? "expanded" : "compact");
+        }),
+        listen("collie://window-shown", () => {
+          handleWindowVisible();
+        }),
+        listen("collie://sync-requested", () => {
+          void syncActive(true);
+        }),
+      ]).then((fns) => {
+        unlisteners = fns;
+      });
+    }
+
     return () => {
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisibility);
+      for (const fn of unlisteners) fn();
     };
-  }, [handleWindowVisible]);
+  }, [handleWindowVisible, setWindowModeLocal, syncActive]);
 
   const activeProject = useMemo(
     () =>
@@ -105,55 +129,61 @@ export function App() {
 
   return (
     <div className="collie-shell h-full w-full flex flex-col overflow-hidden relative">
-      <TopBar />
+      {windowMode === "compact" ? (
+        <CompactPopover />
+      ) : (
+        <>
+          <TopBar />
 
-      <div className="flex-1 min-h-0 flex overflow-hidden">
-        <main className="flex-1 min-w-0 flex flex-col overflow-hidden">
-          {!initialized ? (
-            <div className="flex-1 flex items-center justify-center gap-2 text-xs" style={{ color: "var(--collie-text-muted)" }}>
-              <Loader2 className="w-4 h-4 animate-spin" />
-              正在加载 Collie...
-            </div>
-          ) : activeView === "overview" || !activeProject ? (
-            <OverviewPage />
-          ) : !activeSnapshot ? (
-            <div className="flex-1 flex items-center justify-center gap-2 text-xs" style={{ color: "var(--collie-text-muted)" }}>
-              <Loader2 className="w-4 h-4 animate-spin" />
-              正在同步「{activeProject.name}」...
-            </div>
-          ) : (
-            <>
-              {activeTab === "board" && (
-                <MilestoneBar
-                  project={activeProject}
-                  snapshot={activeSnapshot}
-                  board={activeBoard}
-                />
-              )}
-              <div className="flex-1 min-h-0 overflow-hidden">
-                {activeTab === "mrs" ? (
-                  <MrList project={activeProject} snapshot={activeSnapshot} />
-                ) : activeBoard ? (
-                  <IssueBoard
-                    project={activeProject}
-                    snapshot={activeSnapshot}
-                    board={activeBoard}
-                  />
-                ) : (
-                  <div
-                    className="h-full flex items-center justify-center text-xs"
-                    style={{ color: "var(--collie-text-muted)" }}
-                  >
-                    该项目在远端暂无可用 Issue 看板
+          <div className="flex-1 min-h-0 flex overflow-hidden">
+            <main className="flex-1 min-w-0 flex flex-col overflow-hidden">
+              {!initialized ? (
+                <div className="flex-1 flex items-center justify-center gap-2 text-xs" style={{ color: "var(--collie-text-muted)" }}>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  正在加载 Collie...
+                </div>
+              ) : activeView === "overview" || !activeProject ? (
+                <OverviewPage />
+              ) : !activeSnapshot ? (
+                <div className="flex-1 flex items-center justify-center gap-2 text-xs" style={{ color: "var(--collie-text-muted)" }}>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  正在同步「{activeProject.name}」...
+                </div>
+              ) : (
+                <>
+                  {activeTab === "board" && (
+                    <MilestoneBar
+                      project={activeProject}
+                      snapshot={activeSnapshot}
+                      board={activeBoard}
+                    />
+                  )}
+                  <div className="flex-1 min-h-0 overflow-hidden">
+                    {activeTab === "mrs" ? (
+                      <MrList project={activeProject} snapshot={activeSnapshot} />
+                    ) : activeBoard ? (
+                      <IssueBoard
+                        project={activeProject}
+                        snapshot={activeSnapshot}
+                        board={activeBoard}
+                      />
+                    ) : (
+                      <div
+                        className="h-full flex items-center justify-center text-xs"
+                        style={{ color: "var(--collie-text-muted)" }}
+                      >
+                        该项目在远端暂无可用 Issue 看板
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
-            </>
-          )}
-        </main>
+                </>
+              )}
+            </main>
 
-        <DetailDrawer />
-      </div>
+            <DetailDrawer />
+          </div>
+        </>
+      )}
 
       {/* Modals & Floating Notifications */}
       <LaunchModal />

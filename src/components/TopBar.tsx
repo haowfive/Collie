@@ -3,10 +3,12 @@ import {
   AtSign,
   Check,
   ChevronDown,
+  ChevronUp,
   Clock,
   Columns3,
   FileText,
   GitPullRequest,
+  Minimize2,
   Pin,
   PinOff,
   RefreshCw,
@@ -42,6 +44,8 @@ export function TopBar() {
   const setScopeFilter = useCollieStore((s) => s.setScopeFilter);
   const syncActive = useCollieStore((s) => s.syncActive);
   const togglePinned = useCollieStore((s) => s.togglePinned);
+  const setWindowMode = useCollieStore((s) => s.setWindowMode);
+  const hideWindow = useCollieStore((s) => s.hideWindow);
   const setShowMissingTime = useCollieStore((s) => s.setShowMissingTime);
   const setShowWeeklyReport = useCollieStore((s) => s.setShowWeeklyReport);
   const setShowSettings = useCollieStore((s) => s.setShowSettings);
@@ -698,6 +702,28 @@ export function TopBar() {
           aria-label="设置"
         >
           <Settings className="w-3.5 h-3.5" strokeWidth={1.75} />
+        </button>
+
+        {/* Shrink back to top menu-bar compact board */}
+        <button
+          type="button"
+          onClick={() => void setWindowMode("compact")}
+          className="glass-pill w-8 h-8 rounded-lg flex items-center justify-center"
+          title="缩小回顶部菜单栏小看板"
+          aria-label="缩小为顶部小窗"
+        >
+          <Minimize2 className="w-3.5 h-3.5" strokeWidth={1.75} />
+        </button>
+
+        {/* Collapse / Hide to top menu bar */}
+        <button
+          type="button"
+          onClick={() => void hideWindow()}
+          className="glass-pill w-8 h-8 rounded-lg flex items-center justify-center"
+          title="收起到顶部菜单栏 (Esc)"
+          aria-label="收起到顶部菜单栏"
+        >
+          <ChevronUp className="w-4 h-4" strokeWidth={1.9} />
         </button>
       </div>
     </header>

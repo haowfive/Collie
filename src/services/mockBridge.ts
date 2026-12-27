@@ -1239,6 +1239,11 @@ export const mockBridge = {
     };
   },
 
+  async setWindowMode(
+    mode: "compact" | "expanded"
+  ): Promise<"compact" | "expanded"> {
+    return mode;
+  },
   async setWindowPinned(pinned: boolean): Promise<boolean> {
     return pinned;
   },
