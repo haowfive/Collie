@@ -35,7 +35,7 @@ pub struct AppState {
     pub window_mode: Mutex<String>,
     pub tray_anchor_x: Mutex<Option<f64>>,
     pub last_blur_hide_at: Mutex<Option<Instant>>,
-    pub http_clients: Mutex<HashMap<(u64, bool), Client>>,
+    pub http_clients: Mutex<HashMap<(u64, bool, bool), Client>>,
     pub shortcut_registered: Mutex<Option<String>>,
 }
 
@@ -53,8 +53,13 @@ impl AppState {
         }
     }
 
-    pub fn http_client(&self, timeout_secs: u64, insecure_tls: bool) -> Result<Client, String> {
-        let key = (timeout_secs.max(1), insecure_tls);
+    pub fn http_client(
+        &self,
+        timeout_secs: u64,
+        insecure_tls: bool,
+        bypass_proxy: bool,
+    ) -> Result<Client, String> {
+        let key = (timeout_secs.max(1), insecure_tls, bypass_proxy);
         let mut map = self
             .http_clients
             .lock()
@@ -62,10 +67,27 @@ impl AppState {
         if let Some(client) = map.get(&key) {
             return Ok(client.clone());
         }
-        let client =
-            gitlab::build_http_client(key.0, key.1).map_err(|e| format!("{e:#}"))?;
+        let client = gitlab::build_http_client(key.0, key.1, key.2).map_err(|e| format!("{e:#}"))?;
         map.insert(key, client.clone());
         Ok(client)
+    }
+
+    pub fn http_client_for_account(&self, account: &SourceAccount) -> Result<Client, String> {
+        let bypass = gitlab::is_private_or_local_url(&account.base_url);
+        self.http_client(account.timeout_secs, account.insecure_tls, bypass)
+    }
+
+    pub fn http_client_for_account_with_min_timeout(
+        &self,
+        account: &SourceAccount,
+        min_timeout_secs: u64,
+    ) -> Result<Client, String> {
+        let bypass = gitlab::is_private_or_local_url(&account.base_url);
+        self.http_client(
+            account.timeout_secs.max(min_timeout_secs),
+            account.insecure_tls,
+            bypass,
+        )
     }
 
     fn load_persisted_settings(&self) -> Result<AppSettings, String> {
@@ -310,7 +332,7 @@ async fn test_account_connection(
     if account.provider != ProviderKind::Gitlab {
         return Err("Phase 1 仅支持 GitLab 账号连接测试".to_string());
     }
-    let client = state.http_client(account.timeout_secs, account.insecure_tls)?;
+    let client = state.http_client_for_account(&account)?;
     let updated = gitlab::test_connection(&client, &account, &token)
         .await
         .map_err(err_str)?;
@@ -356,7 +378,7 @@ async fn list_remote_projects(
     if account.provider != ProviderKind::Gitlab {
         return Err("Phase 1 仅支持 GitLab 项目拉取".to_string());
     }
-    let client = state.http_client(account.timeout_secs, account.insecure_tls)?;
+    let client = state.http_client_for_account(&account)?;
     gitlab::list_projects(&client, &account, &token, &query)
         .await
         .map_err(err_str)
@@ -407,13 +429,26 @@ async fn sync_overview(
     let settings = state.load_persisted_settings()?;
     let mut join_set = JoinSet::new();
 
+    let cached_todos: Vec<models::TodoItem> = state
+        .cache
+        .lock()
+        .ok()
+        .and_then(|db| db.get_overview().ok().flatten())
+        .map(|o| o.todos)
+        .unwrap_or_default();
+
     for account in settings.accounts.clone() {
         let projects = settings.projects.clone();
+        let account_cached_todos: Vec<models::TodoItem> = cached_todos
+            .iter()
+            .filter(|t| t.account_id == account.id)
+            .cloned()
+            .collect();
         let token = secrets::get_secret(&secrets::account_token_key(&account.id))
             .ok()
             .flatten()
             .filter(|t| !t.trim().is_empty());
-        let client_res = state.http_client(account.timeout_secs, account.insecure_tls);
+        let client_res = state.http_client_for_account(&account);
 
         join_set.spawn(async move {
             if account.provider != ProviderKind::Gitlab {
@@ -435,7 +470,7 @@ async fn sync_overview(
                         offline: true,
                         error_message: Some("暂不可用：未配置 Access Token".to_string()),
                     },
-                    vec![],
+                    account_cached_todos,
                 );
             };
             let client = match client_res {
@@ -448,7 +483,7 @@ async fn sync_overview(
                             offline: true,
                             error_message: Some(format!("暂不可用：{e}")),
                         },
-                        vec![],
+                        account_cached_todos,
                     );
                 }
             };
@@ -470,7 +505,7 @@ async fn sync_overview(
                         offline: true,
                         error_message: Some(format!("暂不可用：{err}")),
                     },
-                    vec![],
+                    account_cached_todos,
                 ),
             }
         });
@@ -544,7 +579,7 @@ async fn sync_project(
         (threads, todos, cached)
     };
 
-    let client = state.http_client(account.timeout_secs, account.insecure_tls)?;
+    let client = state.http_client_for_account(&account)?;
     match gitlab::sync_project(&client, &account, &token, &project, &linked_threads, &pending_todos)
         .await
     {
@@ -606,7 +641,7 @@ async fn move_issue_column(
             .ok_or_else(|| "尚未同步该项目看板数据".to_string())?
     };
 
-    let client = state.http_client(account.timeout_secs, account.insecure_tls)?;
+    let client = state.http_client_for_account(&account)?;
     let updated =
         gitlab::move_issue_column(&client, &account, &token, &project, &snapshot, &req)
             .await
@@ -637,7 +672,7 @@ async fn get_issue_notes(
     }
 
     let (project, account, token) = state.resolve_project_and_account(&project_id)?;
-    let client = state.http_client(account.timeout_secs, account.insecure_tls)?;
+    let client = state.http_client_for_account(&account)?;
     gitlab::get_issue_notes(&client, &account, &token, &project, issue_iid)
         .await
         .map_err(err_str)
@@ -659,7 +694,7 @@ async fn add_issue_note(
     }
 
     let (project, account, token) = state.resolve_project_and_account(&project_id)?;
-    let client = state.http_client(account.timeout_secs, account.insecure_tls)?;
+    let client = state.http_client_for_account(&account)?;
     gitlab::add_issue_note(&client, &account, &token, &project, issue_iid, body.trim())
         .await
         .map_err(err_str)
@@ -677,7 +712,7 @@ async fn get_mr_notes(
     }
 
     let (project, account, token) = state.resolve_project_and_account(&project_id)?;
-    let client = state.http_client(account.timeout_secs, account.insecure_tls)?;
+    let client = state.http_client_for_account(&account)?;
     gitlab::get_mr_notes(&client, &account, &token, &project, mr_iid)
         .await
         .map_err(err_str)
@@ -699,7 +734,7 @@ async fn add_mr_note(
     }
 
     let (project, account, token) = state.resolve_project_and_account(&project_id)?;
-    let client = state.http_client(account.timeout_secs, account.insecure_tls)?;
+    let client = state.http_client_for_account(&account)?;
     gitlab::add_mr_note(&client, &account, &token, &project, mr_iid, body.trim())
         .await
         .map_err(err_str)
@@ -723,7 +758,7 @@ async fn mark_todo_done(
     }
 
     let (account, token) = state.resolve_account_and_token(&account_id)?;
-    let client = state.http_client(account.timeout_secs, account.insecure_tls)?;
+    let client = state.http_client_for_account(&account)?;
     gitlab::mark_todo_done(&client, &account, &token, todo_id)
         .await
         .map_err(err_str)?;
@@ -774,7 +809,7 @@ async fn proxy_gitlab_image(
     }
 
     let (project, account, token) = state.resolve_project_and_account(&project_id)?;
-    let client = state.http_client(account.timeout_secs.max(5), account.insecure_tls)?;
+    let client = state.http_client_for_account_with_min_timeout(&account, 5)?;
     gitlab::proxy_gitlab_image(&client, &account, &token, &project, &image_url)
         .await
         .map_err(err_str)
@@ -853,7 +888,7 @@ async fn add_spent_time(
     }
 
     let (project, account, token) = state.resolve_project_and_account(&project_id)?;
-    let client = state.http_client(account.timeout_secs, account.insecure_tls)?;
+    let client = state.http_client_for_account(&account)?;
     let stats = gitlab::add_spent_time(
         &client,
         &account,
@@ -913,7 +948,7 @@ async fn launch_issue(
         .ok_or_else(|| format!("未找到 Issue #{}", req.issue_iid))?;
 
     // Best-effort recent comments so launch never blocks on transient note failure.
-    let notes = if let Ok(client) = state.http_client(account.timeout_secs, account.insecure_tls) {
+    let notes = if let Ok(client) = state.http_client_for_account(&account) {
         gitlab::get_issue_notes(&client, &account, &token, &project, req.issue_iid)
             .await
             .unwrap_or_default()
@@ -961,7 +996,7 @@ async fn launch_issue(
                 .unwrap_or_else(|| "backlog".to_string())
         });
         if from_list_id != to_list_id {
-            if let Ok(client) = state.http_client(account.timeout_secs, account.insecure_tls) {
+            if let Ok(client) = state.http_client_for_account(&account) {
                 let move_req = MoveIssueColumnRequest {
                     project_id: req.project_id.clone(),
                     issue_iid: req.issue_iid,
@@ -1211,7 +1246,7 @@ async fn collect_weekly_materials(
 
         let (issues, mrs) = match (
             token,
-            state.http_client(account.timeout_secs.max(5), account.insecure_tls),
+            state.http_client_for_account_with_min_timeout(&account, 5),
         ) {
             (Some(tok), Ok(client)) if account.provider == ProviderKind::Gitlab => {
                 match gitlab::fetch_weekly_project_items(&client, &account, &tok, &project, &start_date)
@@ -1263,7 +1298,8 @@ async fn generate_weekly_report(
     let api_key = secrets::get_secret(secrets::generic_ai_key_name())
         .ok()
         .flatten();
-    let client = state.http_client(60, false)?;
+    let bypass = gitlab::is_private_or_local_url(&settings.ai.generic_base_url);
+    let client = state.http_client(60, false, bypass)?;
     ai_runner::generate_weekly_report(&client, &settings, api_key.as_deref(), &req)
         .await
         .map_err(err_str)

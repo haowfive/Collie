@@ -12,16 +12,42 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::time::Duration;
 
-pub fn build_http_client(timeout_secs: u64, insecure_tls: bool) -> Result<Client> {
+pub fn is_private_or_local_url(base_url: &str) -> bool {
+    let Ok(url) = Url::parse(base_url.trim()) else {
+        return false;
+    };
+    let Some(raw_host) = url.host_str() else {
+        return false;
+    };
+    let host = raw_host.trim_matches(|c| c == '[' || c == ']');
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => v4.is_private() || v4.is_loopback() || v4.is_link_local(),
+            std::net::IpAddr::V6(v6) => {
+                v6.is_loopback() || ((v6.segments()[0] & 0xfe00) == 0xfc00)
+            }
+        };
+    }
+    let lower = host.to_ascii_lowercase();
+    lower == "localhost" || lower.ends_with(".local") || lower.ends_with(".internal")
+}
+
+pub fn build_http_client(
+    timeout_secs: u64,
+    insecure_tls: bool,
+    bypass_proxy: bool,
+) -> Result<Client> {
     let connect_secs = timeout_secs.max(1);
     let request_secs = timeout_secs.max(20);
-    Client::builder()
+    let mut builder = Client::builder()
         .connect_timeout(Duration::from_secs(connect_secs))
         .timeout(Duration::from_secs(request_secs))
         .danger_accept_invalid_certs(insecure_tls)
-        .user_agent("Collie/0.1.0")
-        .build()
-        .context("创建 HTTP 客户端失败")
+        .user_agent("Collie/0.1.0");
+    if bypass_proxy {
+        builder = builder.no_proxy();
+    }
+    builder.build().context("创建 HTTP 客户端失败")
 }
 
 pub fn normalize_base_url(base_url: &str) -> String {
@@ -835,15 +861,26 @@ pub async fn move_issue_column(
             project.remote_project_id, req.issue_iid
         ),
     );
-    let resp = client
-        .put(&url)
-        .header("PRIVATE-TOKEN", token)
-        .json(&payload)
-        .send()
-        .await
-        .with_context(|| format!("更新 Issue #{} 失败", req.issue_iid))?;
-    let ok = check_response(resp).await?;
-    let raw: RawGitLabIssue = ok.json().await.context("解析更新后的 Issue 失败")?;
+    let retry_delays_ms = [350_u64, 800_u64];
+    let mut attempt = 0_usize;
+    let raw: RawGitLabIssue = loop {
+        let resp = client
+            .put(&url)
+            .header("PRIVATE-TOKEN", token)
+            .json(&payload)
+            .send()
+            .await
+            .with_context(|| format!("更新 Issue #{} 失败", req.issue_iid))?;
+        let status = resp.status();
+        if matches!(status.as_u16(), 429 | 502 | 503 | 504) && attempt < retry_delays_ms.len() {
+            let delay = retry_delays_ms[attempt];
+            attempt += 1;
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+            continue;
+        }
+        let ok = check_response(resp).await?;
+        break ok.json().await.context("解析更新后的 Issue 失败")?;
+    };
 
     let label_catalog: HashMap<String, LabelInfo> = snapshot
         .labels
@@ -1220,6 +1257,16 @@ mod tests {
         assert_eq!(b1.lists.len(), 1);
         assert_eq!(b1.lists[0].list_type, "label");
         assert_eq!(b1.lists[0].label_name.as_deref(), Some("status::doing"));
+    }
+
+    #[test]
+    fn detects_private_and_local_urls_for_proxy_bypass() {
+        assert!(is_private_or_local_url("http://10.52.3.188"));
+        assert!(is_private_or_local_url("http://192.168.1.20:8080"));
+        assert!(is_private_or_local_url("http://172.16.4.10/api/v4"));
+        assert!(is_private_or_local_url("http://localhost:3000"));
+        assert!(is_private_or_local_url("http://gitlab.local"));
+        assert!(!is_private_or_local_url("https://gitlab.com"));
     }
 
     #[test]
