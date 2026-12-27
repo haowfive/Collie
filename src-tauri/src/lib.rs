@@ -1,0 +1,1300 @@
+pub mod ai_runner;
+pub mod cache;
+pub mod demo;
+pub mod git;
+pub mod launchers;
+pub mod models;
+pub mod providers;
+pub mod secrets;
+pub mod time_tracker;
+pub mod window;
+
+use cache::CacheDb;
+use chrono::Utc;
+use demo::DemoStore;
+use models::{
+    AccountStatus, AppSettings, GitRepoStatus, IssueItem, LaunchIssueRequest, LaunchIssueResult,
+    LinkedThreadInfo, MoveIssueColumnRequest, NoteItem, OverviewSnapshot, ProjectConfig,
+    ProjectSnapshot, ProviderKind, RemoteProjectOption, SourceAccount, TimeSuggestion,
+    WeeklyMaterialItem, WeeklyReportRequest, WeeklyReportResult,
+};
+use providers::gitlab;
+use reqwest::Client;
+use std::collections::HashMap;
+use std::sync::atomic::AtomicBool;
+use std::sync::Mutex;
+use tauri::{AppHandle, State};
+use tauri_plugin_opener::OpenerExt;
+use tokio::task::JoinSet;
+
+pub struct AppState {
+    pub cache: Mutex<CacheDb>,
+    pub demo: Mutex<DemoStore>,
+    pub pinned: AtomicBool,
+    pub http_clients: Mutex<HashMap<(u64, bool), Client>>,
+    pub shortcut_registered: Mutex<Option<String>>,
+}
+
+impl AppState {
+    pub fn new(cache: CacheDb) -> Self {
+        Self {
+            cache: Mutex::new(cache),
+            demo: Mutex::new(DemoStore::new()),
+            pinned: AtomicBool::new(false),
+            http_clients: Mutex::new(HashMap::new()),
+            shortcut_registered: Mutex::new(None),
+        }
+    }
+
+    pub fn http_client(&self, timeout_secs: u64, insecure_tls: bool) -> Result<Client, String> {
+        let key = (timeout_secs.max(1), insecure_tls);
+        let mut map = self
+            .http_clients
+            .lock()
+            .map_err(|_| "HTTP 客户端池锁异常".to_string())?;
+        if let Some(client) = map.get(&key) {
+            return Ok(client.clone());
+        }
+        let client =
+            gitlab::build_http_client(key.0, key.1).map_err(|e| format!("{e:#}"))?;
+        map.insert(key, client.clone());
+        Ok(client)
+    }
+
+    fn load_persisted_settings(&self) -> Result<AppSettings, String> {
+        let db = self.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+        db.get_settings().map_err(|e| format!("{e:#}"))
+    }
+
+    fn effective_settings(&self) -> Result<AppSettings, String> {
+        let mut settings = self.load_persisted_settings()?;
+        if settings.demo_mode {
+            let demo = self.demo.lock().map_err(|_| "Demo 状态锁异常".to_string())?;
+            settings.accounts = demo.accounts.clone();
+            settings.projects = demo.projects.clone();
+        }
+        Ok(settings)
+    }
+
+    fn is_demo_context(&self, id: Option<&str>) -> Result<bool, String> {
+        if let Some(target_id) = id {
+            if DemoStore::is_demo_id(target_id) {
+                return Ok(true);
+            }
+        }
+        Ok(self.load_persisted_settings()?.demo_mode)
+    }
+
+    fn resolve_project_and_account(
+        &self,
+        project_id: &str,
+    ) -> Result<(ProjectConfig, SourceAccount, String), String> {
+        let settings = self.load_persisted_settings()?;
+        let project = settings
+            .projects
+            .iter()
+            .find(|p| p.id == project_id)
+            .cloned()
+            .ok_or_else(|| format!("未找到项目配置: {project_id}"))?;
+        let account = settings
+            .accounts
+            .iter()
+            .find(|a| a.id == project.account_id)
+            .cloned()
+            .ok_or_else(|| format!("未找到项目关联的账号: {}", project.account_id))?;
+        let token = secrets::get_secret(&secrets::account_token_key(&account.id))
+            .map_err(|e| format!("{e:#}"))?
+            .filter(|t| !t.trim().is_empty())
+            .ok_or_else(|| format!("账号「{}」未配置 Access Token", account.name))?;
+        Ok((project, account, token))
+    }
+
+    fn resolve_account_and_token(&self, account_id: &str) -> Result<(SourceAccount, String), String> {
+        let settings = self.load_persisted_settings()?;
+        let account = settings
+            .accounts
+            .iter()
+            .find(|a| a.id == account_id)
+            .cloned()
+            .ok_or_else(|| format!("未找到账号配置: {account_id}"))?;
+        let token = secrets::get_secret(&secrets::account_token_key(&account.id))
+            .map_err(|e| format!("{e:#}"))?
+            .filter(|t| !t.trim().is_empty())
+            .ok_or_else(|| format!("账号「{}」未配置 Access Token", account.name))?;
+        Ok((account, token))
+    }
+}
+
+fn err_str(e: anyhow::Error) -> String {
+    format!("{e:#}")
+}
+
+#[tauri::command]
+fn get_settings(state: State<'_, AppState>) -> Result<AppSettings, String> {
+    state.effective_settings()
+}
+
+#[tauri::command]
+fn save_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    mut settings: AppSettings,
+) -> Result<AppSettings, String> {
+    let previous = state.load_persisted_settings()?;
+
+    // Never persist ephemeral demo-* accounts/projects over the user's real GitLab config.
+    if settings.demo_mode {
+        settings.accounts = previous.accounts.clone();
+        settings.projects = previous.projects.clone();
+    } else if previous.demo_mode {
+        let only_demo_accounts =
+            !settings.accounts.is_empty() && settings.accounts.iter().all(|a| DemoStore::is_demo_id(&a.id));
+        if only_demo_accounts {
+            settings.accounts = previous.accounts.clone();
+        } else {
+            settings.accounts.retain(|a| !DemoStore::is_demo_id(&a.id));
+        }
+
+        let only_demo_projects =
+            !settings.projects.is_empty() && settings.projects.iter().all(|p| DemoStore::is_demo_id(&p.id));
+        if only_demo_projects {
+            settings.projects = previous.projects.clone();
+        } else {
+            settings.projects.retain(|p| !DemoStore::is_demo_id(&p.id));
+        }
+    }
+
+    {
+        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+        db.save_settings(&settings).map_err(err_str)?;
+    }
+
+    if !settings.shortcut.trim().is_empty() && settings.shortcut != previous.shortcut {
+        let _ = window::register_global_shortcut(&app, &settings.shortcut);
+    }
+
+    state.effective_settings()
+}
+
+#[tauri::command]
+fn save_account(
+    state: State<'_, AppState>,
+    mut account: SourceAccount,
+    token: Option<String>,
+) -> Result<SourceAccount, String> {
+    if account.id.trim().is_empty() {
+        account.id = format!("acc-{}", uuid::Uuid::new_v4().simple());
+    }
+    account.base_url = gitlab::normalize_base_url(&account.base_url);
+    if account.timeout_secs == 0 {
+        account.timeout_secs = 3;
+    }
+
+    let key = secrets::account_token_key(&account.id);
+    if let Some(tok) = token.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+        secrets::set_secret(&key, tok).map_err(err_str)?;
+        account.has_token = true;
+    } else {
+        account.has_token = secrets::get_secret(&key)
+            .ok()
+            .flatten()
+            .map(|v| !v.trim().is_empty())
+            .unwrap_or(false);
+    }
+
+    let mut settings = state.load_persisted_settings()?;
+    if let Some(existing) = settings.accounts.iter_mut().find(|a| a.id == account.id) {
+        *existing = account.clone();
+    } else {
+        settings.accounts.push(account.clone());
+    }
+
+    {
+        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+        db.save_settings(&settings).map_err(err_str)?;
+    }
+
+    Ok(account)
+}
+
+#[tauri::command]
+fn delete_account(state: State<'_, AppState>, account_id: String) -> Result<(), String> {
+    let _ = secrets::delete_secret(&secrets::account_token_key(&account_id));
+    let mut settings = state.load_persisted_settings()?;
+    settings.accounts.retain(|a| a.id != account_id);
+    settings.projects.retain(|p| p.account_id != account_id);
+
+    let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+    db.save_settings(&settings).map_err(err_str)?;
+    Ok(())
+}
+
+#[tauri::command]
+async fn test_account_connection(
+    state: State<'_, AppState>,
+    account_id: String,
+) -> Result<SourceAccount, String> {
+    if DemoStore::is_demo_id(&account_id) {
+        let demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
+        return demo
+            .accounts
+            .iter()
+            .find(|a| a.id == account_id)
+            .cloned()
+            .ok_or_else(|| "Demo 账号不存在".to_string());
+    }
+
+    let (account, token) = state.resolve_account_and_token(&account_id)?;
+    if account.provider != ProviderKind::Gitlab {
+        return Err("Phase 1 仅支持 GitLab 账号连接测试".to_string());
+    }
+    let client = state.http_client(account.timeout_secs, account.insecure_tls)?;
+    let updated = gitlab::test_connection(&client, &account, &token)
+        .await
+        .map_err(err_str)?;
+
+    let mut settings = state.load_persisted_settings()?;
+    if let Some(existing) = settings.accounts.iter_mut().find(|a| a.id == updated.id) {
+        *existing = updated.clone();
+    }
+    let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+    db.save_settings(&settings).map_err(err_str)?;
+    Ok(updated)
+}
+
+#[tauri::command]
+async fn list_remote_projects(
+    state: State<'_, AppState>,
+    account_id: String,
+    search: Option<String>,
+) -> Result<Vec<RemoteProjectOption>, String> {
+    let query = search.unwrap_or_default();
+    if DemoStore::is_demo_id(&account_id) {
+        let demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
+        let lower = query.to_ascii_lowercase();
+        return Ok(demo
+            .projects
+            .iter()
+            .filter(|p| {
+                lower.is_empty()
+                    || p.name.to_ascii_lowercase().contains(&lower)
+                    || p.path_with_namespace.to_ascii_lowercase().contains(&lower)
+            })
+            .map(|p| RemoteProjectOption {
+                id: p.remote_project_id,
+                name: p.name.clone(),
+                path_with_namespace: p.path_with_namespace.clone(),
+                web_url: p.web_url.clone(),
+                default_branch: Some("develop".to_string()),
+            })
+            .collect());
+    }
+
+    let (account, token) = state.resolve_account_and_token(&account_id)?;
+    if account.provider != ProviderKind::Gitlab {
+        return Err("Phase 1 仅支持 GitLab 项目拉取".to_string());
+    }
+    let client = state.http_client(account.timeout_secs, account.insecure_tls)?;
+    gitlab::list_projects(&client, &account, &token, &query)
+        .await
+        .map_err(err_str)
+}
+
+#[tauri::command]
+fn save_generic_ai_key(state: State<'_, AppState>, api_key: String) -> Result<(), String> {
+    let trimmed = api_key.trim();
+    let has_key = if trimmed.is_empty() {
+        let _ = secrets::delete_secret(secrets::generic_ai_key_name());
+        false
+    } else {
+        secrets::set_secret(secrets::generic_ai_key_name(), trimmed).map_err(err_str)?;
+        true
+    };
+
+    let mut settings = state.load_persisted_settings()?;
+    settings.ai.generic_has_api_key = has_key;
+    let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+    db.save_settings(&settings).map_err(err_str)?;
+    Ok(())
+}
+
+#[tauri::command]
+fn get_cached_overview(state: State<'_, AppState>) -> Result<Option<OverviewSnapshot>, String> {
+    if state.is_demo_context(None)? {
+        let demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
+        return Ok(Some(demo.get_overview()));
+    }
+    let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+    db.get_overview().map_err(err_str)
+}
+
+#[tauri::command]
+async fn sync_overview(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<OverviewSnapshot, String> {
+    if state.is_demo_context(None)? {
+        let overview = {
+            let demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
+            demo.get_overview()
+        };
+        let _ = window::update_tray_badge(&app, overview.todos.len());
+        return Ok(overview);
+    }
+
+    let settings = state.load_persisted_settings()?;
+    let mut join_set = JoinSet::new();
+
+    for account in settings.accounts.clone() {
+        let projects = settings.projects.clone();
+        let token = secrets::get_secret(&secrets::account_token_key(&account.id))
+            .ok()
+            .flatten()
+            .filter(|t| !t.trim().is_empty());
+        let client_res = state.http_client(account.timeout_secs, account.insecure_tls);
+
+        join_set.spawn(async move {
+            if account.provider != ProviderKind::Gitlab {
+                return (
+                    AccountStatus {
+                        account_id: account.id,
+                        account_name: account.name,
+                        offline: false,
+                        error_message: Some("GitHub 将在 Phase 2 支持".to_string()),
+                    },
+                    vec![],
+                );
+            }
+            let Some(token) = token else {
+                return (
+                    AccountStatus {
+                        account_id: account.id,
+                        account_name: account.name,
+                        offline: true,
+                        error_message: Some("暂不可用：未配置 Access Token".to_string()),
+                    },
+                    vec![],
+                );
+            };
+            let client = match client_res {
+                Ok(c) => c,
+                Err(e) => {
+                    return (
+                        AccountStatus {
+                            account_id: account.id,
+                            account_name: account.name,
+                            offline: true,
+                            error_message: Some(format!("暂不可用：{e}")),
+                        },
+                        vec![],
+                    );
+                }
+            };
+
+            match gitlab::fetch_pending_todos(&client, &account, &token, &projects).await {
+                Ok(todos) => (
+                    AccountStatus {
+                        account_id: account.id,
+                        account_name: account.name,
+                        offline: false,
+                        error_message: None,
+                    },
+                    todos,
+                ),
+                Err(err) => (
+                    AccountStatus {
+                        account_id: account.id,
+                        account_name: account.name,
+                        offline: true,
+                        error_message: Some(format!("暂不可用：{err}")),
+                    },
+                    vec![],
+                ),
+            }
+        });
+    }
+
+    let mut statuses = Vec::new();
+    let mut todos = Vec::new();
+    while let Some(res) = join_set.join_next().await {
+        if let Ok((status, account_todos)) = res {
+            statuses.push(status);
+            todos.extend(account_todos);
+        }
+    }
+    todos.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+
+    let overview = OverviewSnapshot {
+        synced_at: Utc::now().to_rfc3339(),
+        todos,
+        account_statuses: statuses,
+    };
+
+    {
+        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+        db.save_overview(&overview).map_err(err_str)?;
+    }
+
+    let _ = window::update_tray_badge(&app, overview.todos.len());
+    Ok(overview)
+}
+
+#[tauri::command]
+fn get_cached_project_snapshot(
+    state: State<'_, AppState>,
+    project_id: String,
+) -> Result<Option<ProjectSnapshot>, String> {
+    if state.is_demo_context(Some(&project_id))? {
+        let demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
+        return Ok(demo.get_project_snapshot(&project_id));
+    }
+    let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+    db.get_project_snapshot(&project_id).map_err(err_str)
+}
+
+#[tauri::command]
+async fn sync_project(
+    state: State<'_, AppState>,
+    project_id: String,
+) -> Result<ProjectSnapshot, String> {
+    if state.is_demo_context(Some(&project_id))? {
+        let demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
+        return demo
+            .get_project_snapshot(&project_id)
+            .ok_or_else(|| format!("Demo 项目不存在: {project_id}"));
+    }
+
+    let (project, account, token) = state.resolve_project_and_account(&project_id)?;
+    if account.provider != ProviderKind::Gitlab {
+        return Err("Phase 1 仅支持 GitLab 项目同步".to_string());
+    }
+
+    let (linked_threads, pending_todos, cached_snapshot) = {
+        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+        let threads = db.get_project_threads(&project_id).unwrap_or_default();
+        let todos = db
+            .get_overview()
+            .ok()
+            .flatten()
+            .map(|o| o.todos)
+            .unwrap_or_default();
+        let cached = db.get_project_snapshot(&project_id).ok().flatten();
+        (threads, todos, cached)
+    };
+
+    let client = state.http_client(account.timeout_secs, account.insecure_tls)?;
+    match gitlab::sync_project(&client, &account, &token, &project, &linked_threads, &pending_todos)
+        .await
+    {
+        Ok(snapshot) => {
+            let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+            db.save_project_snapshot(&snapshot).map_err(err_str)?;
+            Ok(snapshot)
+        }
+        Err(err) => {
+            let msg = format!("暂不可用：{err}");
+            let fallback = match cached_snapshot {
+                Some(mut old) => {
+                    old.offline = true;
+                    old.error_message = Some(msg);
+                    old
+                }
+                None => ProjectSnapshot {
+                    project_id,
+                    synced_at: Utc::now().to_rfc3339(),
+                    offline: true,
+                    error_message: Some(msg),
+                    boards: vec![],
+                    active_board_id: None,
+                    issues: vec![],
+                    merge_requests: vec![],
+                    milestones: vec![],
+                    members: vec![],
+                    labels: vec![],
+                },
+            };
+            Ok(fallback)
+        }
+    }
+}
+
+#[tauri::command]
+async fn move_issue_column(
+    state: State<'_, AppState>,
+    req: MoveIssueColumnRequest,
+) -> Result<IssueItem, String> {
+    if state.is_demo_context(Some(&req.project_id))? {
+        let mut demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
+        return demo
+            .move_issue_column(
+                &req.project_id,
+                req.issue_iid,
+                req.board_id,
+                &req.from_list_id,
+                &req.to_list_id,
+            )
+            .map_err(err_str);
+    }
+
+    let (project, account, token) = state.resolve_project_and_account(&req.project_id)?;
+    let snapshot = {
+        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+        db.get_project_snapshot(&req.project_id)
+            .map_err(err_str)?
+            .ok_or_else(|| "尚未同步该项目看板数据".to_string())?
+    };
+
+    let client = state.http_client(account.timeout_secs, account.insecure_tls)?;
+    let updated =
+        gitlab::move_issue_column(&client, &account, &token, &project, &snapshot, &req)
+            .await
+            .map_err(err_str)?;
+
+    {
+        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+        if let Ok(Some(mut snap)) = db.get_project_snapshot(&req.project_id) {
+            if let Some(slot) = snap.issues.iter_mut().find(|i| i.iid == updated.iid) {
+                *slot = updated.clone();
+            }
+            let _ = db.save_project_snapshot(&snap);
+        }
+    }
+
+    Ok(updated)
+}
+
+#[tauri::command]
+async fn get_issue_notes(
+    state: State<'_, AppState>,
+    project_id: String,
+    issue_iid: u64,
+) -> Result<Vec<NoteItem>, String> {
+    if state.is_demo_context(Some(&project_id))? {
+        let demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
+        return Ok(demo.get_issue_notes(&project_id, issue_iid));
+    }
+
+    let (project, account, token) = state.resolve_project_and_account(&project_id)?;
+    let client = state.http_client(account.timeout_secs, account.insecure_tls)?;
+    gitlab::get_issue_notes(&client, &account, &token, &project, issue_iid)
+        .await
+        .map_err(err_str)
+}
+
+#[tauri::command]
+async fn add_issue_note(
+    state: State<'_, AppState>,
+    project_id: String,
+    issue_iid: u64,
+    body: String,
+) -> Result<NoteItem, String> {
+    if body.trim().is_empty() {
+        return Err("评论内容不能为空".to_string());
+    }
+    if state.is_demo_context(Some(&project_id))? {
+        let mut demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
+        return Ok(demo.add_issue_note(&project_id, issue_iid, body.trim()));
+    }
+
+    let (project, account, token) = state.resolve_project_and_account(&project_id)?;
+    let client = state.http_client(account.timeout_secs, account.insecure_tls)?;
+    gitlab::add_issue_note(&client, &account, &token, &project, issue_iid, body.trim())
+        .await
+        .map_err(err_str)
+}
+
+#[tauri::command]
+async fn get_mr_notes(
+    state: State<'_, AppState>,
+    project_id: String,
+    mr_iid: u64,
+) -> Result<Vec<NoteItem>, String> {
+    if state.is_demo_context(Some(&project_id))? {
+        let demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
+        return Ok(demo.get_mr_notes(&project_id, mr_iid));
+    }
+
+    let (project, account, token) = state.resolve_project_and_account(&project_id)?;
+    let client = state.http_client(account.timeout_secs, account.insecure_tls)?;
+    gitlab::get_mr_notes(&client, &account, &token, &project, mr_iid)
+        .await
+        .map_err(err_str)
+}
+
+#[tauri::command]
+async fn add_mr_note(
+    state: State<'_, AppState>,
+    project_id: String,
+    mr_iid: u64,
+    body: String,
+) -> Result<NoteItem, String> {
+    if body.trim().is_empty() {
+        return Err("评论内容不能为空".to_string());
+    }
+    if state.is_demo_context(Some(&project_id))? {
+        let mut demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
+        return Ok(demo.add_mr_note(&project_id, mr_iid, body.trim()));
+    }
+
+    let (project, account, token) = state.resolve_project_and_account(&project_id)?;
+    let client = state.http_client(account.timeout_secs, account.insecure_tls)?;
+    gitlab::add_mr_note(&client, &account, &token, &project, mr_iid, body.trim())
+        .await
+        .map_err(err_str)
+}
+
+#[tauri::command]
+async fn mark_todo_done(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account_id: String,
+    todo_id: u64,
+) -> Result<(), String> {
+    if state.is_demo_context(Some(&account_id))? {
+        let remaining = {
+            let mut demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
+            demo.mark_todo_done(todo_id);
+            demo.overview.todos.len()
+        };
+        let _ = window::update_tray_badge(&app, remaining);
+        return Ok(());
+    }
+
+    let (account, token) = state.resolve_account_and_token(&account_id)?;
+    let client = state.http_client(account.timeout_secs, account.insecure_tls)?;
+    gitlab::mark_todo_done(&client, &account, &token, todo_id)
+        .await
+        .map_err(err_str)?;
+
+    let mut remaining: Option<usize> = None;
+    {
+        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+        if let Ok(Some(mut overview)) = db.get_overview() {
+            overview.todos.retain(|t| t.id != todo_id);
+            remaining = Some(overview.todos.len());
+            let _ = db.save_overview(&overview);
+        }
+        if let Ok(snapshots) = db.list_project_snapshots() {
+            for mut snap in snapshots {
+                let mut touched = false;
+                for issue in &mut snap.issues {
+                    if issue.todo_id == Some(todo_id) {
+                        issue.todo_id = None;
+                        issue.has_mention_for_me = false;
+                        touched = true;
+                    }
+                }
+                for mr in &mut snap.merge_requests {
+                    if mr.todo_id == Some(todo_id) {
+                        mr.todo_id = None;
+                        mr.has_mention_for_me = false;
+                        touched = true;
+                    }
+                }
+                if touched {
+                    let _ = db.save_project_snapshot(&snap);
+                }
+            }
+        }
+    }
+    if let Some(count) = remaining {
+        let _ = window::update_tray_badge(&app, count);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn proxy_gitlab_image(
+    state: State<'_, AppState>,
+    project_id: String,
+    image_url: String,
+) -> Result<String, String> {
+    if state.is_demo_context(Some(&project_id))? {
+        return Ok(DemoStore::proxy_demo_image(&image_url));
+    }
+
+    let (project, account, token) = state.resolve_project_and_account(&project_id)?;
+    let client = state.http_client(account.timeout_secs.max(5), account.insecure_tls)?;
+    gitlab::proxy_gitlab_image(&client, &account, &token, &project, &image_url)
+        .await
+        .map_err(err_str)
+}
+
+#[tauri::command]
+fn estimate_issue_time(
+    state: State<'_, AppState>,
+    project_id: String,
+    issue_iid: u64,
+) -> Result<TimeSuggestion, String> {
+    if state.is_demo_context(Some(&project_id))? {
+        let demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
+        return Ok(demo.estimate_issue_time(&project_id, issue_iid));
+    }
+
+    let settings = state.load_persisted_settings()?;
+    let project = settings.projects.iter().find(|p| p.id == project_id).cloned();
+
+    let (linked, mut thread_timestamps) = {
+        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+        let linked = db
+            .get_issue_thread(&project_id, issue_iid)
+            .map_err(err_str)?;
+        let ts = match &linked {
+            Some(th) => db.get_thread_activity(&th.thread_id).unwrap_or_default(),
+            None => vec![],
+        };
+        (linked, ts)
+    };
+
+    if let Some(th) = &linked {
+        if let Some(updated) = th.updated_at.as_deref() {
+            if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(updated) {
+                thread_timestamps.push(dt.timestamp());
+            }
+        }
+    }
+
+    let git_timestamps = match (
+        linked
+            .as_ref()
+            .map(|th| th.repo_path.as_str())
+            .or_else(|| project.as_ref().and_then(|p| p.local_repo_path.as_deref())),
+        linked.as_ref().and_then(|th| th.branch_name.as_deref()),
+        linked
+            .as_ref()
+            .and_then(|th| th.base_branch.as_deref())
+            .or_else(|| project.as_ref().map(|p| p.default_base_branch.as_str())),
+    ) {
+        (Some(repo), branch, base) => git::collect_branch_commit_timestamps(repo, branch, base),
+        _ => vec![],
+    };
+
+    Ok(time_tracker::estimate_issue_time(
+        &project_id,
+        issue_iid,
+        &thread_timestamps,
+        &git_timestamps,
+    ))
+}
+
+#[tauri::command]
+async fn add_spent_time(
+    state: State<'_, AppState>,
+    project_id: String,
+    issue_iid: u64,
+    duration: String,
+    summary: Option<String>,
+) -> Result<IssueItem, String> {
+    if state.is_demo_context(Some(&project_id))? {
+        let mut demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
+        return demo
+            .add_spent_time(&project_id, issue_iid, &duration)
+            .map_err(err_str);
+    }
+
+    let (project, account, token) = state.resolve_project_and_account(&project_id)?;
+    let client = state.http_client(account.timeout_secs, account.insecure_tls)?;
+    let stats = gitlab::add_spent_time(
+        &client,
+        &account,
+        &token,
+        &project,
+        issue_iid,
+        &duration,
+        summary.as_deref(),
+    )
+    .await
+    .map_err(err_str)?;
+
+    let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+    if let Ok(Some(mut snap)) = db.get_project_snapshot(&project_id) {
+        if let Some(issue) = snap.issues.iter_mut().find(|i| i.iid == issue_iid) {
+            issue.time_stats = stats;
+            issue.updated_at = Utc::now().to_rfc3339();
+            let updated_issue = issue.clone();
+            let _ = db.save_project_snapshot(&snap);
+            return Ok(updated_issue);
+        }
+    }
+
+    Err(format!(
+        "工时已写入 GitLab，但本地缓存未找到 Issue #{issue_iid}，请刷新项目"
+    ))
+}
+
+#[tauri::command]
+fn inspect_git_repo(repo_path: String) -> Result<GitRepoStatus, String> {
+    git::inspect_git_repo(&repo_path).map_err(err_str)
+}
+
+#[tauri::command]
+async fn launch_issue(
+    state: State<'_, AppState>,
+    req: LaunchIssueRequest,
+) -> Result<LaunchIssueResult, String> {
+    if state.is_demo_context(Some(&req.project_id))? {
+        let mut demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
+        return demo.launch_issue(&req).map_err(err_str);
+    }
+
+    let settings = state.load_persisted_settings()?;
+    let (project, account, token) = state.resolve_project_and_account(&req.project_id)?;
+    let snapshot = {
+        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+        db.get_project_snapshot(&req.project_id)
+            .map_err(err_str)?
+            .ok_or_else(|| "尚未同步该项目数据，请先刷新项目".to_string())?
+    };
+    let issue = snapshot
+        .issues
+        .iter()
+        .find(|i| i.iid == req.issue_iid)
+        .cloned()
+        .ok_or_else(|| format!("未找到 Issue #{}", req.issue_iid))?;
+
+    // Best-effort recent comments so launch never blocks on transient note failure.
+    let notes = if let Ok(client) = state.http_client(account.timeout_secs, account.insecure_tls) {
+        gitlab::get_issue_notes(&client, &account, &token, &project, req.issue_iid)
+            .await
+            .unwrap_or_default()
+    } else {
+        vec![]
+    };
+
+    let outcome =
+        launchers::execute_launch(&settings, &project, &issue, &notes, &req).map_err(err_str)?;
+
+    {
+        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+        db.save_issue_thread(&req.project_id, req.issue_iid, &outcome.linked_thread)
+            .map_err(err_str)?;
+        let _ = db.record_thread_activities(
+            &outcome.linked_thread.thread_id,
+            &outcome.activity_timestamps,
+        );
+        if let Ok(Some(mut snap)) = db.get_project_snapshot(&req.project_id) {
+            if let Some(item) = snap.issues.iter_mut().find(|i| i.iid == req.issue_iid) {
+                item.linked_thread = Some(outcome.linked_thread.clone());
+            }
+            let _ = db.save_project_snapshot(&snap);
+        }
+    }
+
+    let mut message = outcome.message;
+    if let Some(to_list_id) = req
+        .move_to_list_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let board_id = req
+            .board_id
+            .or(snapshot.active_board_id)
+            .or_else(|| snapshot.boards.first().map(|b| b.id))
+            .unwrap_or(0);
+        let from_list_id = req.from_list_id.clone().unwrap_or_else(|| {
+            snapshot
+                .boards
+                .iter()
+                .find(|b| b.id == board_id)
+                .map(|b| providers::infer_issue_list_id(b, &issue))
+                .unwrap_or_else(|| "backlog".to_string())
+        });
+        if from_list_id != to_list_id {
+            if let Ok(client) = state.http_client(account.timeout_secs, account.insecure_tls) {
+                let move_req = MoveIssueColumnRequest {
+                    project_id: req.project_id.clone(),
+                    issue_iid: req.issue_iid,
+                    board_id,
+                    from_list_id,
+                    to_list_id: to_list_id.to_string(),
+                };
+                match gitlab::move_issue_column(
+                    &client, &account, &token, &project, &snapshot, &move_req,
+                )
+                .await
+                {
+                    Ok(mut moved_issue) => {
+                        moved_issue.linked_thread = Some(outcome.linked_thread.clone());
+                        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+                        if let Ok(Some(mut snap)) = db.get_project_snapshot(&req.project_id) {
+                            if let Some(slot) = snap.issues.iter_mut().find(|i| i.iid == moved_issue.iid)
+                            {
+                                *slot = moved_issue;
+                            }
+                            let _ = db.save_project_snapshot(&snap);
+                        }
+                        message.push_str("，并已自动流转看板列");
+                    }
+                    Err(err) => {
+                        message.push_str(&format!("（注意：看板列自动流转失败：{err}）"));
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(LaunchIssueResult {
+        linked_thread: Some(outcome.linked_thread),
+        message,
+        copied_to_clipboard: outcome.copied_to_clipboard,
+    })
+}
+
+#[tauri::command]
+fn refresh_linked_thread(
+    state: State<'_, AppState>,
+    project_id: String,
+    issue_iid: u64,
+) -> Result<Option<LinkedThreadInfo>, String> {
+    if state.is_demo_context(Some(&project_id))? {
+        let mut demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
+        return Ok(demo.refresh_linked_thread(&project_id, issue_iid));
+    }
+
+    let settings = state.load_persisted_settings()?;
+    let existing = {
+        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+        db.get_issue_thread(&project_id, issue_iid)
+            .map_err(err_str)?
+    };
+    let Some(mut info) = existing else {
+        return Ok(None);
+    };
+
+    if info.launcher_id != "t3code" {
+        return Ok(Some(info));
+    }
+
+    let t3_bin = launchers::resolve_t3_bin(&settings.ai.t3_cli_path);
+    let live = launchers::show_t3_thread(&t3_bin, &info.thread_id).map_err(err_str)?;
+    info.status = live.status;
+    info.waiting_for_input = live.waiting_for_input;
+    if live.last_reply.is_some() {
+        info.last_reply = live.last_reply;
+    }
+    if live.updated_at.is_some() {
+        info.updated_at = live.updated_at;
+    }
+    if live.link.is_some() {
+        info.link = live.link;
+    }
+    if live.branch_name.is_some() {
+        info.branch_name = live.branch_name;
+    }
+    if live.worktree_path.is_some() {
+        info.worktree_path = live.worktree_path;
+    }
+
+    {
+        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+        db.save_issue_thread(&project_id, issue_iid, &info)
+            .map_err(err_str)?;
+        let _ = db.record_thread_activities(&info.thread_id, &live.activity_timestamps);
+        if let Ok(Some(mut snap)) = db.get_project_snapshot(&project_id) {
+            if let Some(item) = snap.issues.iter_mut().find(|i| i.iid == issue_iid) {
+                item.linked_thread = Some(info.clone());
+            }
+            let _ = db.save_project_snapshot(&snap);
+        }
+    }
+
+    Ok(Some(info))
+}
+
+#[tauri::command]
+fn send_thread_followup(
+    state: State<'_, AppState>,
+    project_id: String,
+    issue_iid: u64,
+    message: String,
+) -> Result<LinkedThreadInfo, String> {
+    if message.trim().is_empty() {
+        return Err("续聊消息不能为空".to_string());
+    }
+    if state.is_demo_context(Some(&project_id))? {
+        let mut demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
+        return demo
+            .send_thread_followup(&project_id, issue_iid, &message)
+            .map_err(err_str);
+    }
+
+    let settings = state.load_persisted_settings()?;
+    let mut info = {
+        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+        db.get_issue_thread(&project_id, issue_iid)
+            .map_err(err_str)?
+            .ok_or_else(|| "该 Issue 尚未关联 T3 Code 会话".to_string())?
+    };
+
+    if info.launcher_id != "t3code" {
+        return Err("仅 T3 Code 会话支持直接发送续聊消息".to_string());
+    }
+
+    let t3_bin = launchers::resolve_t3_bin(&settings.ai.t3_cli_path);
+    launchers::send_t3_followup(&t3_bin, &info.thread_id, message.trim()).map_err(err_str)?;
+
+    info.status = "running".to_string();
+    info.waiting_for_input = false;
+    info.updated_at = Some(Utc::now().to_rfc3339());
+
+    {
+        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+        db.save_issue_thread(&project_id, issue_iid, &info)
+            .map_err(err_str)?;
+        let _ = db.record_thread_activity(&info.thread_id, Utc::now().timestamp());
+        if let Ok(Some(mut snap)) = db.get_project_snapshot(&project_id) {
+            if let Some(item) = snap.issues.iter_mut().find(|i| i.iid == issue_iid) {
+                item.linked_thread = Some(info.clone());
+            }
+            let _ = db.save_project_snapshot(&snap);
+        }
+    }
+
+    Ok(info)
+}
+
+#[tauri::command]
+fn open_in_t3_code(state: State<'_, AppState>, repo_path: String) -> Result<(), String> {
+    let settings = state.load_persisted_settings()?;
+    let t3_bin = launchers::resolve_t3_bin(&settings.ai.t3_cli_path);
+    launchers::open_in_t3_code(&t3_bin, &repo_path).map_err(err_str)
+}
+
+#[tauri::command]
+fn cleanup_collie_worktree(
+    state: State<'_, AppState>,
+    project_id: String,
+    issue_iid: u64,
+) -> Result<(), String> {
+    if state.is_demo_context(Some(&project_id))? {
+        let mut demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
+        return demo.cleanup_worktree(&project_id, issue_iid).map_err(err_str);
+    }
+
+    let mut info = {
+        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+        db.get_issue_thread(&project_id, issue_iid)
+            .map_err(err_str)?
+            .ok_or_else(|| "该 Issue 没有关联的 Worktree 记录".to_string())?
+    };
+
+    if !info.managed_by_collie {
+        return Err("该 Worktree 由 T3 Code 托管，请在 T3 Code 中清理".to_string());
+    }
+    let wt_path = info
+        .worktree_path
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| "Worktree 路径为空或已清理".to_string())?;
+
+    git::cleanup_worktree(&info.repo_path, wt_path).map_err(err_str)?;
+    info.worktree_path = None;
+    info.managed_by_collie = false;
+
+    let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+    db.save_issue_thread(&project_id, issue_iid, &info)
+        .map_err(err_str)?;
+    if let Ok(Some(mut snap)) = db.get_project_snapshot(&project_id) {
+        if let Some(item) = snap.issues.iter_mut().find(|i| i.iid == issue_iid) {
+            item.linked_thread = Some(info);
+        }
+        let _ = db.save_project_snapshot(&snap);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn collect_weekly_materials(
+    state: State<'_, AppState>,
+    project_ids: Vec<String>,
+    start_date: String,
+    end_date: String,
+    perspective: String,
+) -> Result<Vec<WeeklyMaterialItem>, String> {
+    if state.is_demo_context(project_ids.first().map(String::as_str))? {
+        let demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
+        return Ok(demo.collect_weekly_materials(
+            &project_ids,
+            &start_date,
+            &end_date,
+            &perspective,
+        ));
+    }
+
+    let settings = state.load_persisted_settings()?;
+    let target_projects: Vec<ProjectConfig> = settings
+        .projects
+        .iter()
+        .filter(|p| {
+            p.enabled
+                && (project_ids.is_empty() || project_ids.iter().any(|id| id == &p.id))
+        })
+        .cloned()
+        .collect();
+
+    let mut all_items = Vec::new();
+    for project in target_projects {
+        let account = settings
+            .accounts
+            .iter()
+            .find(|a| a.id == project.account_id)
+            .cloned();
+        let Some(account) = account else {
+            continue;
+        };
+
+        let token = secrets::get_secret(&secrets::account_token_key(&account.id))
+            .ok()
+            .flatten()
+            .filter(|t| !t.trim().is_empty());
+
+        let (issues, mrs) = match (
+            token,
+            state.http_client(account.timeout_secs.max(5), account.insecure_tls),
+        ) {
+            (Some(tok), Ok(client)) if account.provider == ProviderKind::Gitlab => {
+                match gitlab::fetch_weekly_project_items(&client, &account, &tok, &project, &start_date)
+                    .await
+                {
+                    Ok(pair) => pair,
+                    Err(_) => {
+                        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+                        db.get_project_snapshot(&project.id)
+                            .ok()
+                            .flatten()
+                            .map(|s| (s.issues, s.merge_requests))
+                            .unwrap_or_default()
+                    }
+                }
+            }
+            _ => {
+                let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+                db.get_project_snapshot(&project.id)
+                    .ok()
+                    .flatten()
+                    .map(|s| (s.issues, s.merge_requests))
+                    .unwrap_or_default()
+            }
+        };
+
+        let items = ai_runner::filter_weekly_materials(
+            &issues,
+            &mrs,
+            &start_date,
+            &end_date,
+            &perspective,
+            account.user_id,
+            account.username.as_deref(),
+        );
+        all_items.extend(items);
+    }
+
+    all_items.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    Ok(all_items)
+}
+
+#[tauri::command]
+async fn generate_weekly_report(
+    state: State<'_, AppState>,
+    req: WeeklyReportRequest,
+) -> Result<WeeklyReportResult, String> {
+    let settings = state.effective_settings()?;
+    let api_key = secrets::get_secret(secrets::generic_ai_key_name())
+        .ok()
+        .flatten();
+    let client = state.http_client(60, false)?;
+    ai_runner::generate_weekly_report(&client, &settings, api_key.as_deref(), &req)
+        .await
+        .map_err(err_str)
+}
+
+#[tauri::command]
+fn set_window_pinned(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    pinned: bool,
+) -> Result<bool, String> {
+    Ok(window::set_window_pinned(&app, &state, pinned))
+}
+
+#[tauri::command]
+fn hide_main_window(app: AppHandle) -> Result<(), String> {
+    window::hide_main_window(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn update_tray_badge(app: AppHandle, mention_count: usize) -> Result<(), String> {
+    window::update_tray_badge(&app, mention_count).map_err(err_str)
+}
+
+#[tauri::command]
+fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+        return Err(format!("仅允许打开 http/https 链接: {trimmed}"));
+    }
+    app.opener()
+        .open_url(trimmed, None::<&str>)
+        .map_err(|e| format!("打开外部链接失败: {e}"))
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let cache = CacheDb::open_default().expect("failed to open Collie SQLite cache database");
+    let initial_shortcut = cache
+        .get_settings()
+        .map(|s| s.shortcut)
+        .unwrap_or_else(|_| "Alt+Shift+K".to_string());
+    let state = AppState::new(cache);
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .manage(state)
+        .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            {
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            }
+            window::setup_tray_and_window(app, &initial_shortcut)?;
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_settings,
+            save_settings,
+            save_account,
+            delete_account,
+            test_account_connection,
+            list_remote_projects,
+            save_generic_ai_key,
+            get_cached_overview,
+            sync_overview,
+            get_cached_project_snapshot,
+            sync_project,
+            move_issue_column,
+            get_issue_notes,
+            add_issue_note,
+            get_mr_notes,
+            add_mr_note,
+            mark_todo_done,
+            proxy_gitlab_image,
+            estimate_issue_time,
+            add_spent_time,
+            inspect_git_repo,
+            launch_issue,
+            refresh_linked_thread,
+            send_thread_followup,
+            open_in_t3_code,
+            cleanup_collie_worktree,
+            collect_weekly_materials,
+            generate_weekly_report,
+            set_window_pinned,
+            hide_main_window,
+            update_tray_badge,
+            open_external_url,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Collie application");
+}

@@ -1,0 +1,1221 @@
+use crate::models::{
+    BoardInfo, BoardList, IssueItem, LabelInfo, LinkedThreadInfo, MergeRequestItem, MilestoneInfo,
+    MoveIssueColumnRequest, NoteItem, ProjectConfig, ProjectSnapshot, RemoteProjectOption,
+    SourceAccount, TimeStats, TodoItem, UserRef,
+};
+use crate::providers::{compute_column_move_mutation, IssueColumnMutation};
+use anyhow::{anyhow, Context, Result};
+use base64::Engine;
+use chrono::Utc;
+use reqwest::{Client, Url};
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::time::Duration;
+
+pub fn build_http_client(timeout_secs: u64, insecure_tls: bool) -> Result<Client> {
+    let secs = timeout_secs.max(1);
+    Client::builder()
+        .timeout(Duration::from_secs(secs))
+        .connect_timeout(Duration::from_secs(secs))
+        .danger_accept_invalid_certs(insecure_tls)
+        .user_agent("Collie/0.1.0")
+        .build()
+        .context("创建 HTTP 客户端失败")
+}
+
+pub fn normalize_base_url(base_url: &str) -> String {
+    base_url.trim().trim_end_matches('/').to_string()
+}
+
+fn api_url(account: &SourceAccount, path: &str) -> String {
+    format!("{}/api/v4{}", normalize_base_url(&account.base_url), path)
+}
+
+async fn check_response(resp: reqwest::Response) -> Result<reqwest::Response> {
+    let status = resp.status();
+    if status.is_success() {
+        return Ok(resp);
+    }
+    let body = resp.text().await.unwrap_or_default();
+    let snippet: String = body.chars().take(240).collect();
+    Err(anyhow!("HTTP {} {}", status.as_u16(), snippet))
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct RawGitLabUser {
+    id: u64,
+    name: String,
+    username: String,
+    avatar_url: Option<String>,
+}
+
+impl From<RawGitLabUser> for UserRef {
+    fn from(u: RawGitLabUser) -> Self {
+        Self {
+            id: u.id,
+            name: u.name,
+            username: u.username,
+            avatar_url: u.avatar_url,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct RawGitLabProject {
+    id: u64,
+    name: String,
+    path_with_namespace: String,
+    web_url: String,
+    default_branch: Option<String>,
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub(crate) struct RawGitLabLabel {
+    pub name: String,
+    #[serde(default = "default_label_color")]
+    pub color: String,
+    pub text_color: Option<String>,
+}
+
+fn default_label_color() -> String {
+    "#64748b".to_string()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum RawLabelEntry {
+    Object(RawGitLabLabel),
+    Name(String),
+}
+
+#[derive(Debug, Deserialize, Clone)]
+pub(crate) struct RawGitLabMilestone {
+    pub id: u64,
+    #[serde(default)]
+    pub iid: u64,
+    pub title: String,
+    #[serde(default = "default_milestone_state")]
+    pub state: String,
+    pub due_date: Option<String>,
+    pub web_url: Option<String>,
+}
+
+fn default_milestone_state() -> String {
+    "active".to_string()
+}
+
+impl From<RawGitLabMilestone> for MilestoneInfo {
+    fn from(m: RawGitLabMilestone) -> Self {
+        Self {
+            id: m.id,
+            iid: m.iid,
+            title: m.title,
+            state: m.state,
+            due_date: m.due_date,
+            web_url: m.web_url,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct RawGitLabBoardList {
+    pub id: u64,
+    #[serde(default)]
+    pub position: i32,
+    pub list_type: Option<String>,
+    pub label: Option<RawGitLabLabel>,
+    pub milestone: Option<RawGitLabMilestone>,
+    pub assignee: Option<RawGitLabUser>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct RawGitLabBoard {
+    pub id: u64,
+    pub name: String,
+    #[serde(default)]
+    pub hide_backlog_list: bool,
+    #[serde(default)]
+    pub hide_closed_list: bool,
+    #[serde(default)]
+    pub lists: Vec<RawGitLabBoardList>,
+}
+
+#[derive(Debug, Deserialize, Default)]
+struct RawGitLabTimeStats {
+    #[serde(default)]
+    time_estimate: i64,
+    #[serde(default)]
+    total_time_spent: i64,
+    human_time_estimate: Option<String>,
+    human_total_time_spent: Option<String>,
+}
+
+impl From<RawGitLabTimeStats> for TimeStats {
+    fn from(t: RawGitLabTimeStats) -> Self {
+        Self {
+            time_estimate: t.time_estimate,
+            total_time_spent: t.total_time_spent,
+            human_time_estimate: t.human_time_estimate,
+            human_total_time_spent: t.human_total_time_spent,
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct RawGitLabIssue {
+    id: u64,
+    iid: u64,
+    #[serde(default)]
+    project_id: u64,
+    title: String,
+    #[serde(default)]
+    description: Option<String>,
+    state: String,
+    #[serde(default)]
+    labels: Vec<RawLabelEntry>,
+    #[serde(default)]
+    assignees: Vec<RawGitLabUser>,
+    author: Option<RawGitLabUser>,
+    milestone: Option<RawGitLabMilestone>,
+    #[serde(default)]
+    time_stats: RawGitLabTimeStats,
+    #[serde(default)]
+    user_notes_count: u64,
+    #[serde(default)]
+    merge_requests_count: u64,
+    web_url: String,
+    created_at: String,
+    updated_at: String,
+    closed_at: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawGitLabPipeline {
+    status: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawGitLabMr {
+    id: u64,
+    iid: u64,
+    #[serde(default)]
+    project_id: u64,
+    title: String,
+    #[serde(default)]
+    description: Option<String>,
+    state: String,
+    source_branch: String,
+    target_branch: String,
+    author: Option<RawGitLabUser>,
+    #[serde(default)]
+    assignees: Vec<RawGitLabUser>,
+    #[serde(default)]
+    reviewers: Vec<RawGitLabUser>,
+    #[serde(default)]
+    labels: Vec<RawLabelEntry>,
+    head_pipeline: Option<RawGitLabPipeline>,
+    pipeline: Option<RawGitLabPipeline>,
+    #[serde(default)]
+    has_conflicts: bool,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    work_in_progress: bool,
+    #[serde(default)]
+    user_notes_count: u64,
+    changes_count: Option<String>,
+    web_url: String,
+    created_at: String,
+    updated_at: String,
+    merged_at: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawGitLabTodoProject {
+    id: u64,
+    name: String,
+    name_with_namespace: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawGitLabTodoTarget {
+    iid: Option<u64>,
+    title: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawGitLabTodo {
+    id: u64,
+    project: Option<RawGitLabTodoProject>,
+    target_type: String,
+    target: Option<RawGitLabTodoTarget>,
+    action_name: String,
+    #[serde(default)]
+    body: String,
+    author: Option<RawGitLabUser>,
+    target_url: String,
+    created_at: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawGitLabNote {
+    id: u64,
+    body: String,
+    author: Option<RawGitLabUser>,
+    created_at: String,
+    #[serde(default)]
+    system: bool,
+}
+
+pub(crate) fn parse_gitlab_boards(raw_boards: Vec<RawGitLabBoard>) -> Vec<BoardInfo> {
+    if raw_boards.is_empty() {
+        return vec![BoardInfo {
+            id: 0,
+            name: "默认看板".to_string(),
+            hide_backlog_list: false,
+            hide_closed_list: false,
+            lists: vec![
+                BoardList {
+                    id: "backlog".to_string(),
+                    list_type: "backlog".to_string(),
+                    position: -1,
+                    title: "Open / Backlog".to_string(),
+                    color: None,
+                    label_name: None,
+                    milestone_id: None,
+                    assignee_id: None,
+                },
+                BoardList {
+                    id: "closed".to_string(),
+                    list_type: "closed".to_string(),
+                    position: 9999,
+                    title: "Closed".to_string(),
+                    color: None,
+                    label_name: None,
+                    milestone_id: None,
+                    assignee_id: None,
+                },
+            ],
+        }];
+    }
+
+    raw_boards
+        .into_iter()
+        .map(|board| {
+            let mut lists: Vec<BoardList> = board
+                .lists
+                .into_iter()
+                .filter_map(|raw| {
+                    if let Some(label) = raw.label {
+                        return Some(BoardList {
+                            id: format!("list-{}", raw.id),
+                            list_type: "label".to_string(),
+                            position: raw.position,
+                            title: label.name.clone(),
+                            color: Some(label.color),
+                            label_name: Some(label.name),
+                            milestone_id: None,
+                            assignee_id: None,
+                        });
+                    }
+                    if let Some(milestone) = raw.milestone {
+                        return Some(BoardList {
+                            id: format!("list-{}", raw.id),
+                            list_type: "milestone".to_string(),
+                            position: raw.position,
+                            title: milestone.title,
+                            color: Some("#6366f1".to_string()),
+                            label_name: None,
+                            milestone_id: Some(milestone.id),
+                            assignee_id: None,
+                        });
+                    }
+                    if let Some(assignee) = raw.assignee {
+                        return Some(BoardList {
+                            id: format!("list-{}", raw.id),
+                            list_type: "assignee".to_string(),
+                            position: raw.position,
+                            title: assignee.name,
+                            color: Some("#0ea5e9".to_string()),
+                            label_name: None,
+                            milestone_id: None,
+                            assignee_id: Some(assignee.id),
+                        });
+                    }
+                    match raw.list_type.as_deref() {
+                        Some("backlog") => Some(BoardList {
+                            id: "backlog".to_string(),
+                            list_type: "backlog".to_string(),
+                            position: -1,
+                            title: "Open / Backlog".to_string(),
+                            color: None,
+                            label_name: None,
+                            milestone_id: None,
+                            assignee_id: None,
+                        }),
+                        Some("closed") => Some(BoardList {
+                            id: "closed".to_string(),
+                            list_type: "closed".to_string(),
+                            position: 9999,
+                            title: "Closed".to_string(),
+                            color: None,
+                            label_name: None,
+                            milestone_id: None,
+                            assignee_id: None,
+                        }),
+                        _ => None,
+                    }
+                })
+                .collect();
+
+            lists.sort_by_key(|l| l.position);
+
+            let has_backlog = lists.iter().any(|l| l.list_type == "backlog");
+            if !board.hide_backlog_list && !has_backlog {
+                lists.insert(
+                    0,
+                    BoardList {
+                        id: "backlog".to_string(),
+                        list_type: "backlog".to_string(),
+                        position: -1,
+                        title: "Open / Backlog".to_string(),
+                        color: None,
+                        label_name: None,
+                        milestone_id: None,
+                        assignee_id: None,
+                    },
+                );
+            }
+
+            let has_closed = lists.iter().any(|l| l.list_type == "closed");
+            if !board.hide_closed_list && !has_closed {
+                lists.push(BoardList {
+                    id: "closed".to_string(),
+                    list_type: "closed".to_string(),
+                    position: 9999,
+                    title: "Closed".to_string(),
+                    color: None,
+                    label_name: None,
+                    milestone_id: None,
+                    assignee_id: None,
+                });
+            }
+
+            BoardInfo {
+                id: board.id,
+                name: board.name,
+                hide_backlog_list: board.hide_backlog_list,
+                hide_closed_list: board.hide_closed_list,
+                lists,
+            }
+        })
+        .collect()
+}
+
+fn resolve_labels(
+    raw_labels: Vec<RawLabelEntry>,
+    label_catalog: &HashMap<String, LabelInfo>,
+) -> Vec<LabelInfo> {
+    raw_labels
+        .into_iter()
+        .map(|entry| match entry {
+            RawLabelEntry::Object(obj) => LabelInfo {
+                name: obj.name,
+                color: obj.color,
+                text_color: obj.text_color,
+            },
+            RawLabelEntry::Name(name) => label_catalog
+                .get(&name)
+                .cloned()
+                .unwrap_or_else(|| LabelInfo {
+                    name,
+                    color: default_label_color(),
+                    text_color: Some("#ffffff".to_string()),
+                }),
+        })
+        .collect()
+}
+
+fn match_review_labels(labels: &[LabelInfo], project: &ProjectConfig) -> Vec<LabelInfo> {
+    labels
+        .iter()
+        .filter(|l| {
+            let prefix_match = !project.review_label_prefix.is_empty()
+                && l.name.starts_with(&project.review_label_prefix);
+            let explicit_match = project.review_labels.iter().any(|r| r == &l.name);
+            prefix_match || explicit_match
+        })
+        .cloned()
+        .collect()
+}
+
+fn map_issue(
+    raw: RawGitLabIssue,
+    project: &ProjectConfig,
+    label_catalog: &HashMap<String, LabelInfo>,
+    linked_threads: &HashMap<u64, LinkedThreadInfo>,
+    todo_by_issue: &HashMap<u64, u64>,
+) -> IssueItem {
+    let todo_id = todo_by_issue.get(&raw.iid).copied();
+    IssueItem {
+        id: raw.id,
+        iid: raw.iid,
+        project_id: project.id.clone(),
+        remote_project_id: if raw.project_id > 0 {
+            raw.project_id
+        } else {
+            project.remote_project_id
+        },
+        project_name: project.name.clone(),
+        title: raw.title,
+        description: raw.description.unwrap_or_default(),
+        state: raw.state,
+        labels: resolve_labels(raw.labels, label_catalog),
+        assignees: raw.assignees.into_iter().map(Into::into).collect(),
+        author: raw.author.map(Into::into),
+        milestone: raw.milestone.map(Into::into),
+        time_stats: raw.time_stats.into(),
+        user_notes_count: raw.user_notes_count,
+        merge_requests_count: raw.merge_requests_count,
+        web_url: raw.web_url,
+        created_at: raw.created_at,
+        updated_at: raw.updated_at,
+        closed_at: raw.closed_at,
+        has_mention_for_me: todo_id.is_some(),
+        todo_id,
+        linked_thread: linked_threads.get(&raw.iid).cloned(),
+    }
+}
+
+fn map_mr(
+    raw: RawGitLabMr,
+    project: &ProjectConfig,
+    label_catalog: &HashMap<String, LabelInfo>,
+    todo_by_mr: &HashMap<u64, u64>,
+) -> MergeRequestItem {
+    let labels = resolve_labels(raw.labels, label_catalog);
+    let review_labels = match_review_labels(&labels, project);
+    let pipeline_status = raw
+        .head_pipeline
+        .and_then(|p| p.status)
+        .or_else(|| raw.pipeline.and_then(|p| p.status));
+    let todo_id = todo_by_mr.get(&raw.iid).copied();
+
+    MergeRequestItem {
+        id: raw.id,
+        iid: raw.iid,
+        project_id: project.id.clone(),
+        remote_project_id: if raw.project_id > 0 {
+            raw.project_id
+        } else {
+            project.remote_project_id
+        },
+        project_name: project.name.clone(),
+        title: raw.title,
+        description: raw.description.unwrap_or_default(),
+        state: raw.state,
+        source_branch: raw.source_branch,
+        target_branch: raw.target_branch,
+        author: raw.author.map(Into::into),
+        assignees: raw.assignees.into_iter().map(Into::into).collect(),
+        reviewers: raw.reviewers.into_iter().map(Into::into).collect(),
+        labels,
+        review_labels,
+        pipeline_status,
+        has_conflicts: raw.has_conflicts,
+        draft: raw.draft || raw.work_in_progress,
+        user_notes_count: raw.user_notes_count,
+        changes_count: raw.changes_count,
+        web_url: raw.web_url,
+        created_at: raw.created_at,
+        updated_at: raw.updated_at,
+        merged_at: raw.merged_at,
+        has_mention_for_me: todo_id.is_some(),
+        todo_id,
+    }
+}
+
+async fn get_json<T: serde::de::DeserializeOwned>(
+    client: &Client,
+    url: &str,
+    token: &str,
+) -> Result<T> {
+    let resp = client
+        .get(url)
+        .header("PRIVATE-TOKEN", token)
+        .send()
+        .await
+        .with_context(|| format!("请求失败: {url}"))?;
+    let ok = check_response(resp).await?;
+    ok.json::<T>()
+        .await
+        .with_context(|| format!("解析 JSON 失败: {url}"))
+}
+
+pub async fn test_connection(
+    client: &Client,
+    account: &SourceAccount,
+    token: &str,
+) -> Result<SourceAccount> {
+    let url = api_url(account, "/user");
+    let user: RawGitLabUser = get_json(client, &url, token).await?;
+    let mut updated = account.clone();
+    updated.username = Some(user.username);
+    updated.user_id = Some(user.id);
+    updated.avatar_url = user.avatar_url;
+    updated.has_token = true;
+    Ok(updated)
+}
+
+pub async fn list_projects(
+    client: &Client,
+    account: &SourceAccount,
+    token: &str,
+    search: &str,
+) -> Result<Vec<RemoteProjectOption>> {
+    let path = if search.trim().is_empty() {
+        "/projects?membership=true&simple=true&per_page=50&order_by=last_activity_at".to_string()
+    } else {
+        format!(
+            "/projects?membership=true&simple=true&per_page=50&order_by=last_activity_at&search={}",
+            urlencoding::encode(search.trim())
+        )
+    };
+    let url = api_url(account, &path);
+    let raw: Vec<RawGitLabProject> = get_json(client, &url, token).await?;
+    Ok(raw
+        .into_iter()
+        .map(|p| RemoteProjectOption {
+            id: p.id,
+            name: p.name,
+            path_with_namespace: p.path_with_namespace,
+            web_url: p.web_url,
+            default_branch: p.default_branch,
+        })
+        .collect())
+}
+
+pub async fn fetch_pending_todos(
+    client: &Client,
+    account: &SourceAccount,
+    token: &str,
+    projects: &[ProjectConfig],
+) -> Result<Vec<TodoItem>> {
+    let url = api_url(account, "/todos?state=pending&per_page=100");
+    let raw_todos: Vec<RawGitLabTodo> = get_json(client, &url, token).await?;
+    Ok(raw_todos
+        .into_iter()
+        .filter_map(|t| {
+            let proj = t.project?;
+            let target = t.target?;
+            let target_iid = target.iid?;
+            let matched_project = projects
+                .iter()
+                .find(|p| p.account_id == account.id && p.remote_project_id == proj.id);
+            Some(TodoItem {
+                id: t.id,
+                account_id: account.id.clone(),
+                project_id: matched_project.map(|p| p.id.clone()),
+                remote_project_id: proj.id,
+                project_name: matched_project
+                    .map(|p| p.name.clone())
+                    .or(proj.name_with_namespace)
+                    .unwrap_or(proj.name),
+                target_type: t.target_type,
+                target_iid,
+                target_title: target.title.unwrap_or_default(),
+                action_name: t.action_name,
+                body: t.body,
+                author: t.author.map(Into::into),
+                target_url: t.target_url,
+                created_at: t.created_at,
+            })
+        })
+        .collect())
+}
+
+pub async fn sync_project(
+    client: &Client,
+    account: &SourceAccount,
+    token: &str,
+    project: &ProjectConfig,
+    linked_threads: &HashMap<u64, LinkedThreadInfo>,
+    pending_todos: &[TodoItem],
+) -> Result<ProjectSnapshot> {
+    let pid = project.remote_project_id;
+    let boards_url = api_url(account, &format!("/projects/{pid}/boards"));
+    let issues_url = api_url(
+        account,
+        &format!(
+            "/projects/{pid}/issues?per_page=100&scope=all&with_labels_details=true&order_by=updated_at&sort=desc"
+        ),
+    );
+    let mrs_url = api_url(
+        account,
+        &format!(
+            "/projects/{pid}/merge_requests?state=opened&per_page=100&with_labels_details=true&order_by=updated_at&sort=desc"
+        ),
+    );
+    let milestones_url = api_url(
+        account,
+        &format!("/projects/{pid}/milestones?state=active&per_page=100"),
+    );
+    let members_all_url = api_url(
+        account,
+        &format!("/projects/{pid}/members/all?per_page=100"),
+    );
+    let labels_url = api_url(account, &format!("/projects/{pid}/labels?per_page=100"));
+
+    let (boards_res, issues_res, mrs_res, milestones_res, members_res, labels_res) = tokio::join!(
+        get_json::<Vec<RawGitLabBoard>>(client, &boards_url, token),
+        get_json::<Vec<RawGitLabIssue>>(client, &issues_url, token),
+        get_json::<Vec<RawGitLabMr>>(client, &mrs_url, token),
+        get_json::<Vec<RawGitLabMilestone>>(client, &milestones_url, token),
+        get_json::<Vec<RawGitLabUser>>(client, &members_all_url, token),
+        get_json::<Vec<RawGitLabLabel>>(client, &labels_url, token),
+    );
+
+    // Core endpoints must succeed; auxiliary endpoints degrade cleanly when permissions restrict them.
+    let raw_issues = issues_res?;
+    let raw_boards = boards_res?;
+    let raw_mrs = mrs_res.unwrap_or_default();
+    let raw_milestones = milestones_res.unwrap_or_default();
+    let raw_labels = labels_res.unwrap_or_default();
+    let raw_members = match members_res {
+        Ok(m) => m,
+        Err(_) => {
+            let fallback_url = api_url(account, &format!("/projects/{pid}/members?per_page=100"));
+            get_json::<Vec<RawGitLabUser>>(client, &fallback_url, token)
+                .await
+                .unwrap_or_default()
+        }
+    };
+
+    let labels: Vec<LabelInfo> = raw_labels
+        .into_iter()
+        .map(|l| LabelInfo {
+            name: l.name,
+            color: l.color,
+            text_color: l.text_color,
+        })
+        .collect();
+    let label_catalog: HashMap<String, LabelInfo> =
+        labels.iter().map(|l| (l.name.clone(), l.clone())).collect();
+
+    let mut todo_by_issue: HashMap<u64, u64> = HashMap::new();
+    let mut todo_by_mr: HashMap<u64, u64> = HashMap::new();
+    for todo in pending_todos {
+        if todo.remote_project_id == project.remote_project_id && todo.account_id == account.id {
+            match todo.target_type.as_str() {
+                "Issue" => {
+                    todo_by_issue.entry(todo.target_iid).or_insert(todo.id);
+                }
+                "MergeRequest" => {
+                    todo_by_mr.entry(todo.target_iid).or_insert(todo.id);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let boards = parse_gitlab_boards(raw_boards);
+    let active_board_id = project
+        .default_board_id
+        .filter(|id| boards.iter().any(|b| b.id == *id))
+        .or_else(|| boards.first().map(|b| b.id));
+
+    let issues: Vec<IssueItem> = raw_issues
+        .into_iter()
+        .map(|i| map_issue(i, project, &label_catalog, linked_threads, &todo_by_issue))
+        .collect();
+    let merge_requests: Vec<MergeRequestItem> = raw_mrs
+        .into_iter()
+        .map(|m| map_mr(m, project, &label_catalog, &todo_by_mr))
+        .collect();
+    let milestones: Vec<MilestoneInfo> = raw_milestones.into_iter().map(Into::into).collect();
+    let members: Vec<UserRef> = raw_members.into_iter().map(Into::into).collect();
+
+    Ok(ProjectSnapshot {
+        project_id: project.id.clone(),
+        synced_at: Utc::now().to_rfc3339(),
+        offline: false,
+        error_message: None,
+        boards,
+        active_board_id,
+        issues,
+        merge_requests,
+        milestones,
+        members,
+        labels,
+    })
+}
+
+pub fn build_gitlab_issue_update_payload(mutation: &IssueColumnMutation) -> serde_json::Value {
+    let mut body = serde_json::Map::new();
+    if let Some(labels) = &mutation.labels {
+        body.insert(
+            "labels".to_string(),
+            serde_json::Value::String(labels.join(",")),
+        );
+    }
+    if let Some(mid) = mutation.milestone_id {
+        body.insert("milestone_id".to_string(), serde_json::Value::from(mid));
+    }
+    if let Some(aids) = &mutation.assignee_ids {
+        body.insert(
+            "assignee_ids".to_string(),
+            serde_json::Value::Array(aids.iter().map(|&id| serde_json::Value::from(id)).collect()),
+        );
+    }
+    if let Some(state_event) = &mutation.state_event {
+        body.insert(
+            "state_event".to_string(),
+            serde_json::Value::String(state_event.clone()),
+        );
+    }
+    serde_json::Value::Object(body)
+}
+
+pub async fn move_issue_column(
+    client: &Client,
+    account: &SourceAccount,
+    token: &str,
+    project: &ProjectConfig,
+    snapshot: &ProjectSnapshot,
+    req: &MoveIssueColumnRequest,
+) -> Result<IssueItem> {
+    let board = snapshot
+        .boards
+        .iter()
+        .find(|b| b.id == req.board_id)
+        .or_else(|| snapshot.boards.first())
+        .ok_or_else(|| anyhow!("未找到目标看板 (board_id={})", req.board_id))?;
+
+    let from_list = board
+        .lists
+        .iter()
+        .find(|l| l.id == req.from_list_id)
+        .ok_or_else(|| anyhow!("未找到源列: {}", req.from_list_id))?;
+    let to_list = board
+        .lists
+        .iter()
+        .find(|l| l.id == req.to_list_id)
+        .ok_or_else(|| anyhow!("未找到目标列: {}", req.to_list_id))?;
+    let current_issue = snapshot
+        .issues
+        .iter()
+        .find(|i| i.iid == req.issue_iid)
+        .ok_or_else(|| anyhow!("缓存中未找到 Issue #{}", req.issue_iid))?;
+
+    let mutation = compute_column_move_mutation(board, current_issue, from_list, to_list)?;
+    let payload = build_gitlab_issue_update_payload(&mutation);
+
+    let url = api_url(
+        account,
+        &format!(
+            "/projects/{}/issues/{}?with_labels_details=true",
+            project.remote_project_id, req.issue_iid
+        ),
+    );
+    let resp = client
+        .put(&url)
+        .header("PRIVATE-TOKEN", token)
+        .json(&payload)
+        .send()
+        .await
+        .with_context(|| format!("更新 Issue #{} 失败", req.issue_iid))?;
+    let ok = check_response(resp).await?;
+    let raw: RawGitLabIssue = ok.json().await.context("解析更新后的 Issue 失败")?;
+
+    let label_catalog: HashMap<String, LabelInfo> = snapshot
+        .labels
+        .iter()
+        .map(|l| (l.name.clone(), l.clone()))
+        .collect();
+    let mut linked = HashMap::new();
+    if let Some(th) = &current_issue.linked_thread {
+        linked.insert(req.issue_iid, th.clone());
+    }
+    let mut todos = HashMap::new();
+    if let Some(tid) = current_issue.todo_id {
+        todos.insert(req.issue_iid, tid);
+    }
+
+    Ok(map_issue(raw, project, &label_catalog, &linked, &todos))
+}
+
+pub async fn get_issue_notes(
+    client: &Client,
+    account: &SourceAccount,
+    token: &str,
+    project: &ProjectConfig,
+    issue_iid: u64,
+) -> Result<Vec<NoteItem>> {
+    let url = api_url(
+        account,
+        &format!(
+            "/projects/{}/issues/{issue_iid}/notes?sort=asc&order_by=created_at&per_page=100",
+            project.remote_project_id
+        ),
+    );
+    let raw: Vec<RawGitLabNote> = get_json(client, &url, token).await?;
+    Ok(raw
+        .into_iter()
+        .map(|n| NoteItem {
+            id: n.id,
+            body: n.body,
+            author: n.author.map(Into::into),
+            created_at: n.created_at,
+            system: n.system,
+        })
+        .collect())
+}
+
+pub async fn add_issue_note(
+    client: &Client,
+    account: &SourceAccount,
+    token: &str,
+    project: &ProjectConfig,
+    issue_iid: u64,
+    body: &str,
+) -> Result<NoteItem> {
+    let url = api_url(
+        account,
+        &format!(
+            "/projects/{}/issues/{issue_iid}/notes",
+            project.remote_project_id
+        ),
+    );
+    let resp = client
+        .post(&url)
+        .header("PRIVATE-TOKEN", token)
+        .json(&serde_json::json!({ "body": body }))
+        .send()
+        .await?;
+    let ok = check_response(resp).await?;
+    let n: RawGitLabNote = ok.json().await?;
+    Ok(NoteItem {
+        id: n.id,
+        body: n.body,
+        author: n.author.map(Into::into),
+        created_at: n.created_at,
+        system: n.system,
+    })
+}
+
+pub async fn get_mr_notes(
+    client: &Client,
+    account: &SourceAccount,
+    token: &str,
+    project: &ProjectConfig,
+    mr_iid: u64,
+) -> Result<Vec<NoteItem>> {
+    let url = api_url(
+        account,
+        &format!(
+            "/projects/{}/merge_requests/{mr_iid}/notes?sort=asc&order_by=created_at&per_page=100",
+            project.remote_project_id
+        ),
+    );
+    let raw: Vec<RawGitLabNote> = get_json(client, &url, token).await?;
+    Ok(raw
+        .into_iter()
+        .map(|n| NoteItem {
+            id: n.id,
+            body: n.body,
+            author: n.author.map(Into::into),
+            created_at: n.created_at,
+            system: n.system,
+        })
+        .collect())
+}
+
+pub async fn add_mr_note(
+    client: &Client,
+    account: &SourceAccount,
+    token: &str,
+    project: &ProjectConfig,
+    mr_iid: u64,
+    body: &str,
+) -> Result<NoteItem> {
+    let url = api_url(
+        account,
+        &format!(
+            "/projects/{}/merge_requests/{mr_iid}/notes",
+            project.remote_project_id
+        ),
+    );
+    let resp = client
+        .post(&url)
+        .header("PRIVATE-TOKEN", token)
+        .json(&serde_json::json!({ "body": body }))
+        .send()
+        .await?;
+    let ok = check_response(resp).await?;
+    let n: RawGitLabNote = ok.json().await?;
+    Ok(NoteItem {
+        id: n.id,
+        body: n.body,
+        author: n.author.map(Into::into),
+        created_at: n.created_at,
+        system: n.system,
+    })
+}
+
+pub async fn mark_todo_done(
+    client: &Client,
+    account: &SourceAccount,
+    token: &str,
+    todo_id: u64,
+) -> Result<()> {
+    let url = api_url(account, &format!("/todos/{todo_id}/mark_as_done"));
+    let resp = client
+        .post(&url)
+        .header("PRIVATE-TOKEN", token)
+        .send()
+        .await?;
+    let _ = check_response(resp).await?;
+    Ok(())
+}
+
+pub async fn add_spent_time(
+    client: &Client,
+    account: &SourceAccount,
+    token: &str,
+    project: &ProjectConfig,
+    issue_iid: u64,
+    duration: &str,
+    summary: Option<&str>,
+) -> Result<TimeStats> {
+    let url = api_url(
+        account,
+        &format!(
+            "/projects/{}/issues/{issue_iid}/add_spent_time",
+            project.remote_project_id
+        ),
+    );
+    let mut payload = serde_json::Map::new();
+    payload.insert(
+        "duration".to_string(),
+        serde_json::Value::String(duration.trim().to_string()),
+    );
+    if let Some(s) = summary.map(str::trim).filter(|s| !s.is_empty()) {
+        payload.insert(
+            "summary".to_string(),
+            serde_json::Value::String(s.to_string()),
+        );
+    }
+    let resp = client
+        .post(&url)
+        .header("PRIVATE-TOKEN", token)
+        .json(&serde_json::Value::Object(payload))
+        .send()
+        .await?;
+    let ok = check_response(resp).await?;
+    let stats: RawGitLabTimeStats = ok.json().await?;
+    Ok(stats.into())
+}
+
+pub async fn proxy_gitlab_image(
+    client: &Client,
+    account: &SourceAccount,
+    token: &str,
+    project: &ProjectConfig,
+    image_url: &str,
+) -> Result<String> {
+    let base = normalize_base_url(&account.base_url);
+    let trimmed = image_url.trim();
+    let candidate_urls = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        vec![trimmed.to_string()]
+    } else if trimmed.starts_with("/uploads/") {
+        vec![
+            format!("{base}/{}{trimmed}", project.path_with_namespace.trim_matches('/')),
+            format!("{base}/-/project/{}{trimmed}", project.remote_project_id),
+            format!("{base}{trimmed}"),
+        ]
+    } else if trimmed.starts_with('/') {
+        vec![format!("{base}{trimmed}")]
+    } else {
+        vec![format!(
+            "{base}/{}/{trimmed}",
+            project.path_with_namespace.trim_matches('/')
+        )]
+    };
+
+    let base_host = Url::parse(&base).ok().and_then(|u| u.host_str().map(str::to_string));
+
+    let mut last_err = anyhow!("无法拉取图片: {trimmed}");
+    for target in candidate_urls {
+        let same_host = Url::parse(&target)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_string))
+            == base_host;
+        let mut req = client.get(&target);
+        if same_host {
+            req = req.header("PRIVATE-TOKEN", token);
+        }
+        match req.send().await {
+            Ok(resp) if resp.status().is_success() => {
+                let header_mime = resp
+                    .headers()
+                    .get(reqwest::header::CONTENT_TYPE)
+                    .and_then(|v| v.to_str().ok())
+                    .map(|s| s.split(';').next().unwrap_or(s).trim().to_string());
+                let bytes = resp.bytes().await?;
+                let mime = header_mime
+                    .filter(|m| m.starts_with("image/"))
+                    .unwrap_or_else(|| infer_image_mime(&target).to_string());
+                let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                return Ok(format!("data:{mime};base64,{b64}"));
+            }
+            Ok(resp) => {
+                last_err = anyhow!("拉取图片失败 HTTP {} ({target})", resp.status().as_u16());
+            }
+            Err(err) => {
+                last_err = anyhow!("拉取图片异常: {err}");
+            }
+        }
+    }
+    Err(last_err)
+}
+
+fn infer_image_mime(url: &str) -> &'static str {
+    let lower = url.split('?').next().unwrap_or(url).to_ascii_lowercase();
+    if lower.ends_with(".jpg") || lower.ends_with(".jpeg") {
+        "image/jpeg"
+    } else if lower.ends_with(".gif") {
+        "image/gif"
+    } else if lower.ends_with(".webp") {
+        "image/webp"
+    } else if lower.ends_with(".svg") {
+        "image/svg+xml"
+    } else {
+        "image/png"
+    }
+}
+
+pub async fn fetch_weekly_project_items(
+    client: &Client,
+    account: &SourceAccount,
+    token: &str,
+    project: &ProjectConfig,
+    start_date: &str,
+) -> Result<(Vec<IssueItem>, Vec<MergeRequestItem>)> {
+    let pid = project.remote_project_id;
+    let after_raw = format!("{start_date}T00:00:00Z");
+    let after = urlencoding::encode(&after_raw);
+    let issues_url = api_url(
+        account,
+        &format!(
+            "/projects/{pid}/issues?scope=all&updated_after={after}&per_page=100&with_labels_details=true&order_by=updated_at&sort=desc"
+        ),
+    );
+    let mrs_url = api_url(
+        account,
+        &format!(
+            "/projects/{pid}/merge_requests?scope=all&updated_after={after}&per_page=100&with_labels_details=true&order_by=updated_at&sort=desc"
+        ),
+    );
+
+    let (issues_res, mrs_res) = tokio::join!(
+        get_json::<Vec<RawGitLabIssue>>(client, &issues_url, token),
+        get_json::<Vec<RawGitLabMr>>(client, &mrs_url, token),
+    );
+
+    let empty_labels = HashMap::new();
+    let empty_threads = HashMap::new();
+    let empty_todos = HashMap::new();
+
+    let issues = issues_res?
+        .into_iter()
+        .map(|i| map_issue(i, project, &empty_labels, &empty_threads, &empty_todos))
+        .collect();
+    let mrs = mrs_res?
+        .into_iter()
+        .map(|m| map_mr(m, project, &empty_labels, &empty_todos))
+        .collect();
+
+    Ok((issues, mrs))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_all_five_gitlab_board_list_types_and_respects_hide_flags() {
+        let json = r##"[
+          {
+            "id": 10,
+            "name": "主看板",
+            "hide_backlog_list": false,
+            "hide_closed_list": false,
+            "lists": [
+              {
+                "id": 203,
+                "position": 2,
+                "assignee": { "id": 88, "name": "Alice", "username": "alice", "avatar_url": null }
+              },
+              {
+                "id": 201,
+                "position": 0,
+                "label": { "name": "进行中", "color": "#3b82f6", "text_color": "#ffffff" }
+              },
+              {
+                "id": 202,
+                "position": 1,
+                "milestone": { "id": 55, "iid": 4, "title": "v2.4", "state": "active", "due_date": "2026-12-31", "web_url": null }
+              }
+            ]
+          },
+          {
+            "id": 11,
+            "name": "隐藏系统列看板",
+            "hide_backlog_list": true,
+            "hide_closed_list": true,
+            "lists": [
+              {
+                "id": 301,
+                "position": 0,
+                "label": { "name": "status::doing", "color": "#0ea5e9", "text_color": "#ffffff" }
+              }
+            ]
+          }
+        ]"##;
+
+        let raw: Vec<RawGitLabBoard> = serde_json::from_str(json).unwrap();
+        let boards = parse_gitlab_boards(raw);
+        assert_eq!(boards.len(), 2);
+
+        let b0 = &boards[0];
+        let types: Vec<&str> = b0.lists.iter().map(|l| l.list_type.as_str()).collect();
+        assert_eq!(
+            types,
+            vec!["backlog", "label", "milestone", "assignee", "closed"]
+        );
+        assert_eq!(b0.lists[1].label_name.as_deref(), Some("进行中"));
+        assert_eq!(b0.lists[1].color.as_deref(), Some("#3b82f6"));
+        assert_eq!(b0.lists[2].milestone_id, Some(55));
+        assert_eq!(b0.lists[3].assignee_id, Some(88));
+
+        let b1 = &boards[1];
+        assert_eq!(b1.lists.len(), 1);
+        assert_eq!(b1.lists[0].list_type, "label");
+        assert_eq!(b1.lists[0].label_name.as_deref(), Some("status::doing"));
+    }
+
+    #[test]
+    fn builds_gitlab_put_payload_accurately() {
+        let mutation = IssueColumnMutation {
+            labels: Some(vec!["bug".to_string(), "进行中".to_string()]),
+            milestone_id: Some(24),
+            assignee_ids: Some(vec![7, 9]),
+            state_event: Some("reopen".to_string()),
+        };
+        let payload = build_gitlab_issue_update_payload(&mutation);
+        assert_eq!(payload["labels"], "bug,进行中");
+        assert_eq!(payload["milestone_id"], 24);
+        assert_eq!(payload["assignee_ids"], serde_json::json!([7, 9]));
+        assert_eq!(payload["state_event"], "reopen");
+    }
+}
