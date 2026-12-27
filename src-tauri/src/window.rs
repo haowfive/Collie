@@ -319,8 +319,8 @@ pub fn set_window_mode(app: &AppHandle, state: &AppState, mode: &str) -> Result<
             state.pinned.store(false, Ordering::Relaxed);
         }
         let pinned = state.pinned.load(Ordering::Relaxed);
-        apply_window_chrome(&window, normalized, pinned);
         let _ = window.set_size(Size::Logical(LogicalSize::new(w, h)));
+        apply_window_chrome(&window, normalized, pinned);
         if normalized == "compact" || prev_mode != normalized {
             position_for_current_mode(app, &window);
         }

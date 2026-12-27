@@ -292,7 +292,6 @@ export function CompactPopover() {
           <span
             className="flex items-center justify-center shrink-0"
             style={{ color: "var(--collie-text-primary)" }}
-            data-tauri-drag-region
           >
             <CollieMark className="w-5 h-5" />
           </span>

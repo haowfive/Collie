@@ -166,7 +166,6 @@ export function TopBar() {
         <div
           className="flex items-center shrink-0 pr-0.5"
           style={{ color: "var(--collie-text-primary)" }}
-          data-tauri-drag-region
         >
           <CollieMark className="w-5 h-5" />
         </div>
