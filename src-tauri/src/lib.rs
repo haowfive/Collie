@@ -23,6 +23,7 @@ use reqwest::Client;
 use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 use std::sync::Mutex;
+use std::time::Instant;
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 use tokio::task::JoinSet;
@@ -33,6 +34,7 @@ pub struct AppState {
     pub pinned: AtomicBool,
     pub window_mode: Mutex<String>,
     pub tray_anchor_x: Mutex<Option<f64>>,
+    pub last_blur_hide_at: Mutex<Option<Instant>>,
     pub http_clients: Mutex<HashMap<(u64, bool), Client>>,
     pub shortcut_registered: Mutex<Option<String>>,
 }
@@ -45,6 +47,7 @@ impl AppState {
             pinned: AtomicBool::new(false),
             window_mode: Mutex::new("compact".to_string()),
             tray_anchor_x: Mutex::new(None),
+            last_blur_hide_at: Mutex::new(None),
             http_clients: Mutex::new(HashMap::new()),
             shortcut_registered: Mutex::new(None),
         }
@@ -1309,6 +1312,14 @@ pub fn run() {
             update_tray_badge,
             open_external_url,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Collie application");
+        .build(tauri::generate_context!())
+        .expect("error while building Collie application")
+        .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                window::show_main_window(app);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        });
 }

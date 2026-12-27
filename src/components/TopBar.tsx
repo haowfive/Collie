@@ -642,11 +642,12 @@ export function TopBar() {
         <button
           type="button"
           onClick={() => void setWindowMode("compact")}
-          className="collie-ghost w-8 h-8 rounded-lg flex items-center justify-center"
-          title="缩小回顶部小窗"
-          aria-label="缩小回顶部小窗"
+          className="collie-ghost h-8 px-2.5 rounded-lg flex items-center gap-1.5 text-[12.5px] font-medium"
+          title="切换为顶部小看板"
+          aria-label="切换为顶部小看板"
         >
-          <Minimize2 className="w-4 h-4" strokeWidth={1.6} />
+          <Minimize2 className="w-3.5 h-3.5" strokeWidth={1.6} />
+          <span>小看板</span>
         </button>
 
         <button

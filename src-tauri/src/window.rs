@@ -1,6 +1,7 @@
 use crate::AppState;
 use anyhow::{anyhow, Result};
 use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
 use tauri::image::Image;
 use tauri::menu::{MenuBuilder, MenuItemBuilder};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -11,8 +12,8 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 pub const TRAY_ID: &str = "collie-tray";
 const MAIN_WINDOW_LABEL: &str = "main";
-const COMPACT_WIDTH: f64 = 480.0;
-const COMPACT_HEIGHT: f64 = 680.0;
+const COMPACT_WIDTH: f64 = 380.0;
+const COMPACT_HEIGHT: f64 = 520.0;
 const EXPANDED_WIDTH: f64 = 1180.0;
 const EXPANDED_HEIGHT: f64 = 740.0;
 const EDGE_MARGIN_LOGICAL: f64 = 12.0;
@@ -40,8 +41,7 @@ pub fn setup_tray_and_window(app: &App, shortcut_str: &str) -> Result<()> {
 
     let tray_builder = TrayIconBuilder::with_id(TRAY_ID)
         .menu(&menu)
-        .title("Collie")
-        .tooltip("Collie · 点击展开顶部看板")
+        .tooltip("Collie · 左键打开顶部小看板，右键切换模式")
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "toggle" => toggle_main_window(app),
@@ -77,6 +77,27 @@ pub fn setup_tray_and_window(app: &App, shortcut_str: &str) -> Result<()> {
                     if let Ok(mut guard) = state.tray_anchor_x.lock() {
                         *guard = Some(center_x);
                     }
+                    // If blur-hide fired just moments ago from clicking this very tray icon, keep it hidden.
+                    let just_hid_from_blur = state
+                        .last_blur_hide_at
+                        .lock()
+                        .ok()
+                        .and_then(|g| *g)
+                        .map(|t| t.elapsed() < Duration::from_millis(260))
+                        .unwrap_or(false);
+                    if just_hid_from_blur {
+                        return;
+                    }
+                    // Left-clicking the top menu bar icon defaults to compact top board unless pinned.
+                    if !state.pinned.load(Ordering::Relaxed) {
+                        let visible = app
+                            .get_webview_window(MAIN_WINDOW_LABEL)
+                            .and_then(|w| w.is_visible().ok())
+                            .unwrap_or(false);
+                        if !visible {
+                            let _ = set_window_mode(app, &state, "compact");
+                        }
+                    }
                 }
                 toggle_main_window(app);
             }
@@ -98,7 +119,12 @@ pub fn setup_tray_and_window(app: &App, shortcut_str: &str) -> Result<()> {
                 if let Some(state) = app_handle.try_state::<AppState>() {
                     if !state.pinned.load(Ordering::Relaxed) {
                         if let Some(win) = app_handle.get_webview_window(MAIN_WINDOW_LABEL) {
-                            let _ = win.hide();
+                            if win.is_visible().unwrap_or(false) {
+                                if let Ok(mut guard) = state.last_blur_hide_at.lock() {
+                                    *guard = Some(Instant::now());
+                                }
+                                let _ = win.hide();
+                            }
                         }
                     }
                 }
@@ -204,6 +230,11 @@ pub fn show_main_window(app: &AppHandle) {
         position_for_current_mode(app, &window);
     }
 
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app.show();
+    }
+    let _ = window.unminimize();
     let _ = window.show();
     let _ = window.set_focus();
     let _ = app.emit("collie://window-shown", ());
@@ -270,9 +301,9 @@ pub fn set_window_pinned(app: &AppHandle, state: &AppState, pinned: bool) -> boo
 pub fn update_tray_badge(app: &AppHandle, mention_count: usize) -> Result<()> {
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         let title = if mention_count > 0 {
-            format!("Collie @{mention_count}")
+            format!("@{mention_count}")
         } else {
-            "Collie".to_string()
+            String::new()
         };
         tray.set_title(Some(title))
             .map_err(|e| anyhow!("更新菜单栏角标失败: {e}"))?;
