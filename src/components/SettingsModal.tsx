@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   CheckCircle2,
   Cpu,
@@ -62,9 +62,11 @@ export function SettingsModal() {
   const [savingApiKey, setSavingApiKey] = useState(false);
 
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>("");
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (showSettings && settings) {
+    if (showSettings && settings && !wasOpenRef.current) {
+      wasOpenRef.current = true;
       setDraft(structuredClone(settings));
       setEditingAccount(null);
       setAccountTokenInput("");
@@ -72,10 +74,29 @@ export function SettingsModal() {
       setRemoteProjects([]);
       setGenericApiKeyInput("");
       setSelectedTemplateId(settings.weeklyReport.templates[0]?.id ?? "");
+    } else if (!showSettings) {
+      wasOpenRef.current = false;
     }
   }, [showSettings, settings]);
 
   if (!showSettings || !draft) return null;
+
+  const handleToggleDemoMode = async (nextDemoMode: boolean) => {
+    const saved = await saveSettings({ ...draft, demoMode: nextDemoMode }, true);
+    if (saved) {
+      setDraft(structuredClone(saved));
+      setEditingAccount(null);
+      setAccountTokenInput("");
+      setBrowseAccountId(saved.accounts[0]?.id ?? "");
+      setRemoteProjects([]);
+      showToast(
+        nextDemoMode
+          ? "已切换到演示模式"
+          : "已退出演示模式，已加载你的真实账号配置",
+        "info"
+      );
+    }
+  };
 
   const handleSaveAll = async () => {
     setSaving(true);
@@ -117,20 +138,35 @@ export function SettingsModal() {
         },
         token: accountTokenInput.trim() || null,
       });
-      setDraft((prev) => {
-        if (!prev) return prev;
-        const exists = prev.accounts.some((a) => a.id === saved.id);
-        return {
-          ...prev,
-          accounts: exists
-            ? prev.accounts.map((a) => (a.id === saved.id ? saved : a))
-            : [...prev.accounts, saved],
-        };
-      });
-      if (!browseAccountId) setBrowseAccountId(saved.id);
+      const fresh = await reloadSettingsOnly();
+      if (fresh) {
+        setDraft((prev) =>
+          prev
+            ? {
+                ...prev,
+                demoMode: fresh.demoMode,
+                accounts: fresh.accounts,
+                projects: fresh.projects,
+              }
+            : structuredClone(fresh)
+        );
+      } else {
+        setDraft((prev) => {
+          if (!prev) return prev;
+          const exists = prev.accounts.some((a) => a.id === saved.id);
+          return {
+            ...prev,
+            demoMode: false,
+            accounts: exists
+              ? prev.accounts.map((a) => (a.id === saved.id ? saved : a))
+              : [...prev.accounts.filter((a) => !a.id.startsWith("demo-")), saved],
+          };
+        });
+      }
+      setBrowseAccountId(saved.id);
+      setRemoteProjects([]);
       setEditingAccount(null);
       setAccountTokenInput("");
-      void reloadSettingsOnly();
       showToast("账号已保存，Token 已存入钥匙串", "success");
     } catch (err) {
       showToast(
@@ -143,17 +179,37 @@ export function SettingsModal() {
   const handleDeleteAccount = async (accountId: string) => {
     try {
       await api.deleteAccount(accountId);
-      setDraft((prev) =>
-        prev
-          ? {
-              ...prev,
-              accounts: prev.accounts.filter((a) => a.id !== accountId),
-              projects: prev.projects.filter((p) => p.accountId !== accountId),
-            }
-          : prev
+      const fresh = await reloadSettingsOnly();
+      if (fresh) {
+        setDraft((prev) =>
+          prev
+            ? {
+                ...prev,
+                demoMode: fresh.demoMode,
+                accounts: fresh.accounts,
+                projects: fresh.projects,
+              }
+            : structuredClone(fresh)
+        );
+        setBrowseAccountId(fresh.accounts[0]?.id ?? "");
+      } else {
+        setDraft((prev) =>
+          prev
+            ? {
+                ...prev,
+                accounts: prev.accounts.filter((a) => a.id !== accountId),
+                projects: prev.projects.filter((p) => p.accountId !== accountId),
+              }
+            : prev
+        );
+      }
+      setRemoteProjects([]);
+      showToast(
+        accountId.startsWith("demo-")
+          ? "已退出演示模式并加载真实账号"
+          : "已删除账号",
+        "info"
       );
-      void reloadSettingsOnly();
-      showToast("已删除账号", "info");
     } catch (err) {
       showToast(
         `删除账号失败：${err instanceof Error ? err.message : String(err)}`,
@@ -422,6 +478,38 @@ export function SettingsModal() {
             {/* TAB 1: 账号与项目 */}
             {tab === "accounts" && (
               <>
+                {draft.demoMode && (
+                  <div
+                    className="rounded-xl px-4 py-3 flex items-center justify-between gap-3 border"
+                    style={{
+                      background: "var(--collie-warning-soft)",
+                      borderColor: "var(--collie-border)",
+                    }}
+                  >
+                    <div className="min-w-0">
+                      <div
+                        className="text-[13.5px] font-medium"
+                        style={{ color: "var(--collie-warning)" }}
+                      >
+                        当前处于演示模式
+                      </div>
+                      <div
+                        className="text-[12.5px] mt-0.5"
+                        style={{ color: "var(--collie-text-secondary)" }}
+                      >
+                        下方展示的是内置示例账号；退出后即可管理并同步你的真实 GitLab 账号。
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleDemoMode(false)}
+                      className="glass-btn-primary h-8 px-3 rounded-lg text-[12.5px] font-medium shrink-0"
+                    >
+                      退出演示模式
+                    </button>
+                  </div>
+                )}
+
                 <section className="space-y-3">
                   <div className="flex items-center justify-between">
                     <h3 className="text-[15px] font-semibold">GitLab 账号</h3>
@@ -1438,7 +1526,7 @@ export function SettingsModal() {
                       type="checkbox"
                       checked={draft.demoMode}
                       onChange={(e) =>
-                        setDraft({ ...draft, demoMode: e.target.checked })
+                        void handleToggleDemoMode(e.target.checked)
                       }
                       className="w-4 h-4 rounded accent-[var(--collie-accent)]"
                     />

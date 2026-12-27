@@ -154,17 +154,15 @@ fn save_settings(
         settings.accounts = previous.accounts.clone();
         settings.projects = previous.projects.clone();
     } else if previous.demo_mode {
-        let only_demo_accounts =
-            !settings.accounts.is_empty() && settings.accounts.iter().all(|a| DemoStore::is_demo_id(&a.id));
-        if only_demo_accounts {
+        let no_real_accounts = settings.accounts.iter().all(|a| DemoStore::is_demo_id(&a.id));
+        if no_real_accounts {
             settings.accounts = previous.accounts.clone();
         } else {
             settings.accounts.retain(|a| !DemoStore::is_demo_id(&a.id));
         }
 
-        let only_demo_projects =
-            !settings.projects.is_empty() && settings.projects.iter().all(|p| DemoStore::is_demo_id(&p.id));
-        if only_demo_projects {
+        let no_real_projects = settings.projects.iter().all(|p| DemoStore::is_demo_id(&p.id));
+        if no_real_projects {
             settings.projects = previous.projects.clone();
         } else {
             settings.projects.retain(|p| !DemoStore::is_demo_id(&p.id));
@@ -176,6 +174,25 @@ fn save_settings(
         db.save_settings(&settings).map_err(err_str)?;
     }
 
+    if previous.demo_mode != settings.demo_mode {
+        let count = if settings.demo_mode {
+            state
+                .demo
+                .lock()
+                .map(|d| d.overview.todos.len())
+                .unwrap_or(0)
+        } else {
+            state
+                .cache
+                .lock()
+                .ok()
+                .and_then(|db| db.get_overview().ok().flatten())
+                .map(|o| o.todos.len())
+                .unwrap_or(0)
+        };
+        let _ = window::update_tray_badge(&app, count);
+    }
+
     if !settings.shortcut.trim().is_empty() && settings.shortcut != previous.shortcut {
         let _ = window::register_global_shortcut(&app, &settings.shortcut);
     }
@@ -185,10 +202,14 @@ fn save_settings(
 
 #[tauri::command]
 fn save_account(
+    app: AppHandle,
     state: State<'_, AppState>,
     mut account: SourceAccount,
     token: Option<String>,
 ) -> Result<SourceAccount, String> {
+    if DemoStore::is_demo_id(&account.id) {
+        return Err("演示账号不可直接编辑，请先退出演示模式后再添加真实账号".to_string());
+    }
     if account.id.trim().is_empty() {
         account.id = format!("acc-{}", uuid::Uuid::new_v4().simple());
     }
@@ -210,6 +231,9 @@ fn save_account(
     }
 
     let mut settings = state.load_persisted_settings()?;
+    let exited_demo = settings.demo_mode;
+    // Adding or editing a real GitLab account exits Demo Mode automatically so real config is visible immediately.
+    settings.demo_mode = false;
     if let Some(existing) = settings.accounts.iter_mut().find(|a| a.id == account.id) {
         *existing = account.clone();
     } else {
@@ -221,13 +245,44 @@ fn save_account(
         db.save_settings(&settings).map_err(err_str)?;
     }
 
+    if exited_demo {
+        let count = state
+            .cache
+            .lock()
+            .ok()
+            .and_then(|db| db.get_overview().ok().flatten())
+            .map(|o| o.todos.len())
+            .unwrap_or(0);
+        let _ = window::update_tray_badge(&app, count);
+    }
+
     Ok(account)
 }
 
 #[tauri::command]
-fn delete_account(state: State<'_, AppState>, account_id: String) -> Result<(), String> {
-    let _ = secrets::delete_secret(&secrets::account_token_key(&account_id));
+fn delete_account(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    account_id: String,
+) -> Result<(), String> {
     let mut settings = state.load_persisted_settings()?;
+    if DemoStore::is_demo_id(&account_id) {
+        // Removing the demo account exits Demo Mode and reveals persisted real accounts.
+        settings.demo_mode = false;
+        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+        db.save_settings(&settings).map_err(err_str)?;
+        let count = db
+            .get_overview()
+            .ok()
+            .flatten()
+            .map(|o| o.todos.len())
+            .unwrap_or(0);
+        drop(db);
+        let _ = window::update_tray_badge(&app, count);
+        return Ok(());
+    }
+
+    let _ = secrets::delete_secret(&secrets::account_token_key(&account_id));
     settings.accounts.retain(|a| a.id != account_id);
     settings.projects.retain(|p| p.account_id != account_id);
 
