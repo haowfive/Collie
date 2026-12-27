@@ -6,6 +6,7 @@ import {
   computeDefaultWeeklyRange,
   computeMilestoneProgress,
   computeWeeklyPresetRange,
+  filterTodosByProject,
   isMissingActualTime,
   isTimeReminderTargetList,
   renderBranchName,
@@ -326,5 +327,61 @@ describe("applyOptimisticMove", () => {
 
     const movedToReview = applyOptimisticMove(moved, board, "doing", "review");
     expect(movedToReview.labels.map((l) => l.name)).toEqual(["bug", "验收中"]);
+  });
+});
+
+describe("filterTodosByProject", () => {
+  it("returns all todos in overview and restricts todos to the active project", () => {
+    const todos = [
+      {
+        id: 1,
+        accountId: "demo-gitlab",
+        projectId: "demo-bidmind",
+        remoteProjectId: 2048,
+        projectName: "bidmind",
+        targetType: "Issue" as const,
+        targetIid: 142,
+        targetTitle: "bidmind issue",
+        actionName: "mentioned",
+        body: "@ahao",
+        targetUrl: "http://10.52.3.188/ai/bidmind/-/issues/142",
+        createdAt: "2026-12-27T08:00:00Z",
+      },
+      {
+        id: 2,
+        accountId: "demo-gitlab",
+        projectId: "demo-review-agent",
+        remoteProjectId: 3096,
+        projectName: "review-agent",
+        targetType: "MergeRequest" as const,
+        targetIid: 18,
+        targetTitle: "review-agent mr",
+        actionName: "mentioned",
+        body: "@ahao",
+        targetUrl: "http://10.52.3.188/ai/review-agent/-/merge_requests/18",
+        createdAt: "2026-12-27T08:05:00Z",
+      },
+    ];
+
+    expect(filterTodosByProject(todos, null)).toHaveLength(2);
+    const bidmindOnly = filterTodosByProject(todos, {
+      id: "demo-bidmind",
+      accountId: "demo-gitlab",
+      remoteProjectId: 2048,
+      name: "bidmind",
+      pathWithNamespace: "ai/bidmind",
+      webUrl: "http://10.52.3.188/ai/bidmind",
+      role: "manager",
+      defaultBaseBranch: "origin/develop",
+      branchTemplate: "feat/issue-{iid}",
+      bugBranchTemplate: "fix/issue-{iid}",
+      defaultWorkspaceMode: "worktree",
+      defaultLauncherId: "t3code",
+      reviewLabelPrefix: "review::",
+      reviewLabels: [],
+      allowMergeInApp: false,
+      enabled: true,
+    });
+    expect(bidmindOnly.map((t) => t.id)).toEqual([1]);
   });
 });

@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { useCollieStore } from "../stores/useCollieStore";
 import {
+  filterTodosByProject,
   formatRelativeTime,
   isIssueAssignedToUser,
   isMissingActualTime,
@@ -140,7 +141,14 @@ export function TopBar() {
     return count;
   }, [activeView, activeProject, enabledProjects, snapshots, settings, scopeFilter]);
 
-  const todos = overview?.todos ?? [];
+  const todos = useMemo(
+    () =>
+      filterTodosByProject(
+        overview?.todos ?? [],
+        activeView === "project" ? activeProject : null
+      ),
+    [overview, activeView, activeProject]
+  );
 
   return (
     <header

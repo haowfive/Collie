@@ -5,6 +5,7 @@ import type {
   LabelInfo,
   MergeRequestItem,
   ProjectConfig,
+  TodoItem,
 } from "../types/collie";
 
 export interface ClassifiedIssueCard {
@@ -498,6 +499,19 @@ export function isIssueAssignedToUser(
     (a) =>
       (userId != null && a.id === userId) ||
       (Boolean(username) && a.username === username)
+  );
+}
+
+export function filterTodosByProject(
+  todos: TodoItem[],
+  activeProject: ProjectConfig | null
+): TodoItem[] {
+  if (!activeProject) return todos;
+  return todos.filter(
+    (todo) =>
+      todo.projectId === activeProject.id ||
+      (todo.accountId === activeProject.accountId &&
+        todo.remoteProjectId === activeProject.remoteProjectId)
   );
 }
 

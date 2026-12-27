@@ -16,6 +16,7 @@ import { useCollieStore } from "../stores/useCollieStore";
 import type { IssueItem, LabelInfo } from "../types/collie";
 import {
   classifyIssuesIntoLists,
+  filterTodosByProject,
   formatRelativeTime,
   isIssueAssignedToUser,
   isMissingActualTime,
@@ -153,7 +154,10 @@ export function CompactPopover() {
     [activeView, activeProjectId, enabledProjects]
   );
 
-  const todos = overview?.todos ?? [];
+  const todos = useMemo(
+    () => filterTodosByProject(overview?.todos ?? [], activeProject),
+    [overview, activeProject]
+  );
 
   const targetProjects = useMemo(
     () => (activeProject ? [activeProject] : enabledProjects),
@@ -258,7 +262,6 @@ export function CompactPopover() {
         if (mr.state !== "opened") continue;
         if (
           scopeFilter === "mine" &&
-          proj.role === "participant" &&
           !isMrRelevantToUser(mr, acc?.userId, acc?.username)
         ) {
           continue;
