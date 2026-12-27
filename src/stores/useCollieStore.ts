@@ -116,7 +116,8 @@ export interface CollieState {
   ) => Promise<IssueItem | null>;
   markTodoDone: (
     accountId: string,
-    todoId: number
+    todoId: number,
+    options?: { silent?: boolean }
   ) => Promise<void>;
   updateIssueInSnapshot: (projectId: string, issue: IssueItem) => void;
   updateLinkedThread: (
@@ -521,9 +522,9 @@ export const useCollieStore = create<CollieState>((set, get) => ({
     }
   },
 
-  markTodoDone: async (accountId, todoId) => {
+  markTodoDone: async (accountId, todoId, options) => {
     try {
-      await api.markTodoDone(accountId, todoId);
+      const serverRemaining = await api.markTodoDone(accountId, todoId);
       set((state) => {
         const nextTodos = (state.overview?.todos ?? []).filter(
           (t) => t.id !== todoId
@@ -554,11 +555,17 @@ export const useCollieStore = create<CollieState>((set, get) => ({
             : state.overview,
           snapshots: nextSnapshots,
           selectedItem: nextSelected,
+          lastSyncedAt: { ...state.lastSyncedAt, overview: Date.now() },
         };
       });
-      const remaining = get().overview?.todos.length ?? 0;
-      void api.updateTrayBadge(remaining).catch(() => {});
-      get().showToast("已消除 @我 待办", "success");
+      const remaining =
+        typeof serverRemaining === "number"
+          ? serverRemaining
+          : get().overview?.todos.length ?? 0;
+      await api.updateTrayBadge(remaining).catch(() => {});
+      if (!options?.silent) {
+        get().showToast("已消除 @我 待办", "success");
+      }
     } catch (err) {
       get().showToast(`标记已读失败：${formatError(err)}`, "error");
     }

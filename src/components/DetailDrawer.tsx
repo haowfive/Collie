@@ -112,6 +112,7 @@ function ProxiedImage({
 export function DetailDrawer() {
   const selectedItem = useCollieStore((s) => s.selectedItem);
   const settings = useCollieStore((s) => s.settings);
+  const overview = useCollieStore((s) => s.overview);
   const snapshots = useCollieStore((s) => s.snapshots);
   const activeBoardIds = useCollieStore((s) => s.activeBoardIds);
 
@@ -240,7 +241,22 @@ export function DetailDrawer() {
 
   const isDocked = isWide;
   const target = issue ?? mr;
-  const todoId = selectedItem.todoId ?? target?.todoId ?? null;
+  const targetTypeName = selectedItem.kind === "mr" ? "MergeRequest" : "Issue";
+  const matchingTodos = (overview?.todos ?? []).filter(
+    (t) =>
+      t.targetType === targetTypeName &&
+      t.targetIid === selectedItem.iid &&
+      (t.projectId === selectedItem.projectId ||
+        (project != null && t.remoteProjectId === project.remoteProjectId))
+  );
+  const fallbackTodoId = selectedItem.todoId ?? target?.todoId ?? null;
+  const pendingTodoRefs: Array<{ accountId: string; id: number }> =
+    matchingTodos.length > 0
+      ? matchingTodos.map((t) => ({ accountId: t.accountId, id: t.id }))
+      : fallbackTodoId && project
+        ? [{ accountId: project.accountId, id: fallbackTodoId }]
+        : [];
+  const hasPendingMention = pendingTodoRefs.length > 0;
   const offline = Boolean(snapshot?.offline);
   const markdownComponents = {
     img: ({ src, alt }: { src?: string; alt?: string }) => (
@@ -267,6 +283,15 @@ export function DetailDrawer() {
     ),
   };
 
+  const dismissAllMentionsForItem = async (silent = false) => {
+    for (let i = 0; i < pendingTodoRefs.length; i += 1) {
+      const ref = pendingTodoRefs[i];
+      await markTodoDone(ref.accountId, ref.id, {
+        silent: silent || i < pendingTodoRefs.length - 1,
+      });
+    }
+  };
+
   const handleSubmitReply = async () => {
     const body = replyText.trim();
     if (!body || submittingReply) return;
@@ -279,6 +304,9 @@ export function DetailDrawer() {
       setNotes((prev) => [...prev, created]);
       setReplyText("");
       incrementNoteCount(selectedItem.kind, selectedItem.projectId, selectedItem.iid);
+      if (hasPendingMention) {
+        await dismissAllMentionsForItem(true);
+      }
       showToast("评论已发送", "success");
     } catch (err) {
       showToast(
@@ -885,11 +913,11 @@ export function DetailDrawer() {
           />
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1">
-              {todoId && project && (
+              {hasPendingMention && (
                 <button
                   type="button"
                   disabled={offline}
-                  onClick={() => void markTodoDone(project.accountId, todoId)}
+                  onClick={() => void dismissAllMentionsForItem(false)}
                   className="collie-ghost h-8 px-2.5 rounded-lg text-[13px] font-medium inline-flex items-center gap-1"
                   style={{ color: "var(--collie-danger)" }}
                 >

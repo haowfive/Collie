@@ -79,7 +79,7 @@ export const collieApi = {
   addMrNote: (projectId: string, mrIid: number, body: string) =>
     call<NoteItem>("add_mr_note", { projectId, mrIid, body }),
   markTodoDone: (accountId: string, todoId: number) =>
-    call<void>("mark_todo_done", { accountId, todoId }),
+    call<number>("mark_todo_done", { accountId, todoId }),
 
   // Authenticated GitLab Image Proxy -> returns data:image/...;base64,...
   proxyGitlabImage: (projectId: string, imageUrl: string) =>

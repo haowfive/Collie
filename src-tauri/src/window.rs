@@ -348,12 +348,18 @@ pub fn set_window_pinned(app: &AppHandle, state: &AppState, pinned: bool) -> boo
 pub fn update_tray_badge(app: &AppHandle, mention_count: usize) -> Result<()> {
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
         let title = if mention_count > 0 {
-            format!("@{mention_count}")
+            Some(format!("@{mention_count}"))
         } else {
-            String::new()
+            None
         };
-        tray.set_title(Some(title))
+        tray.set_title(title.as_deref())
             .map_err(|e| anyhow!("更新菜单栏角标失败: {e}"))?;
+        let tooltip = if mention_count > 0 {
+            format!("Collie · {mention_count} 条待回应 @我 · 左键打开顶部小看板")
+        } else {
+            "Collie · 左键打开顶部小看板，右键切换模式".to_string()
+        };
+        let _ = tray.set_tooltip(Some(tooltip.as_str()));
     }
     Ok(())
 }

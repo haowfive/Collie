@@ -656,15 +656,15 @@ async fn mark_todo_done(
     state: State<'_, AppState>,
     account_id: String,
     todo_id: u64,
-) -> Result<(), String> {
+) -> Result<usize, String> {
     if state.is_demo_context(Some(&account_id))? {
         let remaining = {
             let mut demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
             demo.mark_todo_done(todo_id);
             demo.overview.todos.len()
         };
-        let _ = window::update_tray_badge(&app, remaining);
-        return Ok(());
+        window::update_tray_badge(&app, remaining).map_err(err_str)?;
+        return Ok(remaining);
     }
 
     let (account, token) = state.resolve_account_and_token(&account_id)?;
@@ -673,12 +673,12 @@ async fn mark_todo_done(
         .await
         .map_err(err_str)?;
 
-    let mut remaining: Option<usize> = None;
+    let mut remaining: usize = 0;
     {
         let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
         if let Ok(Some(mut overview)) = db.get_overview() {
             overview.todos.retain(|t| t.id != todo_id);
-            remaining = Some(overview.todos.len());
+            remaining = overview.todos.len();
             let _ = db.save_overview(&overview);
         }
         if let Ok(snapshots) = db.list_project_snapshots() {
@@ -704,10 +704,8 @@ async fn mark_todo_done(
             }
         }
     }
-    if let Some(count) = remaining {
-        let _ = window::update_tray_badge(&app, count);
-    }
-    Ok(())
+    window::update_tray_badge(&app, remaining).map_err(err_str)?;
+    Ok(remaining)
 }
 
 #[tauri::command]
@@ -1241,7 +1239,7 @@ fn hide_main_window(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn update_tray_badge(app: AppHandle, mention_count: usize) -> Result<(), String> {
+async fn update_tray_badge(app: AppHandle, mention_count: usize) -> Result<(), String> {
     window::update_tray_badge(&app, mention_count).map_err(err_str)
 }
 

@@ -984,7 +984,7 @@ export const mockBridge = {
     if (mr) mr.userNotesCount += 1;
     return structuredClone(item);
   },
-  async markTodoDone(_accountId: string, todoId: number): Promise<void> {
+  async markTodoDone(_accountId: string, todoId: number): Promise<number> {
     mockOverview.todos = mockOverview.todos.filter((t) => t.id !== todoId);
     for (const snap of Object.values(mockSnapshots)) {
       for (const issue of snap.issues) {
@@ -1000,6 +1000,7 @@ export const mockBridge = {
         }
       }
     }
+    return mockOverview.todos.length;
   },
   async proxyGitlabImage(
     _projectId: string,
