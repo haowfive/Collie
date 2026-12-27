@@ -368,21 +368,14 @@ export const useCollieStore = create<CollieState>((set, get) => ({
 
     set({ syncing: true });
     try {
-      const overviewJob = get().syncOverview(force);
+      await get().syncOverview(force);
       if (activeView === "project" && activeProjectId) {
-        await Promise.all([overviewJob, get().syncProject(activeProjectId, force)]);
+        await get().syncProject(activeProjectId, force);
       } else {
-        // Bound concurrent project syncs (3 at a time) so self-hosted GitLab servers aren't flooded.
-        const queue = [...enabledProjects];
-        const workerCount = Math.min(3, queue.length);
-        const workers = Array.from({ length: workerCount }, async () => {
-          while (queue.length > 0) {
-            const next = queue.shift();
-            if (!next) break;
-            await get().syncProject(next.id, force);
-          }
-        });
-        await Promise.all([overviewJob, ...workers]);
+        // Sync projects sequentially (each project uses 2-way batched requests) so self-hosted GitLab never returns 502.
+        for (const proj of enabledProjects) {
+          await get().syncProject(proj.id, force);
+        }
       }
     } finally {
       set({ syncing: false });

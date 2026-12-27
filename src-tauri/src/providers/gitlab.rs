@@ -541,16 +541,28 @@ async fn get_json<T: serde::de::DeserializeOwned>(
     url: &str,
     token: &str,
 ) -> Result<T> {
-    let resp = client
-        .get(url)
-        .header("PRIVATE-TOKEN", token)
-        .send()
-        .await
-        .with_context(|| format!("请求失败: {url}"))?;
-    let ok = check_response(resp).await?;
-    ok.json::<T>()
-        .await
-        .with_context(|| format!("解析 JSON 失败: {url}"))
+    let retry_delays_ms = [350_u64, 800_u64];
+    let mut attempt = 0_usize;
+    loop {
+        let resp = client
+            .get(url)
+            .header("PRIVATE-TOKEN", token)
+            .send()
+            .await
+            .with_context(|| format!("请求失败: {url}"))?;
+        let status = resp.status();
+        if matches!(status.as_u16(), 429 | 502 | 503 | 504) && attempt < retry_delays_ms.len() {
+            let delay = retry_delays_ms[attempt];
+            attempt += 1;
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+            continue;
+        }
+        let ok = check_response(resp).await?;
+        return ok
+            .json::<T>()
+            .await
+            .with_context(|| format!("解析 JSON 失败: {url}"));
+    }
 }
 
 pub async fn test_connection(
@@ -667,11 +679,16 @@ pub async fn sync_project(
     );
     let labels_url = api_url(account, &format!("/projects/{pid}/labels?per_page=100"));
 
-    let (boards_res, issues_res, mrs_res, milestones_res, members_res, labels_res) = tokio::join!(
+    // Fetch in 2-way batches so self-hosted GitLab proxies (Workhorse/Nginx) don't return HTTP 502 under burst load.
+    let (boards_res, issues_res) = tokio::join!(
         get_json::<Vec<RawGitLabBoard>>(client, &boards_url, token),
         get_json::<Vec<RawGitLabIssue>>(client, &issues_url, token),
+    );
+    let (mrs_res, milestones_res) = tokio::join!(
         get_json::<Vec<RawGitLabMr>>(client, &mrs_url, token),
         get_json::<Vec<RawGitLabMilestone>>(client, &milestones_url, token),
+    );
+    let (members_res, labels_res) = tokio::join!(
         get_json::<Vec<RawGitLabUser>>(client, &members_all_url, token),
         get_json::<Vec<RawGitLabLabel>>(client, &labels_url, token),
     );
