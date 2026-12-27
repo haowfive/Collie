@@ -280,7 +280,7 @@ export function CompactPopover() {
       {/* Quiet Borderless Header */}
       <header
         data-tauri-drag-region
-        className="h-14 px-5 flex items-center justify-between gap-2 border-b shrink-0 relative z-30"
+        className="h-14 pl-[84px] pr-5 flex items-center justify-between gap-2 border-b shrink-0 relative z-30"
         style={{ borderColor: "var(--collie-border)" }}
       >
         <div className="flex items-center gap-2 min-w-0 relative" ref={pickerRef}>

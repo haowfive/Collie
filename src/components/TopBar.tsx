@@ -145,7 +145,7 @@ export function TopBar() {
   return (
     <header
       data-tauri-drag-region
-      className="h-14 px-5 flex items-center justify-between gap-3 border-b shrink-0 relative z-30"
+      className="h-14 pl-[84px] pr-5 flex items-center justify-between gap-3 border-b shrink-0 relative z-30"
       style={{
         borderColor: "var(--collie-border)",
         background: "var(--collie-shell-bg)",
