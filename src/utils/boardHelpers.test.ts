@@ -1,0 +1,330 @@
+import { describe, expect, it } from "vitest";
+import type { BoardInfo, IssueItem, LabelInfo } from "../types/collie";
+import {
+  applyOptimisticMove,
+  classifyIssuesIntoLists,
+  computeDefaultWeeklyRange,
+  computeMilestoneProgress,
+  computeWeeklyPresetRange,
+  isMissingActualTime,
+  isTimeReminderTargetList,
+  renderBranchName,
+} from "./boardHelpers";
+
+function makeIssue(overrides: Partial<IssueItem> = {}): IssueItem {
+  return {
+    id: 1001,
+    iid: 42,
+    projectId: "proj-1",
+    remoteProjectId: 10,
+    projectName: "智慧碳能调度平台",
+    title: "测试任务",
+    description: "",
+    state: "opened",
+    labels: [],
+    assignees: [],
+    author: null,
+    milestone: null,
+    timeStats: {
+      timeEstimate: 0,
+      totalTimeSpent: 0,
+      humanTimeEstimate: null,
+      humanTotalTimeSpent: null,
+    },
+    userNotesCount: 0,
+    mergeRequestsCount: 0,
+    webUrl: "http://10.52.3.188/group/proj/-/issues/42",
+    createdAt: "2026-12-20T09:00:00Z",
+    updatedAt: "2026-12-26T10:00:00Z",
+    closedAt: null,
+    hasMentionForMe: false,
+    todoId: null,
+    linkedThread: null,
+    ...overrides,
+  };
+}
+
+describe("classifyIssuesIntoLists", () => {
+  const fullBoard: BoardInfo = {
+    id: 1,
+    name: "综合原样看板",
+    hideBacklogList: false,
+    hideClosedList: false,
+    lists: [
+      { id: "closed", listType: "closed", position: 99, title: "Closed", color: "#10b981" },
+      { id: "list-doing", listType: "label", position: 1, title: "进行中", color: "#3b82f6", labelName: "进行中" },
+      { id: "backlog", listType: "backlog", position: -1, title: "Open", color: "#94a3b8" },
+      { id: "list-ms", listType: "milestone", position: 2, title: "v1.4 迭代", color: "#0ea5e9", milestoneId: 77 },
+      { id: "list-assignee", listType: "assignee", position: 3, title: "吴浩", color: "#6366f1", assigneeId: 7 },
+    ],
+  };
+
+  it("classifies issues across all 5 list types in column order and strips only the column label", () => {
+    const bugLabel: LabelInfo = { name: "bug", color: "#dc2626", textColor: "#ffffff" };
+    const doingLabel: LabelInfo = { name: "进行中", color: "#3b82f6", textColor: "#ffffff" };
+    const p1Label: LabelInfo = { name: "P1", color: "#f59e0b", textColor: "#0f172a" };
+
+    const issues: IssueItem[] = [
+      makeIssue({ iid: 1, labels: [bugLabel] }), // unmatched -> backlog
+      makeIssue({ iid: 2, labels: [doingLabel, bugLabel, p1Label] }), // label list
+      makeIssue({
+        iid: 3,
+        milestone: { id: 77, iid: 4, title: "v1.4 迭代", state: "active" },
+        labels: [p1Label],
+      }), // milestone list
+      makeIssue({
+        iid: 4,
+        assignees: [{ id: 7, name: "吴浩", username: "wuhao" }],
+        labels: [bugLabel],
+      }), // assignee list
+      makeIssue({ iid: 5, state: "closed", labels: [doingLabel, bugLabel] }), // closed list only
+    ];
+
+    const columns = classifyIssuesIntoLists(fullBoard, issues);
+    expect(columns.map((c) => c.list.id)).toEqual([
+      "backlog",
+      "list-doing",
+      "list-ms",
+      "list-assignee",
+      "closed",
+    ]);
+
+    expect(columns[0].cards.map((c) => c.issue.iid)).toEqual([1]);
+    expect(columns[1].cards.map((c) => c.issue.iid)).toEqual([2]);
+    // Column's own label ("进行中") is stripped while bug and P1 preserve exact original colors
+    expect(columns[1].cards[0].remainingLabels).toEqual([bugLabel, p1Label]);
+    expect(columns[2].cards.map((c) => c.issue.iid)).toEqual([3]);
+    expect(columns[2].cards[0].remainingLabels).toEqual([p1Label]);
+    expect(columns[3].cards.map((c) => c.issue.iid)).toEqual([4]);
+    expect(columns[4].cards.map((c) => c.issue.iid)).toEqual([5]);
+    // Closed issues keep all original labels intact
+    expect(columns[4].cards[0].remainingLabels).toEqual([doingLabel, bugLabel]);
+  });
+
+  it("respects hideBacklogList and hideClosedList", () => {
+    const hiddenBoard: BoardInfo = {
+      ...fullBoard,
+      hideBacklogList: true,
+      hideClosedList: true,
+    };
+    const columns = classifyIssuesIntoLists(hiddenBoard, [
+      makeIssue({ iid: 1 }),
+      makeIssue({ iid: 2, state: "closed" }),
+    ]);
+    expect(columns.map((c) => c.list.listType)).toEqual([
+      "label",
+      "milestone",
+      "assignee",
+    ]);
+  });
+});
+
+describe("computeMilestoneProgress", () => {
+  const board: BoardInfo = {
+    id: 2,
+    name: "研发看板",
+    hideBacklogList: false,
+    hideClosedList: false,
+    lists: [
+      { id: "backlog", listType: "backlog", position: -1, title: "待排期", color: "#94a3b8" },
+      { id: "doing", listType: "label", position: 0, title: "进行中", color: "#3b82f6", labelName: "进行中" },
+      { id: "review", listType: "label", position: 1, title: "验收中", color: "#f59e0b", labelName: "验收中" },
+      { id: "done", listType: "label", position: 2, title: "已完成", color: "#10b981", labelName: "已完成" },
+      { id: "closed", listType: "closed", position: 99, title: "Closed", color: "#059669" },
+    ],
+  };
+
+  it("calculates milestone completion rate and colored column segments", () => {
+    const ms1 = { id: 10, iid: 1, title: "v1.4", state: "active" };
+    const ms2 = { id: 20, iid: 2, title: "v1.5", state: "active" };
+    const issues = [
+      makeIssue({ iid: 1, milestone: ms1, labels: [{ name: "进行中", color: "#3b82f6" }] }),
+      makeIssue({ iid: 2, milestone: ms1, labels: [{ name: "验收中", color: "#f59e0b" }] }),
+      makeIssue({ iid: 3, milestone: ms1, labels: [{ name: "已完成", color: "#10b981" }] }),
+      makeIssue({ iid: 4, milestone: ms1, state: "closed" }),
+      makeIssue({ iid: 5, milestone: ms2, labels: [{ name: "进行中", color: "#3b82f6" }] }),
+    ];
+
+    const summary = computeMilestoneProgress(board, issues, 10);
+    expect(summary.total).toBe(4);
+    expect(summary.completed).toBe(2);
+    expect(summary.percentage).toBe(50);
+    expect(summary.segments.map((s) => [s.listId, s.count, s.color])).toEqual([
+      ["doing", 1, "#3b82f6"],
+      ["review", 1, "#f59e0b"],
+      ["done", 1, "#10b981"],
+      ["closed", 1, "#059669"],
+    ]);
+  });
+
+  it("handles empty milestone cleanly without NaN", () => {
+    const summary = computeMilestoneProgress(board, [], 999);
+    expect(summary).toEqual({
+      total: 0,
+      completed: 0,
+      percentage: 0,
+      segments: [],
+    });
+  });
+});
+
+describe("isMissingActualTime & reminder target detection", () => {
+  it("flags active, review, done, closed, and thread-linked issues with zero spent time", () => {
+    expect(isMissingActualTime(makeIssue({ state: "closed" }))).toBe(true);
+    expect(
+      isMissingActualTime(
+        makeIssue({ labels: [{ name: "进行中", color: "#3b82f6" }] })
+      )
+    ).toBe(true);
+    expect(
+      isMissingActualTime(
+        makeIssue({ labels: [{ name: "status::review", color: "#f59e0b" }] })
+      )
+    ).toBe(true);
+    expect(
+      isMissingActualTime(
+        makeIssue({
+          labels: [{ name: "排期中", color: "#94a3b8" }],
+          linkedThread: {
+            threadId: "t-1",
+            launcherId: "t3code",
+            repoPath: "/tmp/repo",
+            managedByCollie: false,
+            status: "running",
+            waitingForInput: false,
+          },
+        })
+      )
+    ).toBe(true);
+  });
+
+  it("does not flag issues with logged time or untouched backlog/planning issues", () => {
+    expect(
+      isMissingActualTime(
+        makeIssue({
+          state: "closed",
+          timeStats: { timeEstimate: 0, totalTimeSpent: 3600 },
+        })
+      )
+    ).toBe(false);
+    expect(
+      isMissingActualTime(
+        makeIssue({ labels: [{ name: "排期中", color: "#94a3b8" }] })
+      )
+    ).toBe(false);
+    expect(isMissingActualTime(makeIssue({ labels: [] }))).toBe(false);
+  });
+
+  it("recognizes review/done/closed columns for missing-time drag reminder", () => {
+    expect(
+      isTimeReminderTargetList({
+        id: "r",
+        listType: "label",
+        position: 2,
+        title: "验收中",
+        labelName: "验收中",
+      })
+    ).toBe(true);
+    expect(
+      isTimeReminderTargetList({
+        id: "c",
+        listType: "closed",
+        position: 99,
+        title: "Closed",
+      })
+    ).toBe(true);
+    expect(
+      isTimeReminderTargetList({
+        id: "d",
+        listType: "label",
+        position: 1,
+        title: "进行中",
+        labelName: "进行中",
+      })
+    ).toBe(false);
+  });
+});
+
+describe("computeDefaultWeeklyRange", () => {
+  it("computes lookback_days inclusive range from today", () => {
+    const sunday = new Date(2026, 11, 27); // 2026-12-27 (Sunday)
+    expect(computeDefaultWeeklyRange("lookback_days", 7, sunday)).toEqual({
+      startDate: "2026-12-21",
+      endDate: "2026-12-27",
+    });
+  });
+
+  it("computes this_week starting from Monday (including Sunday edge case)", () => {
+    const sunday = new Date(2026, 11, 27);
+    expect(computeDefaultWeeklyRange("this_week", 7, sunday)).toEqual({
+      startDate: "2026-12-21",
+      endDate: "2026-12-27",
+    });
+    const wednesday = new Date(2026, 11, 23);
+    expect(computeDefaultWeeklyRange("this_week", 7, wednesday)).toEqual({
+      startDate: "2026-12-21",
+      endDate: "2026-12-23",
+    });
+  });
+
+  it("computes last_week preset cleanly", () => {
+    const sunday = new Date(2026, 11, 27);
+    expect(computeWeeklyPresetRange("last_week", sunday)).toEqual({
+      startDate: "2026-12-14",
+      endDate: "2026-12-20",
+    });
+  });
+});
+
+describe("renderBranchName", () => {
+  it("expands {iid} using standard template or bug template based on labels", () => {
+    const featIssue = makeIssue({
+      iid: 142,
+      labels: [{ name: "feat", color: "#2563eb" }],
+    });
+    const bugIssue = makeIssue({
+      iid: 143,
+      labels: [{ name: "type::bug", color: "#dc2626" }],
+    });
+    const zhBugIssue = makeIssue({
+      iid: 144,
+      labels: [{ name: "线上缺陷", color: "#dc2626" }],
+    });
+
+    expect(renderBranchName("feat/issue-{iid}", "fix/issue-{iid}", featIssue)).toBe(
+      "feat/issue-142"
+    );
+    expect(renderBranchName("feat/issue-{iid}", "fix/issue-{iid}", bugIssue)).toBe(
+      "fix/issue-143"
+    );
+    expect(renderBranchName("feat/issue-{iid}", "fix/issue-{iid}", zhBugIssue)).toBe(
+      "fix/issue-144"
+    );
+  });
+});
+
+describe("applyOptimisticMove", () => {
+  it("swaps column label while preserving non-column labels and reopens closed issues", () => {
+    const board: BoardInfo = {
+      id: 1,
+      name: "看板",
+      hideBacklogList: false,
+      hideClosedList: false,
+      lists: [
+        { id: "doing", listType: "label", position: 1, title: "进行中", color: "#3b82f6", labelName: "进行中" },
+        { id: "review", listType: "label", position: 2, title: "验收中", color: "#f59e0b", labelName: "验收中" },
+        { id: "closed", listType: "closed", position: 99, title: "Closed", color: "#10b981" },
+      ],
+    };
+    const issue = makeIssue({
+      state: "closed",
+      labels: [{ name: "bug", color: "#dc2626" }],
+    });
+    const moved = applyOptimisticMove(issue, board, "closed", "doing");
+    expect(moved.state).toBe("opened");
+    expect(moved.labels.map((l) => l.name)).toEqual(["bug", "进行中"]);
+
+    const movedToReview = applyOptimisticMove(moved, board, "doing", "review");
+    expect(movedToReview.labels.map((l) => l.name)).toEqual(["bug", "验收中"]);
+  });
+});

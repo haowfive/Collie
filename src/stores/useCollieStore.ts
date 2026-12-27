@@ -1,0 +1,730 @@
+import { create } from "zustand";
+import { api } from "../services/bridge";
+import type {
+  AppSettings,
+  IssueItem,
+  LinkedThreadInfo,
+  OverviewSnapshot,
+  ProjectConfig,
+  ProjectSnapshot,
+  TimeSuggestion,
+} from "../types/collie";
+import {
+  applyOptimisticMove,
+  isTimeReminderTargetList,
+} from "../utils/boardHelpers";
+
+export type ActiveView = "overview" | "project";
+export type ActiveTab = "overview" | "board" | "mrs";
+export type ScopeFilter = "mine" | "all";
+
+export interface SelectedItem {
+  kind: "issue" | "mr";
+  projectId: string;
+  iid: number;
+  todoId?: number | null;
+}
+
+export interface LaunchTarget {
+  projectId: string;
+  issueIid: number;
+  boardId?: number | null;
+  fromListId?: string | null;
+}
+
+export interface MissingTimeBubbleState {
+  projectId: string;
+  issueIid: number;
+  issueTitle: string;
+  targetListTitle: string;
+  loadingSuggestion: boolean;
+  suggestion: TimeSuggestion | null;
+}
+
+export interface ToastMessage {
+  id: number;
+  tone: "info" | "success" | "error";
+  message: string;
+}
+
+const SYNC_COOLDOWN_MS = 30_000;
+
+let toastSeq = 0;
+let toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+function formatError(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (typeof err === "string") return err;
+  return "操作失败，请稍后重试";
+}
+
+export interface CollieState {
+  settings: AppSettings | null;
+  initialized: boolean;
+  activeView: ActiveView;
+  activeProjectId: string | null;
+  activeTab: ActiveTab;
+  activeBoardIds: Record<string, number>;
+  scopeFilter: ScopeFilter;
+  milestoneFilter: number | null;
+  memberFilter: number | null;
+  mrReviewFilter: string;
+  overview: OverviewSnapshot | null;
+  snapshots: Record<string, ProjectSnapshot>;
+  lastSyncedAt: Record<string, number>;
+  pinned: boolean;
+  syncing: boolean;
+  selectedItem: SelectedItem | null;
+  launchTarget: LaunchTarget | null;
+  showMissingTime: boolean;
+  showWeeklyReport: boolean;
+  showSettings: boolean;
+  showMentionsPopover: boolean;
+  toast: ToastMessage | null;
+  missingTimeBubble: MissingTimeBubbleState | null;
+
+  bootstrap: () => Promise<void>;
+  selectOverview: () => void;
+  selectProject: (projectId: string, preferredTab?: "board" | "mrs") => void;
+  setActiveTab: (tab: ActiveTab) => void;
+  setActiveBoardId: (projectId: string, boardId: number) => void;
+  setScopeFilter: (scope: ScopeFilter) => void;
+  setMilestoneFilter: (milestoneId: number | null) => void;
+  setMemberFilter: (memberId: number | null) => void;
+  setMrReviewFilter: (filter: string) => void;
+
+  syncOverview: (force?: boolean) => Promise<void>;
+  syncProject: (projectId: string, force?: boolean) => Promise<void>;
+  syncActive: (force?: boolean) => Promise<void>;
+  handleWindowVisible: () => void;
+
+  moveIssue: (
+    projectId: string,
+    issueIid: number,
+    boardId: number,
+    fromListId: string,
+    toListId: string
+  ) => Promise<void>;
+  logSpentTime: (
+    projectId: string,
+    issueIid: number,
+    duration: string,
+    summary?: string
+  ) => Promise<IssueItem | null>;
+  markTodoDone: (
+    accountId: string,
+    todoId: number
+  ) => Promise<void>;
+  updateIssueInSnapshot: (projectId: string, issue: IssueItem) => void;
+  updateLinkedThread: (
+    projectId: string,
+    issueIid: number,
+    linked: LinkedThreadInfo | null
+  ) => void;
+  incrementNoteCount: (
+    kind: "issue" | "mr",
+    projectId: string,
+    iid: number
+  ) => void;
+
+  openDetail: (item: SelectedItem) => void;
+  closeDetail: () => void;
+  openLaunchModal: (target: LaunchTarget) => void;
+  closeLaunchModal: () => void;
+  setShowMissingTime: (open: boolean) => void;
+  setShowWeeklyReport: (open: boolean) => void;
+  setShowSettings: (open: boolean) => void;
+  setShowMentionsPopover: (open: boolean) => void;
+  dismissMissingTimeBubble: () => void;
+  showToast: (message: string, tone?: ToastMessage["tone"]) => void;
+  clearToast: () => void;
+
+  togglePinned: () => Promise<void>;
+  saveSettings: (next: AppSettings, resync?: boolean) => Promise<AppSettings | null>;
+  enableDemoMode: () => Promise<void>;
+  reloadSettingsOnly: () => Promise<AppSettings | null>;
+  closeTopOverlayOrHide: () => void;
+}
+
+export const useCollieStore = create<CollieState>((set, get) => ({
+  settings: null,
+  initialized: false,
+  activeView: "overview",
+  activeProjectId: null,
+  activeTab: "overview",
+  activeBoardIds: {},
+  scopeFilter: "mine",
+  milestoneFilter: null,
+  memberFilter: null,
+  mrReviewFilter: "all",
+  overview: null,
+  snapshots: {},
+  lastSyncedAt: {},
+  pinned: false,
+  syncing: false,
+  selectedItem: null,
+  launchTarget: null,
+  showMissingTime: false,
+  showWeeklyReport: false,
+  showSettings: false,
+  showMentionsPopover: false,
+  toast: null,
+  missingTimeBubble: null,
+
+  bootstrap: async () => {
+    try {
+      const settings = await api.getSettings();
+      const boardIds: Record<string, number> = {};
+      for (const p of settings.projects) {
+        if (p.defaultBoardId != null) {
+          boardIds[p.id] = p.defaultBoardId;
+        }
+      }
+      set({
+        settings,
+        activeBoardIds: boardIds,
+        initialized: true,
+      });
+
+      const enabledProjects = settings.projects.filter((p) => p.enabled);
+
+      // Cache-first immediate hydration (zero blank screen)
+      const [cachedOverview, ...cachedProjects] = await Promise.all([
+        api.getCachedOverview().catch(() => null),
+        ...enabledProjects.map((p) =>
+          api.getCachedProjectSnapshot(p.id).catch(() => null)
+        ),
+      ]);
+
+      const snapshots: Record<string, ProjectSnapshot> = {};
+      const nextBoardIds = { ...boardIds };
+      for (const snap of cachedProjects) {
+        if (snap) {
+          snapshots[snap.projectId] = snap;
+          if (!nextBoardIds[snap.projectId] && snap.activeBoardId != null) {
+            nextBoardIds[snap.projectId] = snap.activeBoardId;
+          } else if (
+            !nextBoardIds[snap.projectId] &&
+            snap.boards.length > 0
+          ) {
+            nextBoardIds[snap.projectId] = snap.boards[0].id;
+          }
+        }
+      }
+
+      set({
+        overview: cachedOverview,
+        snapshots,
+        activeBoardIds: nextBoardIds,
+      });
+
+      if (cachedOverview) {
+        void api.updateTrayBadge(cachedOverview.todos.length).catch(() => {});
+      }
+
+      // Silent background sync for active view
+      if (settings.demoMode || enabledProjects.length > 0 || settings.accounts.length > 0) {
+        void get().syncActive(true);
+      }
+    } catch (err) {
+      set({ initialized: true });
+      get().showToast(`初始化失败：${formatError(err)}`, "error");
+    }
+  },
+
+  selectOverview: () => {
+    set({
+      activeView: "overview",
+      activeProjectId: null,
+      activeTab: "overview",
+      showMentionsPopover: false,
+    });
+    void get().syncActive(false);
+  },
+
+  selectProject: (projectId, preferredTab) => {
+    const { settings, activeTab } = get();
+    const project: ProjectConfig | undefined = settings?.projects.find(
+      (p) => p.id === projectId
+    );
+    const nextTab: ActiveTab =
+      preferredTab ?? (activeTab === "overview" ? "board" : activeTab);
+    set({
+      activeView: "project",
+      activeProjectId: projectId,
+      activeTab: nextTab,
+      scopeFilter: project?.role === "manager" ? "all" : "mine",
+      milestoneFilter: null,
+      memberFilter: null,
+      mrReviewFilter: "all",
+      showMentionsPopover: false,
+    });
+    void get().syncProject(projectId, false);
+  },
+
+  setActiveTab: (tab) => {
+    if (tab === "overview") {
+      get().selectOverview();
+      return;
+    }
+    const { activeProjectId, settings } = get();
+    let targetProjectId = activeProjectId;
+    if (!targetProjectId) {
+      const firstEnabled = settings?.projects.find((p) => p.enabled);
+      if (!firstEnabled) return;
+      targetProjectId = firstEnabled.id;
+    }
+    set({
+      activeView: "project",
+      activeProjectId: targetProjectId,
+      activeTab: tab,
+    });
+    void get().syncProject(targetProjectId, false);
+  },
+
+  setActiveBoardId: (projectId, boardId) => {
+    set((state) => ({
+      activeBoardIds: { ...state.activeBoardIds, [projectId]: boardId },
+    }));
+  },
+
+  setScopeFilter: (scopeFilter) => set({ scopeFilter }),
+  setMilestoneFilter: (milestoneFilter) => set({ milestoneFilter }),
+  setMemberFilter: (memberFilter) => set({ memberFilter }),
+  setMrReviewFilter: (mrReviewFilter) => set({ mrReviewFilter }),
+
+  syncOverview: async (force = false) => {
+    const now = Date.now();
+    const last = get().lastSyncedAt["overview"] ?? 0;
+    if (!force && now - last < SYNC_COOLDOWN_MS) return;
+
+    try {
+      const overview = await api.syncOverview();
+      set((state) => ({
+        overview,
+        lastSyncedAt: { ...state.lastSyncedAt, overview: Date.now() },
+      }));
+      void api.updateTrayBadge(overview.todos.length).catch(() => {});
+    } catch (err) {
+      if (force) {
+        get().showToast(`总览同步失败：${formatError(err)}`, "error");
+      }
+    }
+  },
+
+  syncProject: async (projectId, force = false) => {
+    const now = Date.now();
+    const last = get().lastSyncedAt[projectId] ?? 0;
+    if (!force && now - last < SYNC_COOLDOWN_MS) return;
+
+    try {
+      const snap = await api.syncProject(projectId);
+      set((state) => {
+        const currentBoardId = state.activeBoardIds[projectId];
+        const boardStillValid =
+          currentBoardId != null &&
+          snap.boards.some((b) => b.id === currentBoardId);
+        const resolvedBoardId = boardStillValid
+          ? currentBoardId
+          : snap.activeBoardId ?? snap.boards[0]?.id;
+        return {
+          snapshots: { ...state.snapshots, [projectId]: snap },
+          activeBoardIds:
+            resolvedBoardId != null
+              ? { ...state.activeBoardIds, [projectId]: resolvedBoardId }
+              : state.activeBoardIds,
+          lastSyncedAt: { ...state.lastSyncedAt, [projectId]: Date.now() },
+        };
+      });
+    } catch (err) {
+      if (force) {
+        get().showToast(`项目同步失败：${formatError(err)}`, "error");
+      }
+    }
+  },
+
+  syncActive: async (force = false) => {
+    const { settings, activeView, activeProjectId } = get();
+    if (!settings) return;
+    const enabledProjects = settings.projects.filter((p) => p.enabled);
+
+    set({ syncing: true });
+    try {
+      const jobs: Promise<void>[] = [get().syncOverview(force)];
+      if (activeView === "project" && activeProjectId) {
+        jobs.push(get().syncProject(activeProjectId, force));
+      } else {
+        for (const proj of enabledProjects) {
+          jobs.push(get().syncProject(proj.id, force));
+        }
+      }
+      await Promise.all(jobs);
+    } finally {
+      set({ syncing: false });
+    }
+  },
+
+  handleWindowVisible: () => {
+    if (!get().initialized) return;
+    void get().syncActive(false);
+  },
+
+  moveIssue: async (projectId, issueIid, boardId, fromListId, toListId) => {
+    if (fromListId === toListId) return;
+    const snapshot = get().snapshots[projectId];
+    if (!snapshot) return;
+    const board =
+      snapshot.boards.find((b) => b.id === boardId) ?? snapshot.boards[0];
+    const targetIssue = snapshot.issues.find((i) => i.iid === issueIid);
+    if (!board || !targetIssue) return;
+
+    const toList = board.lists.find((l) => l.id === toListId);
+    const previousIssues = snapshot.issues;
+    const optimisticIssue = applyOptimisticMove(
+      targetIssue,
+      board,
+      fromListId,
+      toListId
+    );
+
+    set((state) => {
+      const snap = state.snapshots[projectId];
+      if (!snap) return state;
+      return {
+        snapshots: {
+          ...state.snapshots,
+          [projectId]: {
+            ...snap,
+            issues: snap.issues.map((i) =>
+              i.iid === issueIid ? optimisticIssue : i
+            ),
+          },
+        },
+      };
+    });
+
+    try {
+      const authoritative = await api.moveIssueColumn({
+        projectId,
+        issueIid,
+        boardId,
+        fromListId,
+        toListId,
+      });
+      get().updateIssueInSnapshot(projectId, authoritative);
+
+      if (
+        toList &&
+        isTimeReminderTargetList(toList) &&
+        authoritative.timeStats.totalTimeSpent <= 0
+      ) {
+        set({
+          missingTimeBubble: {
+            projectId,
+            issueIid,
+            issueTitle: authoritative.title,
+            targetListTitle: toList.title,
+            loadingSuggestion: true,
+            suggestion: null,
+          },
+        });
+        api
+          .estimateIssueTime(projectId, issueIid)
+          .then((suggestion) => {
+            set((state) => {
+              if (
+                state.missingTimeBubble?.projectId !== projectId ||
+                state.missingTimeBubble?.issueIid !== issueIid
+              ) {
+                return state;
+              }
+              return {
+                missingTimeBubble: {
+                  ...state.missingTimeBubble,
+                  loadingSuggestion: false,
+                  suggestion,
+                },
+              };
+            });
+          })
+          .catch(() => {
+            set((state) =>
+              state.missingTimeBubble
+                ? {
+                    missingTimeBubble: {
+                      ...state.missingTimeBubble,
+                      loadingSuggestion: false,
+                    },
+                  }
+                : state
+            );
+          });
+      }
+    } catch (err) {
+      // Rollback optimistic update on failure
+      set((state) => {
+        const snap = state.snapshots[projectId];
+        if (!snap) return state;
+        return {
+          snapshots: {
+            ...state.snapshots,
+            [projectId]: {
+              ...snap,
+              issues: previousIssues,
+            },
+          },
+        };
+      });
+      get().showToast(`写回列状态失败：${formatError(err)}`, "error");
+    }
+  },
+
+  logSpentTime: async (projectId, issueIid, duration, summary) => {
+    try {
+      const updated = await api.addSpentTime(
+        projectId,
+        issueIid,
+        duration,
+        summary
+      );
+      get().updateIssueInSnapshot(projectId, updated);
+      const bubble = get().missingTimeBubble;
+      if (
+        bubble &&
+        bubble.projectId === projectId &&
+        bubble.issueIid === issueIid
+      ) {
+        set({ missingTimeBubble: null });
+      }
+      get().showToast(`已为 #${issueIid} 录入工时 ${duration}`, "success");
+      return updated;
+    } catch (err) {
+      get().showToast(`录入工时失败：${formatError(err)}`, "error");
+      return null;
+    }
+  },
+
+  markTodoDone: async (accountId, todoId) => {
+    try {
+      await api.markTodoDone(accountId, todoId);
+      set((state) => {
+        const nextTodos = (state.overview?.todos ?? []).filter(
+          (t) => t.id !== todoId
+        );
+        const nextSnapshots: Record<string, ProjectSnapshot> = {};
+        for (const [pid, snap] of Object.entries(state.snapshots)) {
+          nextSnapshots[pid] = {
+            ...snap,
+            issues: snap.issues.map((issue) =>
+              issue.todoId === todoId
+                ? { ...issue, todoId: null, hasMentionForMe: false }
+                : issue
+            ),
+            mergeRequests: snap.mergeRequests.map((mr) =>
+              mr.todoId === todoId
+                ? { ...mr, todoId: null, hasMentionForMe: false }
+                : mr
+            ),
+          };
+        }
+        const nextSelected =
+          state.selectedItem?.todoId === todoId
+            ? { ...state.selectedItem, todoId: null }
+            : state.selectedItem;
+        return {
+          overview: state.overview
+            ? { ...state.overview, todos: nextTodos }
+            : state.overview,
+          snapshots: nextSnapshots,
+          selectedItem: nextSelected,
+        };
+      });
+      const remaining = get().overview?.todos.length ?? 0;
+      void api.updateTrayBadge(remaining).catch(() => {});
+      get().showToast("已消除 @我 待办", "success");
+    } catch (err) {
+      get().showToast(`标记已读失败：${formatError(err)}`, "error");
+    }
+  },
+
+  updateIssueInSnapshot: (projectId, issue) => {
+    set((state) => {
+      const snap = state.snapshots[projectId];
+      if (!snap) return state;
+      return {
+        snapshots: {
+          ...state.snapshots,
+          [projectId]: {
+            ...snap,
+            issues: snap.issues.map((i) => (i.iid === issue.iid ? issue : i)),
+          },
+        },
+      };
+    });
+  },
+
+  updateLinkedThread: (projectId, issueIid, linked) => {
+    set((state) => {
+      const snap = state.snapshots[projectId];
+      if (!snap) return state;
+      return {
+        snapshots: {
+          ...state.snapshots,
+          [projectId]: {
+            ...snap,
+            issues: snap.issues.map((i) =>
+              i.iid === issueIid ? { ...i, linkedThread: linked } : i
+            ),
+          },
+        },
+      };
+    });
+  },
+
+  incrementNoteCount: (kind, projectId, iid) => {
+    set((state) => {
+      const snap = state.snapshots[projectId];
+      if (!snap) return state;
+      if (kind === "issue") {
+        return {
+          snapshots: {
+            ...state.snapshots,
+            [projectId]: {
+              ...snap,
+              issues: snap.issues.map((i) =>
+                i.iid === iid
+                  ? { ...i, userNotesCount: i.userNotesCount + 1 }
+                  : i
+              ),
+            },
+          },
+        };
+      }
+      return {
+        snapshots: {
+          ...state.snapshots,
+          [projectId]: {
+            ...snap,
+            mergeRequests: snap.mergeRequests.map((m) =>
+              m.iid === iid ? { ...m, userNotesCount: m.userNotesCount + 1 } : m
+            ),
+          },
+        },
+      };
+    });
+  },
+
+  openDetail: (item) => {
+    set({ selectedItem: item, showMentionsPopover: false });
+    if (!get().snapshots[item.projectId]) {
+      void get().syncProject(item.projectId, true);
+    }
+  },
+  closeDetail: () => set({ selectedItem: null }),
+  openLaunchModal: (launchTarget) => set({ launchTarget }),
+  closeLaunchModal: () => set({ launchTarget: null }),
+  setShowMissingTime: (showMissingTime) => set({ showMissingTime }),
+  setShowWeeklyReport: (showWeeklyReport) => set({ showWeeklyReport }),
+  setShowSettings: (showSettings) => set({ showSettings }),
+  setShowMentionsPopover: (showMentionsPopover) => set({ showMentionsPopover }),
+  dismissMissingTimeBubble: () => set({ missingTimeBubble: null }),
+
+  showToast: (message, tone = "info") => {
+    const id = ++toastSeq;
+    set({ toast: { id, tone, message } });
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => {
+      if (get().toast?.id === id) {
+        set({ toast: null });
+      }
+    }, 3400);
+  },
+  clearToast: () => set({ toast: null }),
+
+  togglePinned: async () => {
+    const next = !get().pinned;
+    try {
+      const actual = await api.setWindowPinned(next);
+      set({ pinned: actual });
+    } catch (err) {
+      get().showToast(`切换钉住模式失败：${formatError(err)}`, "error");
+    }
+  },
+
+  saveSettings: async (next, resync = false) => {
+    try {
+      const saved = await api.saveSettings(next);
+      set({ settings: saved });
+      if (resync) {
+        set({ lastSyncedAt: {} });
+        await get().syncActive(true);
+      }
+      return saved;
+    } catch (err) {
+      get().showToast(`保存配置失败：${formatError(err)}`, "error");
+      return null;
+    }
+  },
+
+  enableDemoMode: async () => {
+    const current = get().settings;
+    if (!current) return;
+    const saved = await get().saveSettings(
+      { ...current, demoMode: true },
+      true
+    );
+    if (saved) {
+      const fresh = await api.getSettings();
+      set({
+        settings: fresh,
+        activeView: "overview",
+        activeProjectId: null,
+        activeTab: "overview",
+        lastSyncedAt: {},
+      });
+      await get().syncActive(true);
+      get().showToast("已开启演示模式", "success");
+    }
+  },
+
+  reloadSettingsOnly: async () => {
+    try {
+      const settings = await api.getSettings();
+      set({ settings });
+      return settings;
+    } catch {
+      return null;
+    }
+  },
+
+  closeTopOverlayOrHide: () => {
+    const state = get();
+    if (state.showMentionsPopover) {
+      set({ showMentionsPopover: false });
+      return;
+    }
+    if (state.launchTarget) {
+      set({ launchTarget: null });
+      return;
+    }
+    if (state.showMissingTime) {
+      set({ showMissingTime: false });
+      return;
+    }
+    if (state.showWeeklyReport) {
+      set({ showWeeklyReport: false });
+      return;
+    }
+    if (state.showSettings) {
+      set({ showSettings: false });
+      return;
+    }
+    if (state.selectedItem) {
+      set({ selectedItem: null });
+      return;
+    }
+    if (!state.pinned) {
+      void api.hideMainWindow().catch(() => {});
+    }
+  },
+}));

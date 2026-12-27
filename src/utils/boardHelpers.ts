@@ -1,0 +1,617 @@
+import type {
+  BoardInfo,
+  BoardList,
+  IssueItem,
+  LabelInfo,
+  MergeRequestItem,
+  ProjectConfig,
+} from "../types/collie";
+
+export interface ClassifiedIssueCard {
+  issue: IssueItem;
+  listId: string;
+  remainingLabels: LabelInfo[];
+}
+
+export interface ClassifiedBoardColumn {
+  list: BoardList;
+  cards: ClassifiedIssueCard[];
+}
+
+export interface MilestoneProgressSegment {
+  listId: string;
+  title: string;
+  color: string;
+  count: number;
+  percentage: number;
+}
+
+export interface MilestoneProgressSummary {
+  total: number;
+  completed: number;
+  percentage: number;
+  segments: MilestoneProgressSegment[];
+}
+
+export interface DateRange {
+  startDate: string;
+  endDate: string;
+}
+
+export type WeeklyPreset = "last_7_days" | "this_week" | "last_week" | "last_14_days";
+
+const ACTIVE_OR_DONE_KEYWORDS = [
+  "进行中",
+  "开发中",
+  "处理中",
+  "验收中",
+  "待验收",
+  "测试中",
+  "已完成",
+  "完成",
+  "doing",
+  "in progress",
+  "in-progress",
+  "wip",
+  "review",
+  "testing",
+  "qa",
+  "verify",
+  "done",
+  "completed",
+];
+
+const PLANNING_KEYWORDS = [
+  "排期中",
+  "待排期",
+  "待办",
+  "待开始",
+  "计划中",
+  "未开始",
+  "todo",
+  "to do",
+  "backlog",
+  "planned",
+  "open",
+];
+
+const DONE_KEYWORDS = [
+  "已完成",
+  "完成",
+  "已关闭",
+  "done",
+  "completed",
+  "closed",
+  "resolved",
+];
+
+const TIME_REMINDER_KEYWORDS = [
+  "验收中",
+  "待验收",
+  "测试中",
+  "已完成",
+  "完成",
+  "done",
+  "completed",
+  "review",
+  "verify",
+  "qa",
+  "closed",
+];
+
+const BUG_KEYWORDS = ["bug", "fix", "bugfix", "defect", "hotfix", "缺陷", "故障"];
+
+const DEFAULT_LIST_COLORS: Record<BoardList["listType"], string> = {
+  backlog: "#94a3b8",
+  label: "#3b82f6",
+  milestone: "#0ea5e9",
+  assignee: "#6366f1",
+  closed: "#10b981",
+};
+
+function normalizeToken(value: string): string {
+  const lower = value.trim().toLowerCase();
+  const scopedIdx = lower.lastIndexOf("::");
+  return scopedIdx >= 0 ? lower.slice(scopedIdx + 2).trim() : lower;
+}
+
+function matchesAnyKeyword(value: string, keywords: string[]): boolean {
+  const raw = value.trim().toLowerCase();
+  const scoped = normalizeToken(value);
+  return keywords.some((kw) => raw === kw || scoped === kw || raw.includes(kw));
+}
+
+export function getVisibleBoardLists(board: BoardInfo): BoardList[] {
+  const visible = board.lists.filter((list) => {
+    if (list.listType === "backlog" && board.hideBacklogList) return false;
+    if (list.listType === "closed" && board.hideClosedList) return false;
+    return true;
+  });
+
+  return [...visible].sort((a, b) => {
+    if (a.listType === "backlog" && b.listType !== "backlog") return -1;
+    if (b.listType === "backlog" && a.listType !== "backlog") return 1;
+    if (a.listType === "closed" && b.listType !== "closed") return 1;
+    if (b.listType === "closed" && a.listType !== "closed") return -1;
+    return a.position - b.position;
+  });
+}
+
+function issueMatchesDynamicList(issue: IssueItem, list: BoardList): boolean {
+  switch (list.listType) {
+    case "label":
+      return Boolean(
+        list.labelName && issue.labels.some((l) => l.name === list.labelName)
+      );
+    case "milestone":
+      return (
+        list.milestoneId != null && issue.milestone?.id === list.milestoneId
+      );
+    case "assignee":
+      return (
+        list.assigneeId != null &&
+        issue.assignees.some((a) => a.id === list.assigneeId)
+      );
+    case "backlog":
+    case "closed":
+      return false;
+  }
+}
+
+export function filterCardLabelsForList(
+  labels: LabelInfo[],
+  list: BoardList
+): LabelInfo[] {
+  if (list.listType !== "label" || !list.labelName) {
+    return labels;
+  }
+  return labels.filter((l) => l.name !== list.labelName);
+}
+
+export function classifyIssuesIntoLists(
+  board: BoardInfo,
+  issues: IssueItem[]
+): ClassifiedBoardColumn[] {
+  const orderedLists = getVisibleBoardLists(board);
+  const buckets = new Map<string, ClassifiedIssueCard[]>();
+  for (const list of orderedLists) {
+    buckets.set(list.id, []);
+  }
+
+  const backlogList = orderedLists.find((l) => l.listType === "backlog");
+  const closedList = orderedLists.find((l) => l.listType === "closed");
+  const dynamicLists = orderedLists.filter(
+    (l) => l.listType !== "backlog" && l.listType !== "closed"
+  );
+
+  for (const issue of issues) {
+    if (issue.state === "closed") {
+      if (closedList) {
+        buckets.get(closedList.id)?.push({
+          issue,
+          listId: closedList.id,
+          remainingLabels: issue.labels,
+        });
+      }
+      continue;
+    }
+
+    let matchedAny = false;
+    for (const list of dynamicLists) {
+      if (issueMatchesDynamicList(issue, list)) {
+        matchedAny = true;
+        buckets.get(list.id)?.push({
+          issue,
+          listId: list.id,
+          remainingLabels: filterCardLabelsForList(issue.labels, list),
+        });
+      }
+    }
+
+    if (!matchedAny && backlogList) {
+      buckets.get(backlogList.id)?.push({
+        issue,
+        listId: backlogList.id,
+        remainingLabels: issue.labels,
+      });
+    }
+  }
+
+  return orderedLists.map((list) => ({
+    list,
+    cards: buckets.get(list.id) ?? [],
+  }));
+}
+
+export function findPrimaryListForIssue(
+  board: BoardInfo,
+  issue: IssueItem
+): BoardList | null {
+  const orderedLists = getVisibleBoardLists(board);
+  if (issue.state === "closed") {
+    return orderedLists.find((l) => l.listType === "closed") ?? null;
+  }
+  for (const list of orderedLists) {
+    if (
+      list.listType !== "backlog" &&
+      list.listType !== "closed" &&
+      issueMatchesDynamicList(issue, list)
+    ) {
+      return list;
+    }
+  }
+  return orderedLists.find((l) => l.listType === "backlog") ?? null;
+}
+
+export function isListCompleted(list: BoardList): boolean {
+  if (list.listType === "closed") return true;
+  if (list.labelName && matchesAnyKeyword(list.labelName, DONE_KEYWORDS)) {
+    return true;
+  }
+  return matchesAnyKeyword(list.title, DONE_KEYWORDS);
+}
+
+export function isTimeReminderTargetList(list: BoardList): boolean {
+  if (list.listType === "closed") return true;
+  if (
+    list.labelName &&
+    matchesAnyKeyword(list.labelName, TIME_REMINDER_KEYWORDS)
+  ) {
+    return true;
+  }
+  return matchesAnyKeyword(list.title, TIME_REMINDER_KEYWORDS);
+}
+
+export function findInProgressList(board: BoardInfo): BoardList | null {
+  const lists = getVisibleBoardLists(board);
+  return (
+    lists.find(
+      (l) =>
+        l.listType === "label" &&
+        matchesAnyKeyword(l.labelName ?? l.title, [
+          "进行中",
+          "开发中",
+          "doing",
+          "in progress",
+          "in-progress",
+          "wip",
+        ])
+    ) ?? null
+  );
+}
+
+export function computeMilestoneProgress(
+  board: BoardInfo,
+  issues: IssueItem[],
+  milestoneId: number | null
+): MilestoneProgressSummary {
+  const scoped =
+    milestoneId === null
+      ? issues
+      : issues.filter((issue) => issue.milestone?.id === milestoneId);
+
+  const orderedLists = getVisibleBoardLists(board);
+  const counts = new Map<string, number>();
+  for (const list of orderedLists) {
+    counts.set(list.id, 0);
+  }
+
+  let completed = 0;
+  for (const issue of scoped) {
+    const primaryList = findPrimaryListForIssue(board, issue);
+    if (primaryList) {
+      counts.set(primaryList.id, (counts.get(primaryList.id) ?? 0) + 1);
+      if (issue.state === "closed" || isListCompleted(primaryList)) {
+        completed += 1;
+      }
+    } else if (issue.state === "closed") {
+      completed += 1;
+    }
+  }
+
+  const total = scoped.length;
+  const percentage = total === 0 ? 0 : Math.round((completed / total) * 100);
+
+  const segments: MilestoneProgressSegment[] = orderedLists
+    .map((list) => {
+      const count = counts.get(list.id) ?? 0;
+      return {
+        listId: list.id,
+        title: list.title,
+        color: list.color || DEFAULT_LIST_COLORS[list.listType],
+        count,
+        percentage: total === 0 ? 0 : (count / total) * 100,
+      };
+    })
+    .filter((segment) => segment.count > 0);
+
+  return {
+    total,
+    completed,
+    percentage,
+    segments,
+  };
+}
+
+export function isMissingActualTime(issue: IssueItem): boolean {
+  if (issue.timeStats.totalTimeSpent > 0) {
+    return false;
+  }
+  if (issue.state === "closed") {
+    return true;
+  }
+  if (issue.linkedThread) {
+    return true;
+  }
+
+  const hasActiveOrDoneLabel = issue.labels.some((l) =>
+    matchesAnyKeyword(l.name, ACTIVE_OR_DONE_KEYWORDS)
+  );
+  if (hasActiveOrDoneLabel) {
+    return true;
+  }
+
+  const hasPlanningLabel = issue.labels.some((l) =>
+    matchesAnyKeyword(l.name, PLANNING_KEYWORDS)
+  );
+  if (hasPlanningLabel) {
+    return false;
+  }
+
+  return false;
+}
+
+export function formatLocalDate(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+export function computeDefaultWeeklyRange(
+  mode: "lookback_days" | "this_week",
+  lookbackDays: number,
+  now: Date = new Date()
+): DateRange {
+  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (mode === "this_week") {
+    const dayOfWeek = end.getDay();
+    const daysSinceMonday = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
+    const start = new Date(end);
+    start.setDate(end.getDate() - daysSinceMonday);
+    return {
+      startDate: formatLocalDate(start),
+      endDate: formatLocalDate(end),
+    };
+  }
+
+  const safeDays = Math.max(1, Math.floor(lookbackDays || 7));
+  const start = new Date(end);
+  start.setDate(end.getDate() - (safeDays - 1));
+  return {
+    startDate: formatLocalDate(start),
+    endDate: formatLocalDate(end),
+  };
+}
+
+export function computeWeeklyPresetRange(
+  preset: WeeklyPreset,
+  now: Date = new Date()
+): DateRange {
+  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  switch (preset) {
+    case "last_7_days":
+      return computeDefaultWeeklyRange("lookback_days", 7, end);
+    case "last_14_days":
+      return computeDefaultWeeklyRange("lookback_days", 14, end);
+    case "this_week":
+      return computeDefaultWeeklyRange("this_week", 7, end);
+    case "last_week": {
+      const dayOfWeek = end.getDay();
+      const daysSinceMonday = dayOfWeek === 0 ? 6 : dayOfWeek - 1;
+      const lastMonday = new Date(end);
+      lastMonday.setDate(end.getDate() - daysSinceMonday - 7);
+      const lastSunday = new Date(lastMonday);
+      lastSunday.setDate(lastMonday.getDate() + 6);
+      return {
+        startDate: formatLocalDate(lastMonday),
+        endDate: formatLocalDate(lastSunday),
+      };
+    }
+  }
+}
+
+export function renderBranchName(
+  template: string,
+  bugTemplate: string,
+  issue: IssueItem
+): string {
+  const isBug = issue.labels.some((l) =>
+    matchesAnyKeyword(l.name, BUG_KEYWORDS)
+  );
+  const chosenTemplate =
+    (isBug ? bugTemplate.trim() : template.trim()) ||
+    template.trim() ||
+    "feat/issue-{iid}";
+  return chosenTemplate
+    .replaceAll("{iid}", String(issue.iid))
+    .replaceAll("{id}", String(issue.id));
+}
+
+export function getContrastingTextColor(
+  hexColor: string,
+  explicitTextColor?: string | null
+): string {
+  if (explicitTextColor && /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(explicitTextColor)) {
+    return explicitTextColor;
+  }
+  const clean = hexColor.replace("#", "").trim();
+  if (!/^[0-9a-fA-F]{3}$|^[0-9a-fA-F]{6}$/.test(clean)) {
+    return "#ffffff";
+  }
+  const full =
+    clean.length === 3
+      ? clean
+          .split("")
+          .map((c) => c + c)
+          .join("")
+      : clean;
+  const r = parseInt(full.slice(0, 2), 16);
+  const g = parseInt(full.slice(2, 4), 16);
+  const b = parseInt(full.slice(4, 6), 16);
+  const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return luminance > 0.62 ? "#0f172a" : "#ffffff";
+}
+
+export function formatDurationSeconds(seconds: number): string {
+  if (!seconds || seconds <= 0) return "0m";
+  const totalMinutes = Math.round(seconds / 60);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours > 0 && minutes > 0) return `${hours}h ${minutes}m`;
+  if (hours > 0) return `${hours}h`;
+  return `${minutes}m`;
+}
+
+export function formatRelativeTime(iso: string, now: Date = new Date()): string {
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return iso;
+  const diffSec = Math.max(0, Math.floor((now.getTime() - ts) / 1000));
+  if (diffSec < 60) return "刚刚";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin} 分钟前`;
+  const diffHour = Math.floor(diffMin / 60);
+  if (diffHour < 24) return `${diffHour} 小时前`;
+  const diffDay = Math.floor(diffHour / 24);
+  if (diffDay < 7) return `${diffDay} 天前`;
+  const d = new Date(ts);
+  return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+export function isIssueAssignedToUser(
+  issue: IssueItem,
+  userId?: number | null,
+  username?: string | null
+): boolean {
+  if (userId == null && !username) return true;
+  return issue.assignees.some(
+    (a) =>
+      (userId != null && a.id === userId) ||
+      (Boolean(username) && a.username === username)
+  );
+}
+
+export function isMrRelevantToUser(
+  mr: MergeRequestItem,
+  userId?: number | null,
+  username?: string | null
+): boolean {
+  if (userId == null && !username) return true;
+  const matches = (u?: { id: number; username: string } | null) =>
+    Boolean(
+      u &&
+        ((userId != null && u.id === userId) ||
+          (Boolean(username) && u.username === username))
+    );
+  return (
+    matches(mr.author) ||
+    mr.assignees.some(matches) ||
+    mr.reviewers.some(matches)
+  );
+}
+
+export function getEffectiveMrReviewLabels(
+  mr: MergeRequestItem,
+  project?: ProjectConfig | null
+): LabelInfo[] {
+  if (mr.reviewLabels.length > 0) {
+    return mr.reviewLabels;
+  }
+  if (!project) return [];
+  const prefix = project.reviewLabelPrefix.trim();
+  const configured = new Set(project.reviewLabels);
+  return mr.labels.filter(
+    (l) =>
+      (prefix.length > 0 && l.name.startsWith(prefix)) ||
+      configured.has(l.name)
+  );
+}
+
+export function applyOptimisticMove(
+  issue: IssueItem,
+  board: BoardInfo,
+  fromListId: string,
+  toListId: string
+): IssueItem {
+  const fromList = board.lists.find((l) => l.id === fromListId);
+  const toList = board.lists.find((l) => l.id === toListId);
+  if (!toList) return issue;
+
+  const boardLabelNames = new Set(
+    board.lists
+      .filter((l) => l.listType === "label" && l.labelName)
+      .map((l) => l.labelName as string)
+  );
+
+  let nextState = issue.state;
+  let nextLabels = [...issue.labels];
+  let nextMilestone = issue.milestone ?? null;
+  let nextAssignees = [...issue.assignees];
+
+  if (toList.listType === "closed") {
+    nextState = "closed";
+  } else {
+    if (fromList?.listType === "closed" || issue.state === "closed") {
+      nextState = "opened";
+    }
+    if (toList.listType === "backlog") {
+      nextLabels = nextLabels.filter((l) => !boardLabelNames.has(l.name));
+    } else if (toList.listType === "label" && toList.labelName) {
+      if (fromList?.listType === "label" && fromList.labelName) {
+        nextLabels = nextLabels.filter((l) => l.name !== fromList.labelName);
+      }
+      const scopedPrefix = toList.labelName.includes("::")
+        ? toList.labelName.slice(0, toList.labelName.indexOf("::") + 2)
+        : null;
+      if (scopedPrefix) {
+        nextLabels = nextLabels.filter((l) => !l.name.startsWith(scopedPrefix));
+      }
+      if (!nextLabels.some((l) => l.name === toList.labelName)) {
+        nextLabels.push({
+          name: toList.labelName,
+          color: toList.color || "#3b82f6",
+          textColor: null,
+        });
+      }
+    } else if (toList.listType === "milestone" && toList.milestoneId != null) {
+      nextMilestone = {
+        id: toList.milestoneId,
+        iid: toList.milestoneId,
+        title: toList.title,
+        state: "active",
+      };
+    } else if (toList.listType === "assignee" && toList.assigneeId != null) {
+      if (fromList?.listType === "assignee" && fromList.assigneeId != null) {
+        nextAssignees = nextAssignees.filter(
+          (a) => a.id !== fromList.assigneeId
+        );
+      }
+      if (!nextAssignees.some((a) => a.id === toList.assigneeId)) {
+        nextAssignees.push({
+          id: toList.assigneeId,
+          name: toList.title,
+          username: toList.title,
+        });
+      }
+    }
+  }
+
+  return {
+    ...issue,
+    state: nextState,
+    labels: nextLabels,
+    milestone: nextMilestone,
+    assignees: nextAssignees,
+    updatedAt: new Date().toISOString(),
+  };
+}

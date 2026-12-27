@@ -1,0 +1,199 @@
+import { useEffect, useMemo } from "react";
+import { AlertCircle, CheckCircle2, Info, Loader2, X } from "lucide-react";
+import { DetailDrawer } from "./components/DetailDrawer";
+import { IssueBoard } from "./components/IssueBoard";
+import { LaunchModal } from "./components/LaunchModal";
+import { MilestoneBar } from "./components/MilestoneBar";
+import { MissingTimeModal } from "./components/MissingTimeModal";
+import { MissingTimeToast } from "./components/MissingTimeToast";
+import { MrList } from "./components/MrList";
+import { OverviewPage } from "./components/OverviewPage";
+import { SettingsModal } from "./components/SettingsModal";
+import { TopBar } from "./components/TopBar";
+import { WeeklyReportModal } from "./components/WeeklyReportModal";
+import { useCollieStore } from "./stores/useCollieStore";
+
+export function App() {
+  const settings = useCollieStore((s) => s.settings);
+  const initialized = useCollieStore((s) => s.initialized);
+  const activeView = useCollieStore((s) => s.activeView);
+  const activeProjectId = useCollieStore((s) => s.activeProjectId);
+  const activeTab = useCollieStore((s) => s.activeTab);
+  const activeBoardIds = useCollieStore((s) => s.activeBoardIds);
+  const snapshots = useCollieStore((s) => s.snapshots);
+  const toast = useCollieStore((s) => s.toast);
+
+  const bootstrap = useCollieStore((s) => s.bootstrap);
+  const syncActive = useCollieStore((s) => s.syncActive);
+  const handleWindowVisible = useCollieStore((s) => s.handleWindowVisible);
+  const closeTopOverlayOrHide = useCollieStore((s) => s.closeTopOverlayOrHide);
+  const clearToast = useCollieStore((s) => s.clearToast);
+
+  useEffect(() => {
+    void bootstrap();
+  }, [bootstrap]);
+
+  // Apply system | light | dark theme class
+  useEffect(() => {
+    const theme = settings?.theme ?? "system";
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+
+    const apply = () => {
+      const isDark =
+        theme === "dark" || (theme === "system" && mq.matches);
+      document.documentElement.classList.toggle("dark", isDark);
+    };
+
+    apply();
+    if (theme === "system") {
+      mq.addEventListener("change", apply);
+      return () => mq.removeEventListener("change", apply);
+    }
+  }, [settings?.theme]);
+
+  // Keyboard shortcuts: Cmd+R sync, Escape cascade
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "r") {
+        e.preventDefault();
+        void syncActive(true);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeTopOverlayOrHide();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [syncActive, closeTopOverlayOrHide]);
+
+  // Focus & visibility-driven silent sync (zero polling timers)
+  useEffect(() => {
+    const onFocus = () => handleWindowVisible();
+    const onVisibility = () => {
+      if (!document.hidden) handleWindowVisible();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [handleWindowVisible]);
+
+  const activeProject = useMemo(
+    () =>
+      activeProjectId
+        ? settings?.projects.find((p) => p.id === activeProjectId) ?? null
+        : null,
+    [settings, activeProjectId]
+  );
+
+  const activeSnapshot = activeProjectId ? snapshots[activeProjectId] ?? null : null;
+
+  const activeBoard = useMemo(() => {
+    if (!activeSnapshot || !activeProjectId) return null;
+    const chosenId =
+      activeBoardIds[activeProjectId] ?? activeSnapshot.activeBoardId;
+    return (
+      activeSnapshot.boards.find((b) => b.id === chosenId) ??
+      activeSnapshot.boards[0] ??
+      null
+    );
+  }, [activeSnapshot, activeProjectId, activeBoardIds]);
+
+  return (
+    <div className="collie-shell h-full w-full flex flex-col overflow-hidden relative">
+      <TopBar />
+
+      <div className="flex-1 min-h-0 flex overflow-hidden">
+        <main className="flex-1 min-w-0 flex flex-col overflow-hidden">
+          {!initialized ? (
+            <div className="flex-1 flex items-center justify-center gap-2 text-xs" style={{ color: "var(--collie-text-muted)" }}>
+              <Loader2 className="w-4 h-4 animate-spin" />
+              正在加载 Collie...
+            </div>
+          ) : activeView === "overview" || !activeProject ? (
+            <OverviewPage />
+          ) : !activeSnapshot ? (
+            <div className="flex-1 flex items-center justify-center gap-2 text-xs" style={{ color: "var(--collie-text-muted)" }}>
+              <Loader2 className="w-4 h-4 animate-spin" />
+              正在同步「{activeProject.name}」...
+            </div>
+          ) : (
+            <>
+              {activeTab === "board" && (
+                <MilestoneBar
+                  project={activeProject}
+                  snapshot={activeSnapshot}
+                  board={activeBoard}
+                />
+              )}
+              <div className="flex-1 min-h-0 overflow-hidden">
+                {activeTab === "mrs" ? (
+                  <MrList project={activeProject} snapshot={activeSnapshot} />
+                ) : activeBoard ? (
+                  <IssueBoard
+                    project={activeProject}
+                    snapshot={activeSnapshot}
+                    board={activeBoard}
+                  />
+                ) : (
+                  <div
+                    className="h-full flex items-center justify-center text-xs"
+                    style={{ color: "var(--collie-text-muted)" }}
+                  >
+                    该项目在远端暂无可用 Issue 看板
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </main>
+
+        <DetailDrawer />
+      </div>
+
+      {/* Modals & Floating Notifications */}
+      <LaunchModal />
+      <MissingTimeModal />
+      <WeeklyReportModal />
+      <SettingsModal />
+      <MissingTimeToast />
+
+      {toast && (
+        <div
+          className="fixed left-1/2 -translate-x-1/2 bottom-4 z-[60] glass-popover rounded-xl px-3.5 py-2 flex items-center gap-2 text-xs max-w-md"
+          role="status"
+        >
+          {toast.tone === "success" ? (
+            <CheckCircle2
+              className="w-4 h-4 shrink-0"
+              style={{ color: "var(--collie-success)" }}
+            />
+          ) : toast.tone === "error" ? (
+            <AlertCircle
+              className="w-4 h-4 shrink-0"
+              style={{ color: "var(--collie-danger)" }}
+            />
+          ) : (
+            <Info
+              className="w-4 h-4 shrink-0"
+              style={{ color: "var(--collie-accent)" }}
+            />
+          )}
+          <span className="truncate">{toast.message}</span>
+          <button
+            type="button"
+            onClick={clearToast}
+            className="opacity-65 hover:opacity-100 ml-1 shrink-0"
+            aria-label="关闭提示"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
