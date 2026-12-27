@@ -80,6 +80,7 @@ export function LaunchModal() {
   const [gitStatus, setGitStatus] = useState<GitRepoStatus | null>(null);
   const [inspectingGit, setInspectingGit] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [launchError, setLaunchError] = useState<string | null>(null);
 
   const branchBoxRef = useRef<HTMLDivElement>(null);
 
@@ -106,6 +107,7 @@ export function LaunchModal() {
     setAutoMoveInProgress(
       Boolean(inProgressList && currentList?.id !== inProgressList.id)
     );
+    setLaunchError(null);
 
     if (project.localRepoPath) {
       setInspectingGit(true);
@@ -153,6 +155,7 @@ export function LaunchModal() {
   const handleLaunch = async () => {
     if (submitting || missingRepoPath || !newBranch.trim()) return;
     setSubmitting(true);
+    setLaunchError(null);
     try {
       const fromListId =
         launchTarget.fromListId ?? currentList?.id ?? null;
@@ -201,10 +204,9 @@ export function LaunchModal() {
       showToast(`${result.message}${clipHint}`, "success");
       closeLaunchModal();
     } catch (err) {
-      showToast(
-        `启动失败：${err instanceof Error ? err.message : String(err)}`,
-        "error"
-      );
+      const msg = err instanceof Error ? err.message : String(err);
+      setLaunchError(msg);
+      showToast(`启动失败：${msg}`, "error");
     } finally {
       setSubmitting(false);
     }
@@ -564,6 +566,18 @@ export function LaunchModal() {
               />
               <span>启动后移到「{inProgressList.title}」</span>
             </label>
+          )}
+          {launchError && (
+            <div
+              className="rounded-xl p-3 flex items-start gap-2.5 text-[12.5px] leading-[1.55] break-all"
+              style={{
+                background: "var(--collie-danger-soft)",
+                color: "var(--collie-danger)",
+              }}
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.6} />
+              <span>启动失败：{launchError}</span>
+            </div>
           )}
         </div>
 

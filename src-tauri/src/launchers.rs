@@ -228,8 +228,24 @@ fn shell_single_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
+fn enriched_path_env() -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(home) = dirs::home_dir() {
+        parts.push(home.join(".local/bin").to_string_lossy().to_string());
+    }
+    parts.push("/opt/homebrew/bin".to_string());
+    parts.push("/usr/local/bin".to_string());
+    if let Ok(existing) = std::env::var("PATH") {
+        if !existing.is_empty() {
+            parts.push(existing);
+        }
+    }
+    parts.join(":")
+}
+
 fn run_command_with_stdin(bin: &str, args: &[String], stdin_text: &str) -> Result<String> {
     let mut child = Command::new(bin)
+        .env("PATH", enriched_path_env())
         .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -254,6 +270,7 @@ fn run_command_with_stdin(bin: &str, args: &[String], stdin_text: &str) -> Resul
 
 pub fn ensure_t3_project(t3_bin: &str, repo_path: &str) {
     let _ = Command::new(t3_bin)
+        .env("PATH", enriched_path_env())
         .args(["project", "add", repo_path])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -494,6 +511,7 @@ pub fn parse_t3_thread_show(stdout: &str) -> Result<T3ThreadState> {
 
 pub fn show_t3_thread(t3_bin: &str, thread_id: &str) -> Result<T3ThreadState> {
     let output = Command::new(t3_bin)
+        .env("PATH", enriched_path_env())
         .args(["thread", "show", "--messages", "5", "--json", thread_id])
         .output()
         .with_context(|| format!("调用 {t3_bin} thread show 失败"))?;
@@ -520,6 +538,7 @@ pub fn send_t3_followup(t3_bin: &str, thread_id: &str, message: &str) -> Result<
 
 pub fn open_in_t3_code(t3_bin: &str, repo_path: &str) -> Result<()> {
     let output = Command::new(t3_bin)
+        .env("PATH", enriched_path_env())
         .args(["app", repo_path])
         .output()
         .with_context(|| format!("调用 {t3_bin} app 失败"))?;
@@ -583,15 +602,22 @@ pub fn execute_launch(
         bail!("配置的本地仓库路径不存在: {repo_path}");
     }
 
-    if req.fetch_first {
-        git::fetch_origin(repo_path)?;
-    }
-
     let base_branch = if req.base_branch.trim().is_empty() {
         project.default_base_branch.as_str()
     } else {
         req.base_branch.trim()
     };
+
+    let mut fetch_fallback_note = String::new();
+    if req.fetch_first {
+        if let Err(err) = git::fetch_origin(repo_path) {
+            if git::ref_exists(Path::new(repo_path), base_branch) {
+                fetch_fallback_note = "（远端拉取暂不可用，已基于本地最新分支切出）".to_string();
+            } else {
+                return Err(err);
+            }
+        }
+    }
     let new_branch = if req.new_branch.trim().is_empty() {
         git::render_branch_name(
             &project.branch_template,
@@ -658,7 +684,7 @@ pub fn execute_launch(
 
             Ok(LaunchOutcome {
                 linked_thread: linked,
-                message: format!("已在 T3 Code 中启动会话（分支 {new_branch}）"),
+                message: format!("已在 T3 Code 中启动会话（分支 {new_branch}）{fetch_fallback_note}"),
                 copied_to_clipboard: false,
                 activity_timestamps: vec![now_ts],
             })

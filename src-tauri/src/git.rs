@@ -1,9 +1,12 @@
 use crate::models::{GitBranchInfo, GitRepoStatus, LabelInfo, WorkspaceMode};
+use crate::providers::gitlab::is_private_or_local_url;
 use crate::secrets::collie_home_dir;
 use anyhow::{anyhow, bail, Context, Result};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::thread;
+use std::time::Duration;
 
 #[derive(Debug, Clone)]
 pub struct PreparedWorkspace {
@@ -98,13 +101,63 @@ pub fn inspect_git_repo(repo_path: &str) -> Result<GitRepoStatus> {
     })
 }
 
+pub fn ref_exists(repo_path: &Path, git_ref: &str) -> bool {
+    let trimmed = git_ref.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    Command::new("git")
+        .current_dir(repo_path)
+        .args(["rev-parse", "--verify", "--quiet", trimmed])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
 pub fn fetch_origin(repo_path: &str) -> Result<()> {
     let path = Path::new(repo_path);
     if !path.exists() {
         bail!("本地仓库路径不存在: {repo_path}");
     }
-    run_git(path, &["fetch", "origin", "--prune"])?;
-    Ok(())
+
+    let origin_url = run_git(path, &["remote", "get-url", "origin"]).unwrap_or_default();
+    let bypass_proxy = is_private_or_local_url(origin_url.trim());
+
+    let retry_delays_ms = [400_u64, 900_u64];
+    let mut attempt = 0_usize;
+    loop {
+        let mut cmd = Command::new("git");
+        cmd.current_dir(path);
+        if bypass_proxy {
+            for key in [
+                "HTTP_PROXY",
+                "HTTPS_PROXY",
+                "ALL_PROXY",
+                "http_proxy",
+                "https_proxy",
+                "all_proxy",
+            ] {
+                cmd.env_remove(key);
+            }
+            cmd.args(["-c", "http.proxy=", "-c", "https.proxy="]);
+        }
+        cmd.args(["fetch", "origin", "--prune"]);
+
+        let output = cmd.output().context("执行 git fetch origin --prune 失败")?;
+        if output.status.success() {
+            return Ok(());
+        }
+
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let msg = if !stderr.is_empty() { stderr } else { stdout };
+        if attempt < retry_delays_ms.len() {
+            thread::sleep(Duration::from_millis(retry_delays_ms[attempt]));
+            attempt += 1;
+            continue;
+        }
+        return Err(anyhow!("git fetch origin --prune 失败: {msg}"));
+    }
 }
 
 pub fn sanitize_branch_name(raw: &str) -> String {
