@@ -24,6 +24,7 @@ export function OverviewPage() {
 
   const selectProject = useCollieStore((s) => s.selectProject);
   const openDetail = useCollieStore((s) => s.openDetail);
+  const syncActive = useCollieStore((s) => s.syncActive);
   const openLaunchModal = useCollieStore((s) => s.openLaunchModal);
   const markTodoDone = useCollieStore((s) => s.markTodoDone);
   const setShowSettings = useCollieStore((s) => s.setShowSettings);
@@ -177,20 +178,33 @@ export function OverviewPage() {
             {offlineAccounts.map((acc) => (
               <div
                 key={acc.accountId}
-                className="rounded-xl px-4 py-3 flex items-center gap-2.5 text-[13.5px]"
+                className="rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-[13.5px]"
                 style={{
                   background: "var(--collie-warning-soft)",
                   color: "var(--collie-warning)",
                 }}
               >
-                <WifiOff className="w-4 h-4 shrink-0" strokeWidth={1.6} />
-                <span className="font-medium shrink-0">{acc.accountName}</span>
-                <span>暂不可用，当前显示上次缓存</span>
-                {acc.errorMessage && (
-                  <span className="truncate opacity-80">
-                    （{acc.errorMessage}）
-                  </span>
-                )}
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <WifiOff className="w-4 h-4 shrink-0" strokeWidth={1.6} />
+                  <span className="font-medium shrink-0">{acc.accountName}</span>
+                  <span className="shrink-0">暂不可用，当前显示上次缓存</span>
+                  {acc.errorMessage && (
+                    <span className="truncate opacity-80">
+                      （{acc.errorMessage}）
+                    </span>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void syncActive(true)}
+                  className="h-7 px-2.5 rounded-lg text-[12.5px] font-medium shrink-0 transition-opacity hover:opacity-80"
+                  style={{
+                    background: "var(--collie-glass-strong)",
+                    color: "var(--collie-text-primary)",
+                  }}
+                >
+                  重试
+                </button>
               </div>
             ))}
           </div>

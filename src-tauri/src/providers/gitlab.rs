@@ -45,7 +45,9 @@ pub fn build_http_client(
         .danger_accept_invalid_certs(insecure_tls)
         .user_agent("Collie/0.1.0");
     if bypass_proxy {
-        builder = builder.no_proxy();
+        // Bypass local HTTP proxies (e.g. Clash) so LAN/aTrust VPN routes directly,
+        // and avoid reusing idle sockets that zero-trust tunnels (aTrustXtunnel) reset.
+        builder = builder.no_proxy().pool_max_idle_per_host(0);
     }
     builder.build().context("创建 HTTP 客户端失败")
 }
@@ -570,12 +572,19 @@ async fn get_json<T: serde::de::DeserializeOwned>(
     let retry_delays_ms = [350_u64, 800_u64];
     let mut attempt = 0_usize;
     loop {
-        let resp = client
-            .get(url)
-            .header("PRIVATE-TOKEN", token)
-            .send()
-            .await
-            .with_context(|| format!("请求失败: {url}"))?;
+        let resp = match client.get(url).header("PRIVATE-TOKEN", token).send().await {
+            Ok(r) => r,
+            Err(err) => {
+                // Retry mid-flight tunnel resets/timeouts, but fail fast when host is unreachable on connect.
+                if !err.is_connect() && attempt < retry_delays_ms.len() {
+                    let delay = retry_delays_ms[attempt];
+                    attempt += 1;
+                    tokio::time::sleep(Duration::from_millis(delay)).await;
+                    continue;
+                }
+                return Err(err).with_context(|| format!("请求失败: {url}"));
+            }
+        };
         let status = resp.status();
         if matches!(status.as_u16(), 429 | 502 | 503 | 504) && attempt < retry_delays_ms.len() {
             let delay = retry_delays_ms[attempt];
@@ -584,10 +593,18 @@ async fn get_json<T: serde::de::DeserializeOwned>(
             continue;
         }
         let ok = check_response(resp).await?;
-        return ok
-            .json::<T>()
-            .await
-            .with_context(|| format!("解析 JSON 失败: {url}"));
+        match ok.json::<T>().await {
+            Ok(parsed) => return Ok(parsed),
+            Err(err) => {
+                if !err.is_decode() && attempt < retry_delays_ms.len() {
+                    let delay = retry_delays_ms[attempt];
+                    attempt += 1;
+                    tokio::time::sleep(Duration::from_millis(delay)).await;
+                    continue;
+                }
+                return Err(err).with_context(|| format!("解析 JSON 失败: {url}"));
+            }
+        }
     }
 }
 
@@ -864,13 +881,24 @@ pub async fn move_issue_column(
     let retry_delays_ms = [350_u64, 800_u64];
     let mut attempt = 0_usize;
     let raw: RawGitLabIssue = loop {
-        let resp = client
+        let resp = match client
             .put(&url)
             .header("PRIVATE-TOKEN", token)
             .json(&payload)
             .send()
             .await
-            .with_context(|| format!("更新 Issue #{} 失败", req.issue_iid))?;
+        {
+            Ok(r) => r,
+            Err(err) => {
+                if !err.is_connect() && attempt < retry_delays_ms.len() {
+                    let delay = retry_delays_ms[attempt];
+                    attempt += 1;
+                    tokio::time::sleep(Duration::from_millis(delay)).await;
+                    continue;
+                }
+                return Err(err).with_context(|| format!("更新 Issue #{} 失败", req.issue_iid));
+            }
+        };
         let status = resp.status();
         if matches!(status.as_u16(), 429 | 502 | 503 | 504) && attempt < retry_delays_ms.len() {
             let delay = retry_delays_ms[attempt];

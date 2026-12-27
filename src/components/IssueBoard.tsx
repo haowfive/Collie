@@ -54,6 +54,7 @@ export function IssueBoard({ project, snapshot, board }: IssueBoardProps) {
   const selectedItem = useCollieStore((s) => s.selectedItem);
 
   const moveIssue = useCollieStore((s) => s.moveIssue);
+  const syncProject = useCollieStore((s) => s.syncProject);
   const openDetail = useCollieStore((s) => s.openDetail);
   const openLaunchModal = useCollieStore((s) => s.openLaunchModal);
   const showToast = useCollieStore((s) => s.showToast);
@@ -170,17 +171,30 @@ export function IssueBoard({ project, snapshot, board }: IssueBoardProps) {
     >
       {snapshot.offline && (
         <div
-          className="mx-6 mt-4 rounded-xl px-4 py-2.5 flex items-center gap-2 text-[13px] shrink-0"
+          className="mx-6 mt-4 rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 text-[13px] shrink-0"
           style={{
             background: "var(--collie-warning-soft)",
             color: "var(--collie-warning)",
           }}
         >
-          <WifiOff className="w-4 h-4 shrink-0" strokeWidth={1.6} />
-          <span>
-            暂不可用，当前显示上次缓存，拖拽写回已暂停
-            {snapshot.errorMessage ? `（${snapshot.errorMessage}）` : ""}
-          </span>
+          <div className="flex items-center gap-2 min-w-0">
+            <WifiOff className="w-4 h-4 shrink-0" strokeWidth={1.6} />
+            <span className="truncate">
+              暂不可用，当前显示上次缓存，拖拽写回已暂停
+              {snapshot.errorMessage ? `（${snapshot.errorMessage}）` : ""}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void syncProject(project.id, true)}
+            className="h-7 px-2.5 rounded-lg text-[12.5px] font-medium shrink-0 transition-opacity hover:opacity-80"
+            style={{
+              background: "var(--collie-glass-strong)",
+              color: "var(--collie-text-primary)",
+            }}
+          >
+            重试
+          </button>
         </div>
       )}
 
