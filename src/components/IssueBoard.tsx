@@ -80,14 +80,12 @@ export function IssueBoard({ project, snapshot, board }: IssueBoardProps) {
         return false;
       }
       if (
-        project.role === "manager" &&
         milestoneFilter !== null &&
         issue.milestone?.id !== milestoneFilter
       ) {
         return false;
       }
       if (
-        project.role === "manager" &&
         memberFilter !== null &&
         !issue.assignees.some((a) => a.id === memberFilter)
       ) {
@@ -99,7 +97,6 @@ export function IssueBoard({ project, snapshot, board }: IssueBoardProps) {
     snapshot.issues,
     scopeFilter,
     account,
-    project.role,
     milestoneFilter,
     memberFilter,
   ]);

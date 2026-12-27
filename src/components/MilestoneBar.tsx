@@ -64,10 +64,6 @@ export function MilestoneBar({ project, snapshot, board }: MilestoneBarProps) {
       .sort((a, b) => b.count - a.count);
   }, [snapshot.issues, snapshot.members, milestoneFilter]);
 
-  if (project.role !== "manager") {
-    return null;
-  }
-
   return (
     <div
       className="px-6 py-4 border-b flex flex-wrap items-center gap-6 shrink-0"
