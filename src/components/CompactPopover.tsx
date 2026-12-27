@@ -9,6 +9,7 @@ import {
   FileText,
   Maximize2,
   RefreshCw,
+  Search,
   Settings,
   WifiOff,
 } from "lucide-react";
@@ -109,6 +110,7 @@ export function CompactPopover() {
   const setShowMissingTime = useCollieStore((s) => s.setShowMissingTime);
   const setShowWeeklyReport = useCollieStore((s) => s.setShowWeeklyReport);
   const setShowSettings = useCollieStore((s) => s.setShowSettings);
+  const setShowQuickSearch = useCollieStore((s) => s.setShowQuickSearch);
   const enableDemoMode = useCollieStore((s) => s.enableDemoMode);
 
   const [compactTab, setCompactTab] = useState<CompactTab>("board");
@@ -387,6 +389,15 @@ export function CompactPopover() {
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowQuickSearch(true)}
+            className="collie-ghost w-8 h-8 rounded-lg flex items-center justify-center"
+            title="搜索 Issue / MR (⌘K)"
+            aria-label="搜索"
+          >
+            <Search className="w-4 h-4" strokeWidth={1.6} />
+          </button>
           <button
             type="button"
             onClick={() => void syncActive(true)}

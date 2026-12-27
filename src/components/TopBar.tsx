@@ -10,6 +10,7 @@ import {
   Pin,
   PinOff,
   RefreshCw,
+  Search,
   Settings,
   WifiOff,
 } from "lucide-react";
@@ -47,6 +48,7 @@ export function TopBar() {
   const setShowMissingTime = useCollieStore((s) => s.setShowMissingTime);
   const setShowWeeklyReport = useCollieStore((s) => s.setShowWeeklyReport);
   const setShowSettings = useCollieStore((s) => s.setShowSettings);
+  const setShowQuickSearch = useCollieStore((s) => s.setShowQuickSearch);
   const setShowMentionsPopover = useCollieStore((s) => s.setShowMentionsPopover);
   const openDetail = useCollieStore((s) => s.openDetail);
   const markTodoDone = useCollieStore((s) => s.markTodoDone);
@@ -601,6 +603,16 @@ export function TopBar() {
         />
 
         {/* Icon-only utilities (consistent 16px, strokeWidth 1.6) */}
+        <button
+          type="button"
+          onClick={() => setShowQuickSearch(true)}
+          className="collie-ghost w-8 h-8 rounded-lg flex items-center justify-center"
+          title="按 Issue 号或关键词搜索 (⌘K)"
+          aria-label="搜索"
+        >
+          <Search className="w-4 h-4" strokeWidth={1.6} />
+        </button>
+
         <button
           type="button"
           onClick={() => void syncActive(true)}

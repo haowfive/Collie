@@ -81,6 +81,7 @@ export interface CollieState {
   showMissingTime: boolean;
   showWeeklyReport: boolean;
   showSettings: boolean;
+  showQuickSearch: boolean;
   showMentionsPopover: boolean;
   toast: ToastMessage | null;
   missingTimeBubble: MissingTimeBubbleState | null;
@@ -136,6 +137,7 @@ export interface CollieState {
   setShowMissingTime: (open: boolean) => void;
   setShowWeeklyReport: (open: boolean) => void;
   setShowSettings: (open: boolean) => void;
+  setShowQuickSearch: (open: boolean) => void;
   setShowMentionsPopover: (open: boolean) => void;
   dismissMissingTimeBubble: () => void;
   showToast: (message: string, tone?: ToastMessage["tone"]) => void;
@@ -173,6 +175,7 @@ export const useCollieStore = create<CollieState>((set, get) => ({
   showMissingTime: false,
   showWeeklyReport: false,
   showSettings: false,
+  showQuickSearch: false,
   showMentionsPopover: false,
   toast: null,
   missingTimeBubble: null,
@@ -663,6 +666,7 @@ export const useCollieStore = create<CollieState>((set, get) => ({
     }
     set({ showSettings });
   },
+  setShowQuickSearch: (showQuickSearch) => set({ showQuickSearch }),
   setShowMentionsPopover: (showMentionsPopover) => set({ showMentionsPopover }),
   dismissMissingTimeBubble: () => set({ missingTimeBubble: null }),
 
@@ -763,6 +767,10 @@ export const useCollieStore = create<CollieState>((set, get) => ({
 
   closeTopOverlayOrHide: () => {
     const state = get();
+    if (state.showQuickSearch) {
+      set({ showQuickSearch: false });
+      return;
+    }
     if (state.showMentionsPopover) {
       set({ showMentionsPopover: false });
       return;

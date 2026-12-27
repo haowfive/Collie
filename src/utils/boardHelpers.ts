@@ -5,6 +5,7 @@ import type {
   LabelInfo,
   MergeRequestItem,
   ProjectConfig,
+  ProjectSnapshot,
   TodoItem,
 } from "../types/collie";
 
@@ -500,6 +501,122 @@ export function isIssueAssignedToUser(
       (userId != null && a.id === userId) ||
       (Boolean(username) && a.username === username)
   );
+}
+
+export interface QuickSearchHit {
+  kind: "issue" | "mr";
+  projectId: string;
+  projectName: string;
+  iid: number;
+  title: string;
+  state: string;
+  statusLabel?: string | null;
+  statusColor?: string | null;
+  todoId?: number | null;
+  score: number;
+}
+
+export function searchIssuesAndMrs(
+  rawQuery: string,
+  projects: ProjectConfig[],
+  snapshots: Record<string, ProjectSnapshot>,
+  activeProjectId: string | null = null
+): QuickSearchHit[] {
+  const trimmed = rawQuery.trim();
+  const lowered = trimmed.toLowerCase();
+  const forceIssue = trimmed.startsWith("#");
+  const forceMr = trimmed.startsWith("!");
+  const bare = trimmed.replace(/^[#!]+/, "").trim();
+  const bareLower = bare.toLowerCase();
+  const isDigits = /^\d+$/.test(bare);
+
+  const hits: QuickSearchHit[] = [];
+
+  for (const proj of projects) {
+    if (!proj.enabled) continue;
+    const snap = snapshots[proj.id];
+    if (!snap) continue;
+    const board =
+      snap.boards.find((b) => b.id === snap.activeBoardId) ??
+      snap.boards[0] ??
+      null;
+    const activeBonus = proj.id === activeProjectId ? 15 : 0;
+
+    if (!forceMr) {
+      for (const issue of snap.issues) {
+        const iidStr = String(issue.iid);
+        let score = 0;
+        if (!trimmed) {
+          score = issue.state === "opened" ? 20 : 5;
+        } else if (isDigits && iidStr === bare) {
+          score = forceIssue ? 130 : 120;
+        } else if (isDigits && iidStr.startsWith(bare)) {
+          score = 80;
+        } else if (isDigits && iidStr.includes(bare)) {
+          score = 55;
+        } else if (
+          issue.title.toLowerCase().includes(bareLower) ||
+          issue.labels.some((l) => l.name.toLowerCase().includes(bareLower)) ||
+          `#${iidStr}`.includes(lowered)
+        ) {
+          score = 45;
+        }
+        if (score <= 0) continue;
+
+        const list = board ? findPrimaryListForIssue(board, issue) : null;
+        hits.push({
+          kind: "issue",
+          projectId: proj.id,
+          projectName: proj.name,
+          iid: issue.iid,
+          title: issue.title,
+          state: issue.state,
+          statusLabel: list?.title ?? (issue.state === "closed" ? "Closed" : "Open"),
+          statusColor: list?.color ?? (issue.state === "closed" ? "#15803d" : "#64748b"),
+          todoId: issue.todoId,
+          score: score + activeBonus,
+        });
+      }
+    }
+
+    if (!forceIssue) {
+      for (const mr of snap.mergeRequests) {
+        const iidStr = String(mr.iid);
+        let score = 0;
+        if (!trimmed) {
+          score = mr.state === "opened" ? 12 : 2;
+        } else if (isDigits && iidStr === bare) {
+          score = forceMr ? 130 : 105;
+        } else if (isDigits && iidStr.startsWith(bare)) {
+          score = 72;
+        } else if (
+          mr.title.toLowerCase().includes(bareLower) ||
+          mr.sourceBranch.toLowerCase().includes(bareLower) ||
+          `!${iidStr}`.includes(lowered)
+        ) {
+          score = 40;
+        }
+        if (score <= 0) continue;
+
+        hits.push({
+          kind: "mr",
+          projectId: proj.id,
+          projectName: proj.name,
+          iid: mr.iid,
+          title: mr.title,
+          state: mr.state,
+          statusLabel: mr.state === "opened" ? "MR" : mr.state,
+          statusColor: "#4f46e5",
+          todoId: mr.todoId,
+          score: score + activeBonus,
+        });
+      }
+    }
+  }
+
+  return hits
+    .sort((a, b) => b.score - a.score || b.iid - a.iid)
+    .slice(0, 30);
 }
 
 export function filterTodosByProject(

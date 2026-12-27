@@ -10,6 +10,7 @@ import {
   isMissingActualTime,
   isTimeReminderTargetList,
   renderBranchName,
+  searchIssuesAndMrs,
 } from "./boardHelpers";
 
 function makeIssue(overrides: Partial<IssueItem> = {}): IssueItem {
@@ -383,5 +384,84 @@ describe("filterTodosByProject", () => {
       enabled: true,
     });
     expect(bidmindOnly.map((t) => t.id)).toEqual([1]);
+  });
+});
+
+describe("searchIssuesAndMrs", () => {
+  it("prioritizes exact #issue number matches and supports MR and keyword lookup", () => {
+    const projects = [
+      {
+        id: "demo-bidmind",
+        accountId: "demo-gitlab",
+        remoteProjectId: 2048,
+        name: "bidmind",
+        pathWithNamespace: "ai/bidmind",
+        webUrl: "http://10.52.3.188/ai/bidmind",
+        role: "manager" as const,
+        defaultBaseBranch: "origin/develop",
+        branchTemplate: "feat/issue-{iid}",
+        bugBranchTemplate: "fix/issue-{iid}",
+        defaultWorkspaceMode: "worktree" as const,
+        defaultLauncherId: "t3code",
+        reviewLabelPrefix: "review::",
+        reviewLabels: [],
+        allowMergeInApp: false,
+        enabled: true,
+      },
+    ];
+    const snapshots = {
+      "demo-bidmind": {
+        projectId: "demo-bidmind",
+        syncedAt: "2026-12-27T08:00:00Z",
+        offline: false,
+        boards: [],
+        issues: [
+          makeIssue({ iid: 142, projectId: "demo-bidmind", title: "修复 PDF 超时" }),
+          makeIssue({ iid: 1420, projectId: "demo-bidmind", title: "批量导入优化" }),
+        ],
+        mergeRequests: [
+          {
+            id: 90,
+            iid: 88,
+            projectId: "demo-bidmind",
+            remoteProjectId: 2048,
+            projectName: "bidmind",
+            title: "fix(parser): PDF 超时重试",
+            description: "",
+            state: "opened" as const,
+            sourceBranch: "fix/issue-142",
+            targetBranch: "develop",
+            assignees: [],
+            reviewers: [],
+            labels: [],
+            reviewLabels: [],
+            hasConflicts: false,
+            draft: false,
+            userNotesCount: 0,
+            webUrl: "http://10.52.3.188/ai/bidmind/-/merge_requests/88",
+            createdAt: "2026-12-26T00:00:00Z",
+            updatedAt: "2026-12-27T00:00:00Z",
+            hasMentionForMe: false,
+          },
+        ],
+        milestones: [],
+        members: [],
+        labels: [],
+      },
+    };
+
+    const byHash = searchIssuesAndMrs("#142", projects, snapshots, "demo-bidmind");
+    expect(byHash[0]).toMatchObject({ kind: "issue", iid: 142 });
+    expect(byHash.some((h) => h.kind === "mr")).toBe(false);
+
+    const byNum = searchIssuesAndMrs("142", projects, snapshots, "demo-bidmind");
+    expect(byNum[0]).toMatchObject({ kind: "issue", iid: 142 });
+
+    const byMr = searchIssuesAndMrs("!88", projects, snapshots, "demo-bidmind");
+    expect(byMr).toHaveLength(1);
+    expect(byMr[0]).toMatchObject({ kind: "mr", iid: 88 });
+
+    const byKeyword = searchIssuesAndMrs("导入", projects, snapshots, "demo-bidmind");
+    expect(byKeyword.map((h) => h.iid)).toEqual([1420]);
   });
 });

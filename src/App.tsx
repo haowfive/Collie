@@ -10,6 +10,7 @@ import { MissingTimeModal } from "./components/MissingTimeModal";
 import { MissingTimeToast } from "./components/MissingTimeToast";
 import { MrList } from "./components/MrList";
 import { OverviewPage } from "./components/OverviewPage";
+import { QuickSearchModal } from "./components/QuickSearchModal";
 import { SettingsModal } from "./components/SettingsModal";
 import { TopBar } from "./components/TopBar";
 import { WeeklyReportModal } from "./components/WeeklyReportModal";
@@ -31,6 +32,7 @@ export function App() {
   const syncActive = useCollieStore((s) => s.syncActive);
   const handleWindowVisible = useCollieStore((s) => s.handleWindowVisible);
   const setWindowModeLocal = useCollieStore((s) => s.setWindowModeLocal);
+  const setShowQuickSearch = useCollieStore((s) => s.setShowQuickSearch);
   const closeTopOverlayOrHide = useCollieStore((s) => s.closeTopOverlayOrHide);
   const clearToast = useCollieStore((s) => s.clearToast);
 
@@ -56,9 +58,14 @@ export function App() {
     }
   }, [settings?.theme]);
 
-  // Keyboard shortcuts: Cmd+R sync, Escape cascade
+  // Keyboard shortcuts: Cmd+K quick search, Cmd+R sync, Escape cascade
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setShowQuickSearch(true);
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "r") {
         e.preventDefault();
         void syncActive(true);
@@ -71,7 +78,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [syncActive, closeTopOverlayOrHide]);
+  }, [syncActive, setShowQuickSearch, closeTopOverlayOrHide]);
 
   // Focus & visibility-driven silent sync + Tauri tray events (zero polling timers)
   useEffect(() => {
@@ -192,6 +199,7 @@ export function App() {
       )}
 
       {/* Modals & Floating Notifications */}
+      <QuickSearchModal />
       <LaunchModal />
       <MissingTimeModal />
       <WeeklyReportModal />
