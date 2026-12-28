@@ -42,6 +42,8 @@ export interface DateRange {
 
 export type WeeklyPreset = "last_7_days" | "this_week" | "last_week" | "last_14_days";
 
+export const UNASSIGNED_MEMBER_ID = -1;
+
 const ACTIVE_OR_DONE_KEYWORDS = [
   "进行中",
   "开发中",
@@ -494,20 +496,28 @@ export interface QuickSearchHit {
   score: number;
 }
 
+export interface QuickSearchOptions {
+  unassignedOnly?: boolean;
+}
+
 export function searchIssuesAndMrs(
   rawQuery: string,
   projects: ProjectConfig[],
   snapshots: Record<string, ProjectSnapshot>,
   activeProjectId: string | null = null,
-  filterProjectId: string | null = null
+  filterProjectId: string | null = null,
+  options?: QuickSearchOptions
 ): QuickSearchHit[] {
   const trimmed = rawQuery.trim();
   const lowered = trimmed.toLowerCase();
-  const forceIssue = trimmed.startsWith("#");
-  const forceMr = trimmed.startsWith("!");
+  const unassignedOnly = Boolean(options?.unassignedOnly);
+  const forceIssue = trimmed.startsWith("#") || unassignedOnly;
+  const forceMr = !unassignedOnly && trimmed.startsWith("!");
   const bare = trimmed.replace(/^[#!]+/, "").trim();
   const bareLower = bare.toLowerCase();
   const isDigits = /^\d+$/.test(bare);
+  const isUnassignedKeyword =
+    bareLower === "未指派" || bareLower === "unassigned" || bareLower === "无指派";
 
   const hits: QuickSearchHit[] = [];
 
@@ -524,10 +534,19 @@ export function searchIssuesAndMrs(
 
     if (!forceMr) {
       for (const issue of snap.issues) {
+        if (unassignedOnly && (issue.assignees.length > 0 || issue.state !== "opened")) {
+          continue;
+        }
         const iidStr = String(issue.iid);
         let score = 0;
         if (!trimmed) {
           score = issue.state === "opened" ? 20 : 5;
+        } else if (
+          isUnassignedKeyword &&
+          issue.assignees.length === 0 &&
+          issue.state === "opened"
+        ) {
+          score = 65;
         } else if (isDigits && iidStr === bare) {
           score = forceIssue ? 130 : 120;
         } else if (isDigits && iidStr.startsWith(bare)) {

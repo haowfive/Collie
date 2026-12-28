@@ -360,7 +360,12 @@ describe("searchIssuesAndMrs", () => {
         offline: false,
         boards: [],
         issues: [
-          makeIssue({ iid: 142, projectId: "demo-bidmind", title: "修复 PDF 超时" }),
+          makeIssue({
+            iid: 142,
+            projectId: "demo-bidmind",
+            title: "修复 PDF 超时",
+            assignees: [{ id: 7, name: "吴浩", username: "wuhao" }],
+          }),
           makeIssue({ iid: 1420, projectId: "demo-bidmind", title: "批量导入优化" }),
         ],
         mergeRequests: [
@@ -416,5 +421,24 @@ describe("searchIssuesAndMrs", () => {
       "other-project"
     );
     expect(otherProjectScoped).toHaveLength(0);
+
+    const unassignedOnlyHits = searchIssuesAndMrs(
+      "",
+      projects,
+      snapshots,
+      "demo-bidmind",
+      "demo-bidmind",
+      { unassignedOnly: true }
+    );
+    expect(unassignedOnlyHits.map((h) => h.iid)).toEqual([1420]);
+
+    const byUnassignedKeyword = searchIssuesAndMrs(
+      "未指派",
+      projects,
+      snapshots,
+      "demo-bidmind",
+      "demo-bidmind"
+    );
+    expect(byUnassignedKeyword.map((h) => h.iid)).toEqual([1420]);
   });
 });

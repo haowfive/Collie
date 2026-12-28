@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, GitPullRequest, Search, X } from "lucide-react";
+import { ArrowRight, GitPullRequest, Search, UserX, X } from "lucide-react";
 import { useCollieStore } from "../stores/useCollieStore";
 import { searchIssuesAndMrs, type QuickSearchHit } from "../utils/boardHelpers";
 
@@ -23,12 +23,14 @@ export function QuickSearchModal() {
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
     null
   );
+  const [unassignedOnly, setUnassignedOnly] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) return;
     setQuery("");
+    setUnassignedOnly(false);
     setSelectedIndex(0);
     const initialPid =
       activeView === "project" && activeProjectId
@@ -54,6 +56,15 @@ export function QuickSearchModal() {
     [enabledProjects, selectedProjectId]
   );
 
+  const unassignedInProjectCount = useMemo(() => {
+    if (!selectedProjectId) return 0;
+    const snap = snapshots[selectedProjectId];
+    if (!snap) return 0;
+    return snap.issues.filter(
+      (i) => i.state === "opened" && i.assignees.length === 0
+    ).length;
+  }, [snapshots, selectedProjectId]);
+
   const cachedResults = useMemo(() => {
     if (!open || !settings || !selectedProjectId) return [];
     return searchIssuesAndMrs(
@@ -61,13 +72,14 @@ export function QuickSearchModal() {
       settings.projects,
       snapshots,
       selectedProjectId,
-      selectedProjectId
+      selectedProjectId,
+      { unassignedOnly }
     );
-  }, [open, settings, snapshots, selectedProjectId, query]);
+  }, [open, settings, snapshots, selectedProjectId, query, unassignedOnly]);
 
   // Allow jumping directly to any #iid / !iid in the selected project even if older than the cached 100 items.
   const directLookupHit = useMemo<QuickSearchHit | null>(() => {
-    if (!activeSearchProject) return null;
+    if (!activeSearchProject || unassignedOnly) return null;
     const trimmed = query.trim();
     const match = trimmed.match(/^([#!])?(\d+)$/);
     if (!match) return null;
@@ -103,7 +115,7 @@ export function QuickSearchModal() {
 
   useEffect(() => {
     setSelectedIndex(0);
-  }, [query, selectedProjectId]);
+  }, [query, selectedProjectId, unassignedOnly]);
 
   if (!open) return null;
 
@@ -133,40 +145,67 @@ export function QuickSearchModal() {
         role="dialog"
         aria-label="按项目搜索 Issue 或 MR"
       >
-        {/* Per-Project Tabs */}
+        {/* Per-Project Tabs + Unassigned Toggle */}
         {enabledProjects.length > 0 && (
           <div
-            className="px-3 py-2 border-b flex items-center gap-1.5 overflow-x-auto collie-scroll shrink-0"
+            className="px-3 py-2 border-b flex items-center justify-between gap-2 shrink-0"
             style={{
               borderColor: "var(--collie-border)",
               background: "var(--collie-glass-subtle)",
             }}
           >
-            {enabledProjects.map((proj) => {
-              const active = proj.id === selectedProjectId;
-              return (
-                <button
-                  key={proj.id}
-                  type="button"
-                  onClick={() => {
-                    setSelectedProjectId(proj.id);
-                    inputRef.current?.focus();
-                  }}
-                  className="h-7 px-2.5 rounded-lg text-[12.5px] font-medium shrink-0 transition-colors"
-                  style={{
-                    background: active
-                      ? "var(--collie-glass-strong)"
-                      : "transparent",
-                    color: active
-                      ? "var(--collie-accent-text)"
-                      : "var(--collie-text-secondary)",
-                    boxShadow: active ? "var(--collie-shadow-sm)" : "none",
-                  }}
-                >
-                  {proj.name}
-                </button>
-              );
-            })}
+            <div className="flex items-center gap-1.5 overflow-x-auto collie-scroll min-w-0">
+              {enabledProjects.map((proj) => {
+                const active = proj.id === selectedProjectId;
+                return (
+                  <button
+                    key={proj.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedProjectId(proj.id);
+                      inputRef.current?.focus();
+                    }}
+                    className="h-7 px-2.5 rounded-lg text-[12.5px] font-medium shrink-0 transition-colors"
+                    style={{
+                      background: active
+                        ? "var(--collie-glass-strong)"
+                        : "transparent",
+                      color: active
+                        ? "var(--collie-accent-text)"
+                        : "var(--collie-text-secondary)",
+                      boxShadow: active ? "var(--collie-shadow-sm)" : "none",
+                    }}
+                  >
+                    {proj.name}
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setUnassignedOnly((v) => !v);
+                inputRef.current?.focus();
+              }}
+              className="h-7 px-2.5 rounded-lg text-[12px] font-medium inline-flex items-center gap-1.5 shrink-0 transition-colors"
+              style={{
+                background: unassignedOnly
+                  ? "var(--collie-accent-soft)"
+                  : "var(--collie-glass-strong)",
+                color: unassignedOnly
+                  ? "var(--collie-accent-text)"
+                  : "var(--collie-text-secondary)",
+                border: unassignedOnly
+                  ? "1px solid color-mix(in srgb, var(--collie-accent) 35%, transparent)"
+                  : "1px solid var(--collie-border)",
+              }}
+              title="仅筛选未指派人的 Issue"
+            >
+              <UserX className="w-3.5 h-3.5" strokeWidth={1.6} />
+              <span>未指派</span>
+              <span className="collie-mono-meta">{unassignedInProjectCount}</span>
+            </button>
           </div>
         )}
 
@@ -208,7 +247,9 @@ export function QuickSearchModal() {
             }}
             placeholder={
               activeSearchProject
-                ? `在「${activeSearchProject.name}」内搜索 Issue 号（如 142 / #142）、!MR号 或关键词`
+                ? unassignedOnly
+                  ? `在「${activeSearchProject.name}」的未指派 Issue 中搜索编号或关键词`
+                  : `在「${activeSearchProject.name}」内搜索 Issue 号（如 142 / #142）、!MR号 或关键词`
                 : "输入 Issue 号、!MR号 或标题关键词"
             }
             className="flex-1 bg-transparent text-[14px] focus:outline-none"

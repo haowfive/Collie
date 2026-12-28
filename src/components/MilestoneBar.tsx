@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, Flag, Search, Users, X } from "lucide-react";
+import { Check, ChevronDown, Flag, Search, Users, UserX, X } from "lucide-react";
 import { useCollieStore } from "../stores/useCollieStore";
 import type { BoardInfo, ProjectConfig, ProjectSnapshot } from "../types/collie";
 import {
   computeMilestoneProgress,
   isIssueAssignedToUser,
+  UNASSIGNED_MEMBER_ID,
 } from "../utils/boardHelpers";
 import { UserAvatar } from "./CollieMark";
 
@@ -57,6 +58,9 @@ export function MilestoneBar({ project, snapshot, board }: MilestoneBarProps) {
       return { total: 0, completed: 0, percentage: 0, segments: [] };
     }
     const scopedIssues = snapshot.issues.filter((issue) => {
+      if (memberFilter === UNASSIGNED_MEMBER_ID) {
+        return issue.assignees.length === 0;
+      }
       if (memberFilter !== null) {
         return issue.assignees.some((a) => a.id === memberFilter);
       }
@@ -72,6 +76,14 @@ export function MilestoneBar({ project, snapshot, board }: MilestoneBarProps) {
     if (milestoneFilter === null) return snapshot.issues.length;
     return snapshot.issues.filter((i) => i.milestone?.id === milestoneFilter)
       .length;
+  }, [snapshot.issues, milestoneFilter]);
+
+  const unassignedCount = useMemo(() => {
+    const scoped =
+      milestoneFilter === null
+        ? snapshot.issues
+        : snapshot.issues.filter((i) => i.milestone?.id === milestoneFilter);
+    return scoped.filter((i) => i.assignees.length === 0).length;
   }, [snapshot.issues, milestoneFilter]);
 
   const memberCounts = useMemo(() => {
@@ -108,6 +120,13 @@ export function MilestoneBar({ project, snapshot, board }: MilestoneBarProps) {
     () => memberCounts.find(({ member }) => member.id === memberFilter) ?? null,
     [memberCounts, memberFilter]
   );
+
+  const isUnassignedSelected = memberFilter === UNASSIGNED_MEMBER_ID;
+  const showUnassignedOption = useMemo(() => {
+    const q = memberQuery.trim().toLowerCase();
+    if (!q) return true;
+    return "未指派".includes(q) || "unassigned".includes(q);
+  }, [memberQuery]);
 
   return (
     <div
@@ -171,7 +190,7 @@ export function MilestoneBar({ project, snapshot, board }: MilestoneBarProps) {
       </div>
 
       {/* Compact Searchable Member Picker */}
-      {memberCounts.length > 0 && (
+      {(memberCounts.length > 0 || unassignedCount > 0) && (
         <div className="relative ml-auto shrink-0" ref={pickerRef}>
           <div className="flex items-center gap-1">
             <button
@@ -179,16 +198,24 @@ export function MilestoneBar({ project, snapshot, board }: MilestoneBarProps) {
               onClick={() => setMemberPickerOpen((v) => !v)}
               className="h-8 px-2.5 rounded-lg text-[13px] font-medium inline-flex items-center gap-2 transition-colors hover:bg-[var(--collie-glass-hover)]"
               style={{
-                background: selectedMemberEntry
-                  ? "var(--collie-accent-soft)"
-                  : "var(--collie-glass-subtle)",
-                color: selectedMemberEntry
-                  ? "var(--collie-accent-text)"
-                  : "var(--collie-text-primary)",
+                background:
+                  selectedMemberEntry || isUnassignedSelected
+                    ? "var(--collie-accent-soft)"
+                    : "var(--collie-glass-subtle)",
+                color:
+                  selectedMemberEntry || isUnassignedSelected
+                    ? "var(--collie-accent-text)"
+                    : "var(--collie-text-primary)",
               }}
               aria-label="按成员筛选"
             >
-              {selectedMemberEntry ? (
+              {isUnassignedSelected ? (
+                <>
+                  <UserX className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
+                  <span>未指派</span>
+                  <span className="collie-mono-meta">{unassignedCount}</span>
+                </>
+              ) : selectedMemberEntry ? (
                 <>
                   <UserAvatar user={selectedMemberEntry.member} size="xs" />
                   <span className="max-w-[120px] truncate">
@@ -218,7 +245,7 @@ export function MilestoneBar({ project, snapshot, board }: MilestoneBarProps) {
               />
             </button>
 
-            {selectedMemberEntry && (
+            {(selectedMemberEntry || isUnassignedSelected) && (
               <button
                 type="button"
                 onClick={() => {
@@ -312,7 +339,39 @@ export function MilestoneBar({ project, snapshot, board }: MilestoneBarProps) {
                   </button>
                 )}
 
-                {filteredMembers.length === 0 ? (
+                {showUnassignedOption && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMemberFilter(
+                        isUnassignedSelected ? null : UNASSIGNED_MEMBER_ID
+                      );
+                      setMemberPickerOpen(false);
+                    }}
+                    className="w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 text-[13px] transition-colors hover:bg-[var(--collie-glass-subtle)]"
+                    style={{
+                      background: isUnassignedSelected
+                        ? "var(--collie-accent-soft)"
+                        : "transparent",
+                      color: isUnassignedSelected
+                        ? "var(--collie-accent-text)"
+                        : "var(--collie-text-primary)",
+                    }}
+                  >
+                    <span className="inline-flex items-center gap-2 font-medium">
+                      <UserX className="w-3.5 h-3.5" strokeWidth={1.6} />
+                      <span>未指派</span>
+                    </span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <span className="collie-mono-meta">{unassignedCount}</span>
+                      {isUnassignedSelected && (
+                        <Check className="w-3.5 h-3.5" strokeWidth={1.6} />
+                      )}
+                    </span>
+                  </button>
+                )}
+
+                {filteredMembers.length === 0 && !showUnassignedOption ? (
                   <div
                     className="py-6 text-center text-[12.5px]"
                     style={{ color: "var(--collie-text-muted)" }}

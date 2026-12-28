@@ -29,6 +29,7 @@ import {
   classifyIssuesIntoLists,
   isIssueAssignedToUser,
   isMissingActualTime,
+  UNASSIGNED_MEMBER_ID,
   type ClassifiedIssueCard,
 } from "../utils/boardHelpers";
 import { LabelChip, UserAvatar } from "./CollieMark";
@@ -83,7 +84,9 @@ export function IssueBoard({ project, snapshot, board }: IssueBoardProps) {
       ) {
         return false;
       }
-      if (
+      if (memberFilter === UNASSIGNED_MEMBER_ID) {
+        if (issue.assignees.length > 0) return false;
+      } else if (
         memberFilter !== null &&
         !issue.assignees.some((a) => a.id === memberFilter)
       ) {
