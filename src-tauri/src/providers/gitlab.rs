@@ -468,13 +468,19 @@ fn resolve_labels(
 }
 
 fn match_review_labels(labels: &[LabelInfo], project: &ProjectConfig) -> Vec<LabelInfo> {
+    let stage_labels: Vec<String> = project
+        .review_stage_labels
+        .as_ref()
+        .map(|s| s.all_labels())
+        .unwrap_or_default();
     labels
         .iter()
         .filter(|l| {
             let prefix_match = !project.review_label_prefix.is_empty()
                 && l.name.starts_with(&project.review_label_prefix);
             let explicit_match = project.review_labels.iter().any(|r| r == &l.name);
-            prefix_match || explicit_match
+            let stage_match = stage_labels.iter().any(|s| s == &l.name);
+            prefix_match || explicit_match || stage_match
         })
         .cloned()
         .collect()

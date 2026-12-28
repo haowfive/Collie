@@ -1042,8 +1042,18 @@ export const mockBridge = {
     if (!project || !mr) throw new Error(`MR !${input.mrIid} 不存在`);
     if (mr.state !== "opened") throw new Error("仅支持对 Open 状态的 MR 请求 AI 审核");
     const trigger =
+      project.reviewStageLabels?.pending?.find((l) => l.trim().length > 0)?.trim() ??
       project.reviewLabels.find((l) => l.toLowerCase().includes("needed")) ??
       "ai-review::needed";
+    const stageLabels = project.reviewStageLabels
+      ? [
+          ...project.reviewStageLabels.pending,
+          ...project.reviewStageLabels.running,
+          ...project.reviewStageLabels.changesRequested,
+          ...project.reviewStageLabels.needsHuman,
+          ...project.reviewStageLabels.readyForHuman,
+        ]
+      : [];
     const drop = new Set([
       "ai-review-running",
       "ai-review-retrying",
@@ -1052,6 +1062,7 @@ export const mockBridge = {
       "ai-review::needs-human",
       "ai-review::ready-for-human",
       ...project.reviewLabels,
+      ...stageLabels,
     ]);
     const preserved = mr.labels.filter(
       (l) => !drop.has(l.name) && !l.name.startsWith("ai-review::")

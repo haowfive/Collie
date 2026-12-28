@@ -37,6 +37,42 @@ fn default_timeout_secs() -> u64 {
     3
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MrReviewStageLabels {
+    #[serde(default)]
+    pub pending: Vec<String>,
+    #[serde(default)]
+    pub running: Vec<String>,
+    #[serde(default)]
+    pub changes_requested: Vec<String>,
+    #[serde(default)]
+    pub needs_human: Vec<String>,
+    #[serde(default)]
+    pub ready_for_human: Vec<String>,
+}
+
+impl MrReviewStageLabels {
+    pub fn all_labels(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for list in [
+            &self.pending,
+            &self.running,
+            &self.changes_requested,
+            &self.needs_human,
+            &self.ready_for_human,
+        ] {
+            for item in list {
+                let t = item.trim();
+                if !t.is_empty() && !out.iter().any(|existing: &String| existing == t) {
+                    out.push(t.to_string());
+                }
+            }
+        }
+        out
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectConfig {
@@ -52,6 +88,8 @@ pub struct ProjectConfig {
     pub review_label_prefix: String,
     #[serde(default)]
     pub review_labels: Vec<String>,
+    #[serde(default)]
+    pub review_stage_labels: Option<MrReviewStageLabels>,
     #[serde(default)]
     pub review_bot_health_url: Option<String>,
     #[serde(default)]
@@ -511,6 +549,16 @@ pub struct ReviewBotHealthStatus {
 }
 
 pub fn resolve_mr_review_trigger_label(project: &ProjectConfig) -> String {
+    if let Some(stages) = &project.review_stage_labels {
+        if let Some(first_pending) = stages
+            .pending
+            .iter()
+            .map(|s| s.trim())
+            .find(|s| !s.is_empty())
+        {
+            return first_pending.to_string();
+        }
+    }
     if let Some(found) = project
         .review_labels
         .iter()
@@ -556,12 +604,20 @@ pub fn compute_mr_request_review_labels(
         "ai-review::needs-human",
         "ai-review::ready-for-human",
     ];
+    let stage_configured: Vec<String> = project
+        .review_stage_labels
+        .as_ref()
+        .map(|s| s.all_labels())
+        .unwrap_or_default();
 
     let mut next: Vec<String> = current_labels
         .iter()
         .filter(|lbl| {
             let name = lbl.as_str();
             if name == trigger {
+                return false;
+            }
+            if stage_configured.iter().any(|s| s == name) {
                 return false;
             }
             if process_labels.contains(&name) || terminal_labels.contains(&name) {
@@ -650,6 +706,7 @@ mod tests {
                 .iter()
                 .map(|s| s.to_string())
                 .collect(),
+            review_stage_labels: None,
             review_bot_health_url: None,
             done_labels: vec![],
             enabled: true,
@@ -674,6 +731,28 @@ mod tests {
                 "P1".to_string(),
                 "ai-review::needed".to_string()
             ]
+        );
+    }
+
+    #[test]
+    fn computes_request_review_labels_with_custom_chinese_stage_mapping() {
+        let mut project = sample_project();
+        project.review_label_prefix = String::new();
+        project.review_labels = vec![];
+        project.review_stage_labels = Some(MrReviewStageLabels {
+            pending: vec!["待评审".to_string()],
+            running: vec!["评审中".to_string()],
+            changes_requested: vec!["打回修改".to_string()],
+            needs_human: vec!["待确认".to_string()],
+            ready_for_human: vec!["已通过".to_string()],
+        });
+
+        let current = vec!["前端".to_string(), "打回修改".to_string(), "P1".to_string()];
+        let (trigger, next) = compute_mr_request_review_labels(&current, &project);
+        assert_eq!(trigger, "待评审");
+        assert_eq!(
+            next,
+            vec!["前端".to_string(), "P1".to_string(), "待评审".to_string()]
         );
     }
 }

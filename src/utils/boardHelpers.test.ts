@@ -10,7 +10,9 @@ import {
   computeWeeklyPresetRange,
   filterTodosByProject,
   getDefaultWeeklyStatusKeys,
+  getEffectiveMrReviewLabels,
   getMrReviewActionState,
+  getMrReviewStageMeta,
   getProjectWeeklyStatusOptions,
   isIssueCompleted,
   isMissingActualTime,
@@ -761,5 +763,85 @@ describe("searchIssuesAndMrs", () => {
       label: "重新审核",
       disabled: false,
     });
+  });
+
+  it("supports custom per-project Chinese/custom reviewStageLabels mapping and list stage badges", () => {
+    const customProject = {
+      id: "proj-custom",
+      accountId: "acc-1",
+      remoteProjectId: 208,
+      name: "自定义项目",
+      pathWithNamespace: "team/custom",
+      webUrl: "http://10.52.3.188/team/custom",
+      role: "participant" as const,
+      reviewLabelPrefix: "",
+      reviewLabels: [],
+      reviewStageLabels: {
+        pending: ["待评审", "review::todo"],
+        running: ["评审中"],
+        changesRequested: ["打回修改"],
+        needsHuman: ["待人工拍板"],
+        readyForHuman: ["评审通过"],
+      },
+      enabled: true,
+    };
+
+    const makeMr = (labelNames: string[]) => ({
+      id: 2,
+      iid: 20,
+      projectId: "proj-custom",
+      remoteProjectId: 208,
+      projectName: "自定义项目",
+      title: "custom mr",
+      description: "",
+      state: "opened" as const,
+      sourceBranch: "feat/b",
+      targetBranch: "main",
+      assignees: [],
+      reviewers: [],
+      labels: labelNames.map((name) => ({ name, color: "#2563eb" })),
+      reviewLabels: [],
+      hasConflicts: false,
+      draft: false,
+      userNotesCount: 0,
+      webUrl: "",
+      createdAt: "",
+      updatedAt: "",
+      hasMentionForMe: false,
+    });
+
+    expect(resolveProjectReviewTriggerLabel(customProject)).toBe("待评审");
+    expect(classifyMrReviewStage(makeMr(["待评审"]), customProject)).toBe("pending");
+    expect(classifyMrReviewStage(makeMr(["评审中"]), customProject)).toBe("running");
+    expect(classifyMrReviewStage(makeMr(["打回修改"]), customProject)).toBe("changes_requested");
+    expect(classifyMrReviewStage(makeMr(["待人工拍板"]), customProject)).toBe("needs_human");
+    expect(classifyMrReviewStage(makeMr(["评审通过"]), customProject)).toBe("ready_for_human");
+
+    // Effective review labels picks up custom labels even without a shared prefix
+    expect(
+      getEffectiveMrReviewLabels(makeMr(["前端", "评审通过"]), customProject).map((l) => l.name)
+    ).toEqual(["评审通过"]);
+
+    // List stage badge distinguishes untriggered MRs from queued/completed MRs
+    expect(getMrReviewStageMeta(makeMr(["前端"]), customProject)).toMatchObject({
+      key: "pending",
+      title: "未触发审核",
+      hasReviewLabel: false,
+    });
+    expect(getMrReviewStageMeta(makeMr(["待评审"]), customProject)).toMatchObject({
+      key: "pending",
+      title: "待审核",
+      hasReviewLabel: true,
+      queued: true,
+    });
+    expect(getMrReviewStageMeta(makeMr(["评审通过"]), customProject)).toMatchObject({
+      key: "ready_for_human",
+      title: "可合并",
+      hasReviewLabel: true,
+    });
+
+    expect(getMrReviewActionState(makeMr(["待评审"]), customProject).kind).toBe("queued");
+    expect(getMrReviewActionState(makeMr(["评审中"]), customProject).kind).toBe("running");
+    expect(getMrReviewActionState(makeMr(["打回修改"]), customProject).kind).toBe("rerun");
   });
 });

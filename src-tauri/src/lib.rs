@@ -173,6 +173,7 @@ impl AppState {
                     .iter()
                     .map(|s| s.to_string())
                     .collect(),
+                review_stage_labels: None,
                 review_bot_health_url: None,
                 done_labels: vec![],
                 enabled: false,

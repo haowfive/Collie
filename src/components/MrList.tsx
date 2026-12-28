@@ -30,12 +30,15 @@ import type {
 import {
   classifyMrReviewStage,
   formatRelativeTime,
+  getAllStageConfiguredLabels,
   getEffectiveMrReviewLabels,
   getMrReviewActionState,
+  getMrReviewStageMeta,
+  isMrQueuedForReview,
   isMrRelevantToUser,
   MR_REVIEW_BOARD_COLUMNS,
-  resolveProjectReviewTriggerLabel,
   type MrReviewColumnKey,
+  type MrReviewStageSummary,
 } from "../utils/boardHelpers";
 import { LabelChip, UserAvatar } from "./CollieMark";
 import { SlidingSegmented } from "./SlidingTabs";
@@ -219,6 +222,7 @@ export function MrList({ project, snapshot }: MrListProps) {
       scopedMrs.map((mr) => ({
         mr,
         reviewLabels: getEffectiveMrReviewLabels(mr, project),
+        stage: getMrReviewStageMeta(mr, project),
       })),
     [scopedMrs, project]
   );
@@ -228,7 +232,13 @@ export function MrList({ project, snapshot }: MrListProps) {
       string,
       { name: string; color: string; count: number }
     >();
-    for (const configuredName of project.reviewLabels) {
+    const configuredAll = Array.from(
+      new Set([
+        ...getAllStageConfiguredLabels(project.reviewStageLabels),
+        ...project.reviewLabels,
+      ])
+    );
+    for (const configuredName of configuredAll) {
       const existing = snapshot.labels.find((l) => l.name === configuredName);
       labelMap.set(configuredName, {
         name: configuredName,
@@ -240,11 +250,18 @@ export function MrList({ project, snapshot }: MrListProps) {
       });
     }
 
-    let pendingReviewCount = 0;
+    const stageCounts: Record<MrReviewColumnKey, number> = {
+      pending: 0,
+      running: 0,
+      changes_requested: 0,
+      needs_human: 0,
+      ready_for_human: 0,
+    };
     let conflictsCount = 0;
     let ciFailedCount = 0;
 
-    for (const { mr, reviewLabels } of mrWithReviewLabels) {
+    for (const { mr, reviewLabels, stage } of mrWithReviewLabels) {
+      stageCounts[stage.key] += 1;
       for (const lbl of reviewLabels) {
         const entry = labelMap.get(lbl.name);
         if (entry) {
@@ -257,7 +274,6 @@ export function MrList({ project, snapshot }: MrListProps) {
           });
         }
       }
-      if (isPendingReviewMr(reviewLabels)) pendingReviewCount += 1;
       if (mr.hasConflicts) conflictsCount += 1;
       if (mr.pipelineStatus === "failed") ciFailedCount += 1;
     }
@@ -265,17 +281,26 @@ export function MrList({ project, snapshot }: MrListProps) {
     return {
       total: mrWithReviewLabels.length,
       labels: Array.from(labelMap.values()),
-      pendingReviewCount,
+      stageCounts,
       conflictsCount,
       ciFailedCount,
     };
-  }, [mrWithReviewLabels, project.reviewLabels, snapshot.labels]);
+  }, [
+    mrWithReviewLabels,
+    project.reviewLabels,
+    project.reviewStageLabels,
+    snapshot.labels,
+  ]);
 
   const visibleMrs = useMemo(() => {
-    return mrWithReviewLabels.filter(({ mr, reviewLabels }) => {
+    return mrWithReviewLabels.filter(({ mr, reviewLabels, stage }) => {
       if (mrReviewFilter === "all") return true;
       if (mrReviewFilter === "pending_review") {
-        return isPendingReviewMr(reviewLabels);
+        return stage.key === "pending" || isPendingReviewMr(reviewLabels);
+      }
+      if (mrReviewFilter.startsWith("stage:")) {
+        const targetStage = mrReviewFilter.slice(6) as MrReviewColumnKey;
+        return stage.key === targetStage;
       }
       if (mrReviewFilter === "conflicts") return mr.hasConflicts;
       if (mrReviewFilter === "ci_failed") return mr.pipelineStatus === "failed";
@@ -288,7 +313,6 @@ export function MrList({ project, snapshot }: MrListProps) {
   }, [mrWithReviewLabels, mrReviewFilter]);
 
   const boardColumns = useMemo(() => {
-    const triggerLower = resolveProjectReviewTriggerLabel(project).toLowerCase();
     const buckets: Record<
       MrReviewColumnKey,
       Array<{ mr: MergeRequestItem; reviewLabels: LabelInfo[]; queued: boolean }>
@@ -302,11 +326,7 @@ export function MrList({ project, snapshot }: MrListProps) {
 
     for (const entry of mrWithReviewLabels) {
       const stage = classifyMrReviewStage(entry.mr, project);
-      const queued = entry.reviewLabels.some(
-        (l) =>
-          l.name.toLowerCase() === triggerLower ||
-          l.name.toLowerCase().includes("needed")
-      );
+      const queued = isMrQueuedForReview(entry.mr, project);
       buckets[stage].push({ ...entry, queued });
     }
 
@@ -566,12 +586,22 @@ export function MrList({ project, snapshot }: MrListProps) {
               count={filterStats.total}
               onClick={() => setMrReviewFilter("all")}
             />
-            <FilterTab
-              active={mrReviewFilter === "pending_review"}
-              label="待审核"
-              count={filterStats.pendingReviewCount}
-              onClick={() => setMrReviewFilter("pending_review")}
-            />
+            {MR_REVIEW_BOARD_COLUMNS.map((col) => (
+              <FilterTab
+                key={col.key}
+                active={mrReviewFilter === `stage:${col.key}`}
+                label={col.title}
+                count={filterStats.stageCounts[col.key]}
+                dotColor={col.color}
+                onClick={() =>
+                  setMrReviewFilter(
+                    mrReviewFilter === `stage:${col.key}`
+                      ? "all"
+                      : `stage:${col.key}`
+                  )
+                }
+              />
+            ))}
             <FilterTab
               active={mrReviewFilter === "conflicts"}
               label="有冲突"
@@ -766,13 +796,16 @@ export function MrList({ project, snapshot }: MrListProps) {
             className="divide-y"
             style={{ borderColor: "var(--collie-border)" }}
           >
-            {visibleMrs.map(({ mr, reviewLabels }) => {
+            {visibleMrs.map(({ mr, reviewLabels, stage }) => {
               const isSelected =
                 selectedItem?.kind === "mr" &&
                 selectedItem.projectId === project.id &&
                 selectedItem.iid === mr.iid;
               const otherLabels = mr.labels.filter(
                 (l) => !reviewLabels.some((r) => r.name === l.name)
+              );
+              const distinctReviewLabels = reviewLabels.filter(
+                (l) => l.name.trim().toLowerCase() !== stage.title.trim().toLowerCase()
               );
               const reviewAction = getMrReviewActionState(mr, project);
               return (
@@ -794,7 +827,7 @@ export function MrList({ project, snapshot }: MrListProps) {
                       : undefined,
                   }}
                 >
-                  {/* Top row: crisp 14px title + Draft / @我 + quiet review labels */}
+                  {/* Top row: crisp 14px title + Draft / @我 + review stage badge & labels */}
                   <div className="flex items-start justify-between gap-4">
                     <div className="flex items-center gap-2 min-w-0 flex-1">
                       <span className="text-[14px] font-medium leading-[1.55] truncate">
@@ -822,11 +855,12 @@ export function MrList({ project, snapshot }: MrListProps) {
                       )}
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {reviewLabels.slice(0, 2).map((lbl) => (
+                    <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                      <MrReviewStageBadge stage={stage} />
+                      {distinctReviewLabels.slice(0, 1).map((lbl) => (
                         <LabelChip key={lbl.name} label={lbl} compact />
                       ))}
-                      {reviewLabels.length < 2 &&
+                      {distinctReviewLabels.length === 0 &&
                         otherLabels.slice(0, 1).map((lbl) => (
                           <LabelChip key={lbl.name} label={lbl} compact />
                         ))}
@@ -1015,6 +1049,32 @@ export function MrList({ project, snapshot }: MrListProps) {
         )}
       </div>
     </div>
+  );
+}
+
+function MrReviewStageBadge({ stage }: { stage: MrReviewStageSummary }) {
+  return (
+    <span
+      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[11.5px] font-medium leading-tight shrink-0"
+      style={{
+        background: stage.hasReviewLabel
+          ? "var(--collie-glass-strong)"
+          : "var(--collie-glass-subtle)",
+        borderColor: stage.hasReviewLabel
+          ? "var(--collie-border-strong)"
+          : "var(--collie-border)",
+        color: stage.hasReviewLabel
+          ? "var(--collie-text-primary)"
+          : "var(--collie-text-muted)",
+      }}
+      title={`当前审核阶段：${stage.title}`}
+    >
+      <span
+        className="w-2 h-2 rounded-full shrink-0"
+        style={{ backgroundColor: stage.color }}
+      />
+      <span>{stage.title}</span>
+    </span>
   );
 }
 

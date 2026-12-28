@@ -14,6 +14,14 @@ export interface SourceAccount {
   hasToken: boolean;
 }
 
+export interface MrReviewStageLabels {
+  pending: string[];
+  running: string[];
+  changesRequested: string[];
+  needsHuman: string[];
+  readyForHuman: string[];
+}
+
 export interface ProjectConfig {
   id: string;
   accountId: string;
@@ -25,6 +33,7 @@ export interface ProjectConfig {
   defaultBoardId?: number | null;
   reviewLabelPrefix: string;
   reviewLabels: string[];
+  reviewStageLabels?: MrReviewStageLabels | null;
   reviewBotHealthUrl?: string | null;
   doneLabels?: string[];
   enabled: boolean;
