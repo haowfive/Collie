@@ -1,9 +1,8 @@
 use crate::models::{
     compute_mr_request_review_labels, BoardInfo, BoardList, IssueItem, LabelInfo,
     MergeMergeRequestRequest, MergeRequestItem, MilestoneInfo, MoveIssueColumnRequest, NoteItem,
-    ProjectConfig, ProjectSnapshot, RemoteProjectOption, ReorderIssueRequest,
-    ReviewBotHealthStatus, ReviewBotJobSummary, SourceAccount, TimeStats, TodoItem,
-    UpdateIssueMetaRequest, UserRef,
+    ProjectConfig, ProjectSnapshot, RemoteProjectOption, ReorderIssueRequest, SourceAccount,
+    TimeStats, TodoItem, UpdateIssueMetaRequest, UserRef,
 };
 use crate::providers::{compute_column_move_mutation, IssueColumnMutation};
 use anyhow::{anyhow, Context, Result};
@@ -468,20 +467,9 @@ fn resolve_labels(
 }
 
 fn match_review_labels(labels: &[LabelInfo], project: &ProjectConfig) -> Vec<LabelInfo> {
-    let stage_labels: Vec<String> = project
-        .review_stage_labels
-        .as_ref()
-        .map(|s| s.all_labels())
-        .unwrap_or_default();
     labels
         .iter()
-        .filter(|l| {
-            let prefix_match = !project.review_label_prefix.is_empty()
-                && l.name.starts_with(&project.review_label_prefix);
-            let explicit_match = project.review_labels.iter().any(|r| r == &l.name);
-            let stage_match = stage_labels.iter().any(|s| s == &l.name);
-            prefix_match || explicit_match || stage_match
-        })
+        .filter(|l| project.matches_review_label(&l.name))
         .cloned()
         .collect()
 }
@@ -1415,13 +1403,16 @@ pub async fn request_mr_ai_review(
     let (trigger_label, next_labels) =
         compute_mr_request_review_labels(&current_label_names, project);
 
-    // 2. Ensure the trigger label exists in the GitLab project (ignore 409 already exists).
-    if !snapshot_labels.iter().any(|l| l.name == trigger_label) {
+    // 2. Ensure the trigger label exists in the GitLab project (ignore 2xx / 409 already exists).
+    if !snapshot_labels
+        .iter()
+        .any(|l| l.name.trim().to_lowercase() == trigger_label.trim().to_lowercase())
+    {
         let create_label_url = api_url(
             account,
             &format!("/projects/{}/labels", project.remote_project_id),
         );
-        let _ = client
+        if let Ok(resp) = client
             .post(&create_label_url)
             .header("PRIVATE-TOKEN", token)
             .json(&serde_json::json!({
@@ -1430,7 +1421,16 @@ pub async fn request_mr_ai_review(
                 "description": "触发 AI 自动代码审核队列",
             }))
             .send()
-            .await;
+            .await
+        {
+            let status = resp.status().as_u16();
+            if !(200..300).contains(&status) && status != 409 {
+                eprintln!(
+                    "[collie] ensure trigger label '{}' returned HTTP {}",
+                    trigger_label, status
+                );
+            }
+        }
     }
 
     // 3. Update MR labels via standard GitLab API.
@@ -1490,91 +1490,6 @@ pub async fn request_mr_ai_review(
         todos.insert(raw.iid, tid);
     }
     Ok(map_mr(raw, project, &label_catalog, &todos))
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct RawReviewBotHealth {
-    #[serde(default)]
-    ok: bool,
-    #[serde(default)]
-    mode: Option<String>,
-    #[serde(default)]
-    offline: bool,
-    #[serde(default)]
-    active_count: usize,
-    #[serde(default)]
-    queued_count: usize,
-    #[serde(default)]
-    current_jobs: Vec<ReviewBotJobSummary>,
-}
-
-pub async fn check_review_bot_health(client: &Client, raw_url: &str) -> ReviewBotHealthStatus {
-    let url = raw_url.trim();
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
-        return ReviewBotHealthStatus {
-            reachable: false,
-            ok: false,
-            mode: None,
-            offline: true,
-            active_count: 0,
-            queued_count: 0,
-            current_jobs: vec![],
-            error: Some("健康检查地址必须以 http:// 或 https:// 开头".to_string()),
-        };
-    }
-
-    let resp = match client.get(url).send().await {
-        Ok(r) => r,
-        Err(err) => {
-            return ReviewBotHealthStatus {
-                reachable: false,
-                ok: false,
-                mode: None,
-                offline: true,
-                active_count: 0,
-                queued_count: 0,
-                current_jobs: vec![],
-                error: Some(format!("{err}")),
-            };
-        }
-    };
-
-    if !resp.status().is_success() {
-        return ReviewBotHealthStatus {
-            reachable: false,
-            ok: false,
-            mode: None,
-            offline: true,
-            active_count: 0,
-            queued_count: 0,
-            current_jobs: vec![],
-            error: Some(format!("HTTP {}", resp.status().as_u16())),
-        };
-    }
-
-    match resp.json::<RawReviewBotHealth>().await {
-        Ok(parsed) => ReviewBotHealthStatus {
-            reachable: true,
-            ok: parsed.ok,
-            mode: parsed.mode,
-            offline: parsed.offline,
-            active_count: parsed.active_count,
-            queued_count: parsed.queued_count,
-            current_jobs: parsed.current_jobs,
-            error: None,
-        },
-        Err(err) => ReviewBotHealthStatus {
-            reachable: false,
-            ok: false,
-            mode: None,
-            offline: true,
-            active_count: 0,
-            queued_count: 0,
-            current_jobs: vec![],
-            error: Some(format!("响应格式无效: {err}")),
-        },
-    }
 }
 
 pub async fn mark_todo_done(

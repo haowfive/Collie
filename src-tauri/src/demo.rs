@@ -1433,20 +1433,10 @@ impl DemoStore {
                 })
             })
             .collect();
-        let stage_labels = project
-            .review_stage_labels
-            .as_ref()
-            .map(|s| s.all_labels())
-            .unwrap_or_default();
         mr.review_labels = mr
             .labels
             .iter()
-            .filter(|l| {
-                (!project.review_label_prefix.is_empty()
-                    && l.name.starts_with(&project.review_label_prefix))
-                    || project.review_labels.iter().any(|r| r == &l.name)
-                    || stage_labels.iter().any(|s| s == &l.name)
-            })
+            .filter(|l| project.matches_review_label(&l.name))
             .cloned()
             .collect();
         mr.updated_at = Utc::now().to_rfc3339();

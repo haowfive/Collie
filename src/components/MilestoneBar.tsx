@@ -150,8 +150,15 @@ export function MilestoneBar({ project, snapshot, board }: MilestoneBarProps) {
   const isMyIssuesActive =
     (scopeFilter === "mine" && memberFilter === null) ||
     (memberFilter !== null &&
-      account?.userId != null &&
-      memberFilter === account.userId);
+      ((account?.userId != null && memberFilter === account.userId) ||
+        Boolean(
+          account?.username &&
+            snapshot.members.some(
+              (m) =>
+                m.id === memberFilter &&
+                m.username.toLowerCase() === account.username!.toLowerCase()
+            )
+        )));
 
   const toggleMyIssues = () => {
     if (!hasCurrentUser) return;
@@ -527,7 +534,7 @@ export function MilestoneBar({ project, snapshot, board }: MilestoneBarProps) {
                     strokeWidth={1.6}
                     style={{ color: "var(--collie-text-muted)" }}
                   />
-                  <span>全员</span>
+                  <span>{scopeFilter === "mine" ? "按成员" : "全员"}</span>
                   <span className="collie-mono-meta">{memberCounts.length}人</span>
                 </>
               )}

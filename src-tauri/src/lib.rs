@@ -3,6 +3,7 @@ pub mod cache;
 pub mod demo;
 pub mod models;
 pub mod providers;
+pub mod review_bot;
 pub mod secrets;
 pub mod time_tracker;
 pub mod window;
@@ -1225,8 +1226,8 @@ async fn check_review_bot_health(
     url: String,
 ) -> Result<ReviewBotHealthStatus, String> {
     let bypass = gitlab::is_private_or_local_url(&url);
-    let client = state.http_client(2, false, bypass)?;
-    Ok(gitlab::check_review_bot_health(&client, &url).await)
+    let client = state.http_client(3, false, bypass)?;
+    Ok(review_bot::check_review_bot_health(&client, &url).await)
 }
 
 #[tauri::command]

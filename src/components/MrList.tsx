@@ -1,46 +1,46 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
-  CheckCircle2,
   ChevronDown,
-  Clock,
   FileDiff,
   GitMerge,
   Kanban,
   List,
   Loader2,
   MessageSquare,
-  RefreshCw,
-  Sparkles,
   Tag,
-  WifiOff,
+  User,
   X,
-  XCircle,
 } from "lucide-react";
-import { api } from "../services/bridge";
 import { useCollieStore } from "../stores/useCollieStore";
-import type {
-  LabelInfo,
-  MergeRequestItem,
-  ProjectConfig,
-  ProjectSnapshot,
-  ReviewBotHealthStatus,
-} from "../types/collie";
+import type { ProjectConfig, ProjectSnapshot } from "../types/collie";
 import {
-  classifyMrReviewStage,
   formatRelativeTime,
+  isMrRelevantToUser,
+} from "../utils/boardHelpers";
+import {
+  DEFAULT_MR_REVIEW_LABEL_COLORS,
   getAllStageConfiguredLabels,
   getEffectiveMrReviewLabels,
   getMrReviewActionState,
   getMrReviewStageMeta,
-  isMrQueuedForReview,
-  isMrRelevantToUser,
   MR_REVIEW_BOARD_COLUMNS,
   type MrReviewColumnKey,
-  type MrReviewStageSummary,
-} from "../utils/boardHelpers";
+} from "../utils/mrReview";
 import { UserAvatar } from "./CollieMark";
+import {
+  MrReviewBoard,
+  type MrReviewBoardColumnData,
+} from "./mr/MrReviewBoard";
+import {
+  MrCiStatusBadge,
+  MrOfflineBanner,
+  MrReviewStageBadge,
+  RequestReviewButton,
+  ReviewBotHealthBadge,
+  useReviewBotHealth,
+} from "./mr/MrReviewControls";
 import { SlidingSegmented } from "./SlidingTabs";
 
 interface MrListProps {
@@ -48,40 +48,15 @@ interface MrListProps {
   snapshot: ProjectSnapshot;
 }
 
-const DEFAULT_REVIEW_LABEL_COLORS: Record<string, string> = {
-  "ai-review::needed": "#1F75CB",
-  "ai-review-running": "#6366F1",
-  "ai-review-retrying": "#F59E0B",
-  "ai-review-paused": "#E11D48",
-  "ai-review::changes-requested": "#D73A4A",
-  "ai-review::needs-human": "#FBCA04",
-  "ai-review::ready-for-human": "#0E8A16",
-};
-
-function isPendingReviewMr(reviewLabels: LabelInfo[]): boolean {
-  if (reviewLabels.length === 0) return true;
-  return reviewLabels.some((l) => {
-    const lower = l.name.toLowerCase();
-    return (
-      lower.includes("needed") ||
-      lower.includes("needs-human") ||
-      lower.includes("ready-for-human") ||
-      lower.includes("paused") ||
-      lower.includes("pending") ||
-      lower.includes("todo") ||
-      lower.includes("待审核") ||
-      lower.includes("waiting")
-    );
-  });
-}
-
 export function MrList({ project, snapshot }: MrListProps) {
   const settings = useCollieStore((s) => s.settings);
-  const scopeFilter = useCollieStore((s) => s.scopeFilter);
+  const mrScopeFilter = useCollieStore((s) => s.mrScopeFilter);
   const mrReviewFilter = useCollieStore((s) => s.mrReviewFilter);
   const mrViewMode = useCollieStore((s) => s.mrViewMode);
   const selectedItem = useCollieStore((s) => s.selectedItem);
+  const requestingReviewKeys = useCollieStore((s) => s.requestingReviewKeys);
 
+  const setMrScopeFilter = useCollieStore((s) => s.setMrScopeFilter);
   const setMrReviewFilter = useCollieStore((s) => s.setMrReviewFilter);
   const setMrViewMode = useCollieStore((s) => s.setMrViewMode);
   const openDetail = useCollieStore((s) => s.openDetail);
@@ -93,62 +68,18 @@ export function MrList({ project, snapshot }: MrListProps) {
   const [removeSourceBranch, setRemoveSourceBranch] = useState(false);
   const [squashMerge, setSquashMerge] = useState(false);
   const [mergingIid, setMergingIid] = useState<number | null>(null);
-  const [requestingReviewIid, setRequestingReviewIid] = useState<number | null>(
-    null
-  );
   const [labelMenuOpen, setLabelMenuOpen] = useState(false);
   const labelMenuRef = useRef<HTMLDivElement>(null);
 
   const healthUrl = project.reviewBotHealthUrl?.trim() || "";
-  const [botHealth, setBotHealth] = useState<ReviewBotHealthStatus | null>(
-    null
-  );
-  const [checkingHealth, setCheckingHealth] = useState(false);
-
-  const fetchBotHealth = useCallback(async () => {
-    if (!healthUrl) {
-      setBotHealth(null);
-      return;
-    }
-    setCheckingHealth(true);
-    try {
-      const status = await api.checkReviewBotHealth(healthUrl);
-      setBotHealth(status);
-    } catch {
-      setBotHealth({
-        reachable: false,
-        ok: false,
-        mode: null,
-        offline: true,
-        activeCount: 0,
-        queuedCount: 0,
-        currentJobs: [],
-        error: "无法连接审核服务",
-      });
-    } finally {
-      setCheckingHealth(false);
-    }
-  }, [healthUrl]);
+  const {
+    status: botHealth,
+    loading: checkingHealth,
+    refresh: refreshBotHealth,
+  } = useReviewBotHealth(healthUrl);
 
   useEffect(() => {
-    if (!healthUrl) {
-      setBotHealth(null);
-      return;
-    }
-    void fetchBotHealth();
-  }, [healthUrl, fetchBotHealth]);
-
-  useEffect(() => {
-    if (!healthUrl || !botHealth?.reachable || botHealth.activeCount <= 0) {
-      return;
-    }
-    const timer = setInterval(() => {
-      void fetchBotHealth();
-    }, 15_000);
-    return () => clearInterval(timer);
-  }, [healthUrl, botHealth?.reachable, botHealth?.activeCount, fetchBotHealth]);
-
-  useEffect(() => {
+    if (!labelMenuOpen) return;
     const onOutside = (e: MouseEvent) => {
       if (
         labelMenuRef.current &&
@@ -159,6 +90,7 @@ export function MrList({ project, snapshot }: MrListProps) {
     };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.stopPropagation();
         setLabelMenuOpen(false);
       }
     };
@@ -168,7 +100,7 @@ export function MrList({ project, snapshot }: MrListProps) {
       document.removeEventListener("mousedown", onOutside);
       document.removeEventListener("keydown", onKeyDown);
     };
-  }, []);
+  }, [labelMenuOpen]);
 
   const handleConfirmMerge = async (mrIid: number) => {
     if (mergingIid !== null) return;
@@ -187,15 +119,10 @@ export function MrList({ project, snapshot }: MrListProps) {
   };
 
   const handleRequestAiReview = async (mrIid: number) => {
-    if (requestingReviewIid !== null || snapshot.offline) return;
-    setRequestingReviewIid(mrIid);
-    try {
-      const updated = await requestMrAiReview(project.id, mrIid);
-      if (updated && healthUrl) {
-        void fetchBotHealth();
-      }
-    } finally {
-      setRequestingReviewIid(null);
+    if (snapshot.offline) return;
+    const updated = await requestMrAiReview(project.id, mrIid);
+    if (updated && healthUrl) {
+      void refreshBotHealth();
     }
   };
 
@@ -204,20 +131,28 @@ export function MrList({ project, snapshot }: MrListProps) {
     [settings, project.accountId]
   );
 
-  const scopedMrs = useMemo(() => {
-    return snapshot.mergeRequests.filter((mr) => {
-      if (mr.state !== "opened") return false;
-      if (
-        scopeFilter === "mine" &&
-        !isMrRelevantToUser(mr, account?.userId, account?.username)
-      ) {
-        return false;
-      }
-      return true;
-    });
-  }, [snapshot.mergeRequests, scopeFilter, account]);
+  const hasCurrentUser = Boolean(account?.userId != null || account?.username);
 
-  const mrWithReviewLabels = useMemo(
+  const openMrs = useMemo(
+    () => snapshot.mergeRequests.filter((mr) => mr.state === "opened"),
+    [snapshot.mergeRequests]
+  );
+
+  const myMrCount = useMemo(() => {
+    if (!hasCurrentUser) return 0;
+    return openMrs.filter((mr) =>
+      isMrRelevantToUser(mr, account?.userId, account?.username)
+    ).length;
+  }, [openMrs, hasCurrentUser, account]);
+
+  const scopedMrs = useMemo(() => {
+    if (mrScopeFilter !== "mine" || !hasCurrentUser) return openMrs;
+    return openMrs.filter((mr) =>
+      isMrRelevantToUser(mr, account?.userId, account?.username)
+    );
+  }, [openMrs, mrScopeFilter, hasCurrentUser, account]);
+
+  const mrEntries = useMemo(
     () =>
       scopedMrs.map((mr) => ({
         mr,
@@ -239,12 +174,16 @@ export function MrList({ project, snapshot }: MrListProps) {
       ])
     );
     for (const configuredName of configuredAll) {
-      const existing = snapshot.labels.find((l) => l.name === configuredName);
-      labelMap.set(configuredName, {
-        name: configuredName,
+      const key = configuredName.trim().toLowerCase();
+      if (!key || labelMap.has(key)) continue;
+      const existing = snapshot.labels.find(
+        (l) => l.name.trim().toLowerCase() === key
+      );
+      labelMap.set(key, {
+        name: existing?.name ?? configuredName,
         color:
           existing?.color ??
-          DEFAULT_REVIEW_LABEL_COLORS[configuredName] ??
+          DEFAULT_MR_REVIEW_LABEL_COLORS[configuredName] ??
           "#64748b",
         count: 0,
       });
@@ -260,14 +199,15 @@ export function MrList({ project, snapshot }: MrListProps) {
     let conflictsCount = 0;
     let ciFailedCount = 0;
 
-    for (const { mr, reviewLabels, stage } of mrWithReviewLabels) {
+    for (const { mr, reviewLabels, stage } of mrEntries) {
       stageCounts[stage.key] += 1;
       for (const lbl of reviewLabels) {
-        const entry = labelMap.get(lbl.name);
+        const key = lbl.name.trim().toLowerCase();
+        const entry = labelMap.get(key);
         if (entry) {
           entry.count += 1;
         } else {
-          labelMap.set(lbl.name, {
+          labelMap.set(key, {
             name: lbl.name,
             color: lbl.color,
             count: 1,
@@ -279,47 +219,53 @@ export function MrList({ project, snapshot }: MrListProps) {
     }
 
     return {
-      total: mrWithReviewLabels.length,
+      total: mrEntries.length,
       labels: Array.from(labelMap.values()),
       stageCounts,
       conflictsCount,
       ciFailedCount,
     };
   }, [
-    mrWithReviewLabels,
+    mrEntries,
     project.reviewLabels,
     project.reviewStageLabels,
     snapshot.labels,
   ]);
 
+  // Reset stale label filter if the filtered label disappeared after sync or settings change.
+  useEffect(() => {
+    if (!mrReviewFilter.startsWith("label:")) return;
+    const targetLower = mrReviewFilter.slice(6).trim().toLowerCase();
+    const stillExists = filterStats.labels.some(
+      (l) => l.name.trim().toLowerCase() === targetLower
+    );
+    if (!stillExists) {
+      setMrReviewFilter("all");
+    }
+  }, [mrReviewFilter, filterStats.labels, setMrReviewFilter]);
+
   const visibleMrs = useMemo(() => {
-    return mrWithReviewLabels.filter(({ mr, reviewLabels, stage }) => {
+    return mrEntries.filter(({ mr, reviewLabels, stage }) => {
       if (mrReviewFilter === "all") return true;
-      if (mrReviewFilter === "pending_review") {
-        return stage.key === "pending" || isPendingReviewMr(reviewLabels);
-      }
       if (mrReviewFilter.startsWith("stage:")) {
-        const targetStage = mrReviewFilter.slice(6) as MrReviewColumnKey;
-        return stage.key === targetStage;
+        return stage.key === mrReviewFilter.slice(6);
       }
       if (mrReviewFilter === "conflicts") return mr.hasConflicts;
       if (mrReviewFilter === "ci_failed") return mr.pipelineStatus === "failed";
       if (mrReviewFilter.startsWith("label:")) {
-        const target = mrReviewFilter.slice(6);
-        return reviewLabels.some((l) => l.name === target);
+        const targetLower = mrReviewFilter.slice(6).trim().toLowerCase();
+        return reviewLabels.some(
+          (l) => l.name.trim().toLowerCase() === targetLower
+        );
       }
       return true;
     });
-  }, [mrWithReviewLabels, mrReviewFilter]);
+  }, [mrEntries, mrReviewFilter]);
 
-  const boardColumns = useMemo(() => {
+  const boardColumns: MrReviewBoardColumnData[] = useMemo(() => {
     const buckets: Record<
       MrReviewColumnKey,
-      Array<{
-        mr: MergeRequestItem;
-        stage: MrReviewStageSummary;
-        queued: boolean;
-      }>
+      MrReviewBoardColumnData["items"]
     > = {
       pending: [],
       running: [],
@@ -328,20 +274,19 @@ export function MrList({ project, snapshot }: MrListProps) {
       ready_for_human: [],
     };
 
-    for (const entry of mrWithReviewLabels) {
-      const stageKey = classifyMrReviewStage(entry.mr, project);
-      const queued = isMrQueuedForReview(entry.mr, project);
-      buckets[stageKey].push({ mr: entry.mr, stage: entry.stage, queued });
+    for (const entry of mrEntries) {
+      buckets[entry.stage.key].push({ mr: entry.mr, stage: entry.stage });
     }
 
-    // Put explicitly queued MRs above untriggered MRs inside the "待审核" column
-    buckets.pending.sort((a, b) => Number(b.queued) - Number(a.queued));
+    buckets.pending.sort(
+      (a, b) => Number(b.stage.queued) - Number(a.stage.queued)
+    );
 
     return MR_REVIEW_BOARD_COLUMNS.map((meta) => ({
       meta,
       items: buckets[meta.key],
     }));
-  }, [mrWithReviewLabels, project]);
+  }, [mrEntries]);
 
   const headerControls = (
     <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -372,10 +317,56 @@ export function MrList({ project, snapshot }: MrListProps) {
           ]}
         />
 
+        {hasCurrentUser && (
+          <button
+            type="button"
+            onClick={() =>
+              setMrScopeFilter(mrScopeFilter === "mine" ? "all" : "mine")
+            }
+            className="h-8 px-2.5 rounded-lg text-[13px] font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--collie-glass-hover)]"
+            style={{
+              background:
+                mrScopeFilter === "mine"
+                  ? "var(--collie-accent-soft)"
+                  : "var(--collie-glass-subtle)",
+              color:
+                mrScopeFilter === "mine"
+                  ? "var(--collie-accent-text)"
+                  : "var(--collie-text-primary)",
+            }}
+            title={
+              mrScopeFilter === "mine"
+                ? "当前仅看与我相关的 MR（再次点击恢复全部）"
+                : "快捷切换：仅看与我相关的 MR"
+            }
+            aria-pressed={mrScopeFilter === "mine"}
+          >
+            <User
+              className="w-3.5 h-3.5 shrink-0"
+              strokeWidth={1.7}
+              style={{
+                color:
+                  mrScopeFilter === "mine"
+                    ? "var(--collie-accent-text)"
+                    : "var(--collie-text-muted)",
+              }}
+            />
+            <span>我的</span>
+            <span
+              className="collie-mono-meta"
+              style={
+                mrScopeFilter === "mine"
+                  ? { color: "var(--collie-accent-text)" }
+                  : undefined
+              }
+            >
+              {myMrCount}
+            </span>
+          </button>
+        )}
+
         {mrViewMode === "board" && (
-          <span className="collie-mono-meta">
-            Open MR · {mrWithReviewLabels.length}
-          </span>
+          <span className="collie-mono-meta">Open MR · {mrEntries.length}</span>
         )}
       </div>
 
@@ -384,7 +375,7 @@ export function MrList({ project, snapshot }: MrListProps) {
           healthUrl={healthUrl}
           status={botHealth}
           loading={checkingHealth}
-          onRefresh={() => void fetchBotHealth()}
+          onRefresh={() => void refreshBotHealth()}
         />
       )}
     </div>
@@ -401,156 +392,33 @@ export function MrList({ project, snapshot }: MrListProps) {
           style={{ borderColor: "var(--collie-border)" }}
         >
           {snapshot.offline && (
-            <OfflineBanner onRetry={() => void syncProject(project.id, true)} />
+            <MrOfflineBanner onRetry={() => void syncProject(project.id, true)} />
           )}
           {headerControls}
         </div>
 
-        {/* 5-Column MR Review Kanban Board */}
-        <div className="flex-1 min-h-0 overflow-x-auto overflow-y-hidden collie-scroll px-6 py-4">
-          <div className="h-full flex items-stretch gap-3.5 min-w-max">
-            {boardColumns.map(({ meta, items }) => (
-              <section
-                key={meta.key}
-                className="w-[292px] shrink-0 h-full flex flex-col rounded-xl border"
-                style={{
-                  background: "var(--collie-glass-subtle)",
-                  borderColor: "var(--collie-border)",
-                }}
-              >
-                <div
-                  className="px-3.5 py-2.5 border-b flex items-center justify-between gap-2 shrink-0"
-                  style={{ borderColor: "var(--collie-border)" }}
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span
-                      className="w-2 h-2 rounded-full shrink-0"
-                      style={{ backgroundColor: meta.color }}
-                    />
-                    <span className="text-[13px] font-semibold truncate">
-                      {meta.title}
-                    </span>
-                  </div>
-                  <span className="collie-mono-meta shrink-0">
-                    {items.length}
-                  </span>
-                </div>
-
-                <div className="flex-1 min-h-0 overflow-y-auto collie-scroll p-2.5 space-y-2.5">
-                  {items.length === 0 ? (
-                    <div
-                      className="py-10 text-center text-[12px]"
-                      style={{ color: "var(--collie-text-muted)" }}
-                    >
-                      暂无 MR
-                    </div>
-                  ) : (
-                    items.map(({ mr, stage }) => {
-                      const isSelected =
-                        selectedItem?.kind === "mr" &&
-                        selectedItem.projectId === project.id &&
-                        selectedItem.iid === mr.iid;
-                      const action = getMrReviewActionState(mr, project);
-                      const isRequesting = requestingReviewIid === mr.iid;
-                      return (
-                        <div
-                          key={mr.id}
-                          onClick={() =>
-                            openDetail({
-                              kind: "mr",
-                              projectId: project.id,
-                              iid: mr.iid,
-                              todoId: mr.todoId,
-                            })
-                          }
-                          className="rounded-xl border p-3 cursor-pointer transition-colors space-y-2.5"
-                          style={{
-                            background: isSelected
-                              ? "var(--collie-accent-soft)"
-                              : "var(--collie-glass-strong)",
-                            borderColor: isSelected
-                              ? "var(--collie-accent)"
-                              : "var(--collie-border)",
-                            boxShadow: "var(--collie-shadow-xs)",
-                          }}
-                        >
-                          <div className="space-y-1.5">
-                            <div className="flex items-start justify-between gap-2">
-                              <span className="text-[13px] font-medium leading-[1.45] line-clamp-2">
-                                {mr.title}
-                              </span>
-                              {mr.hasMentionForMe && (
-                                <span
-                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-medium leading-none shrink-0"
-                                  style={{
-                                    background: "var(--collie-danger-soft)",
-                                    color: "var(--collie-danger)",
-                                  }}
-                                >
-                                  @我
-                                </span>
-                              )}
-                            </div>
-
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <MrReviewStageBadge stage={stage} />
-                              {mr.draft && (
-                                <span className="collie-mono-meta px-1.5 py-0.5 rounded bg-[var(--collie-glass-subtle)]">
-                                  Draft
-                                </span>
-                              )}
-                            </div>
-                          </div>
-
-                          <div className="collie-mono-meta truncate">
-                            !{mr.iid} · {mr.sourceBranch} → {mr.targetBranch}
-                          </div>
-
-                          <div className="flex items-center justify-between gap-2 pt-1 border-t" style={{ borderColor: "var(--collie-border)" }}>
-                            <div className="flex items-center gap-2 min-w-0">
-                              {mr.author && (
-                                <span className="inline-flex items-center gap-1.5 min-w-0 text-[12px]" style={{ color: "var(--collie-text-secondary)" }}>
-                                  <UserAvatar user={mr.author} size="xs" />
-                                  <span className="truncate max-w-[78px]">
-                                    {mr.author.name}
-                                  </span>
-                                </span>
-                              )}
-                              <CiStatusBadge status={mr.pipelineStatus} compact />
-                              {mr.hasConflicts && (
-                                <span
-                                  className="inline-flex items-center text-[11px]"
-                                  style={{ color: "var(--collie-danger)" }}
-                                  title="存在分支冲突"
-                                >
-                                  <AlertTriangle className="w-3.5 h-3.5" strokeWidth={1.6} />
-                                </span>
-                              )}
-                            </div>
-
-                            <RequestReviewButton
-                              action={action}
-                              loading={isRequesting}
-                              offline={snapshot.offline}
-                              compact
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void handleRequestAiReview(mr.iid);
-                              }}
-                            />
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              </section>
-            ))}
-          </div>
-        </div>
+        <MrReviewBoard
+          project={project}
+          columns={boardColumns}
+          selectedItem={selectedItem}
+          offline={snapshot.offline}
+          requestingReviewKeys={requestingReviewKeys}
+          onOpenDetail={openDetail}
+          onRequestReview={(mrIid) => void handleRequestAiReview(mrIid)}
+        />
       </div>
     );
   }
+
+  const selectedLabelName = mrReviewFilter.startsWith("label:")
+    ? mrReviewFilter.slice(6)
+    : null;
+  const selectedLabel = selectedLabelName
+    ? filterStats.labels.find(
+        (l) =>
+          l.name.trim().toLowerCase() === selectedLabelName.trim().toLowerCase()
+      ) ?? null
+    : null;
 
   return (
     <div
@@ -559,10 +427,9 @@ export function MrList({ project, snapshot }: MrListProps) {
     >
       <div className="max-w-5xl mx-auto px-8 py-6 space-y-5">
         {snapshot.offline && (
-          <OfflineBanner onRetry={() => void syncProject(project.id, true)} />
+          <MrOfflineBanner onRetry={() => void syncProject(project.id, true)} />
         )}
 
-        {/* Top Bar: View Toggle + Optional Read-Only Health Badge */}
         {headerControls}
 
         {/* Quiet Borderless Filter Bar + Review Label Dropdown */}
@@ -577,22 +444,23 @@ export function MrList({ project, snapshot }: MrListProps) {
               count={filterStats.total}
               onClick={() => setMrReviewFilter("all")}
             />
-            {MR_REVIEW_BOARD_COLUMNS.map((col) => (
-              <FilterTab
-                key={col.key}
-                active={mrReviewFilter === `stage:${col.key}`}
-                label={col.title}
-                count={filterStats.stageCounts[col.key]}
-                dotColor={col.color}
-                onClick={() =>
-                  setMrReviewFilter(
-                    mrReviewFilter === `stage:${col.key}`
-                      ? "all"
-                      : `stage:${col.key}`
-                  )
-                }
-              />
-            ))}
+            {MR_REVIEW_BOARD_COLUMNS.map((col) => {
+              const filterKey = `stage:${col.key}` as const;
+              return (
+                <FilterTab
+                  key={col.key}
+                  active={mrReviewFilter === filterKey}
+                  label={col.title}
+                  count={filterStats.stageCounts[col.key]}
+                  dotColor={col.color}
+                  onClick={() =>
+                    setMrReviewFilter(
+                      mrReviewFilter === filterKey ? "all" : filterKey
+                    )
+                  }
+                />
+              );
+            })}
             <FilterTab
               active={mrReviewFilter === "conflicts"}
               label="有冲突"
@@ -609,169 +477,162 @@ export function MrList({ project, snapshot }: MrListProps) {
             />
           </div>
 
-          {filterStats.labels.length > 0 && (() => {
-            const selectedLabelName = mrReviewFilter.startsWith("label:")
-              ? mrReviewFilter.slice(6)
-              : null;
-            const selectedLabel = selectedLabelName
-              ? filterStats.labels.find((l) => l.name === selectedLabelName) ??
-                null
-              : null;
+          {filterStats.labels.length > 0 && (
+            <div className="relative ml-auto shrink-0" ref={labelMenuRef}>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setLabelMenuOpen((v) => !v)}
+                  className="h-8 px-2.5 rounded-lg text-[13px] font-medium inline-flex items-center gap-2 transition-colors hover:bg-[var(--collie-glass-hover)]"
+                  style={{
+                    background: selectedLabel
+                      ? "var(--collie-accent-soft)"
+                      : "var(--collie-glass-subtle)",
+                    color: selectedLabel
+                      ? "var(--collie-accent-text)"
+                      : "var(--collie-text-primary)",
+                  }}
+                  aria-label="按审核标签筛选"
+                >
+                  {selectedLabel ? (
+                    <>
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: selectedLabel.color }}
+                      />
+                      <span className="max-w-[180px] truncate">
+                        {selectedLabel.name}
+                      </span>
+                      <span
+                        className="collie-mono-meta"
+                        style={{ color: "var(--collie-accent-text)" }}
+                      >
+                        {selectedLabel.count}
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <Tag
+                        className="w-3.5 h-3.5 shrink-0"
+                        strokeWidth={1.6}
+                        style={{ color: "var(--collie-text-muted)" }}
+                      />
+                      <span>审核标签</span>
+                      <span className="collie-mono-meta">
+                        {filterStats.labels.length}
+                      </span>
+                    </>
+                  )}
+                  <ChevronDown
+                    className="w-3.5 h-3.5 shrink-0"
+                    strokeWidth={1.6}
+                    style={{ color: "var(--collie-text-muted)" }}
+                  />
+                </button>
 
-            return (
-              <div className="relative shrink-0" ref={labelMenuRef}>
-                <div className="flex items-center gap-1">
+                {selectedLabel && (
                   <button
                     type="button"
-                    onClick={() => setLabelMenuOpen((v) => !v)}
-                    className="h-8 px-2.5 rounded-lg text-[13px] font-medium inline-flex items-center gap-2 transition-colors hover:bg-[var(--collie-glass-hover)]"
+                    onClick={() => setMrReviewFilter("all")}
+                    className="collie-ghost w-7 h-7 rounded-lg flex items-center justify-center"
+                    title="清除标签筛选"
+                    aria-label="清除标签筛选"
+                  >
+                    <X className="w-3.5 h-3.5" strokeWidth={1.6} />
+                  </button>
+                )}
+              </div>
+
+              {labelMenuOpen && (
+                <div
+                  data-collie-menu-open="true"
+                  className="glass-popover absolute right-0 top-10 w-64 rounded-xl p-1.5 z-50"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMrReviewFilter("all");
+                      setLabelMenuOpen(false);
+                    }}
+                    className="w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 text-[13px] transition-colors hover:bg-[var(--collie-glass-subtle)]"
                     style={{
-                      background: selectedLabel
+                      background: !selectedLabel
                         ? "var(--collie-accent-soft)"
-                        : "var(--collie-glass-subtle)",
-                      color: selectedLabel
+                        : "transparent",
+                      color: !selectedLabel
                         ? "var(--collie-accent-text)"
                         : "var(--collie-text-primary)",
                     }}
-                    aria-label="按审核标签筛选"
                   >
-                    {selectedLabel ? (
-                      <>
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: selectedLabel.color }}
-                        />
-                        <span className="max-w-[180px] truncate">
-                          {selectedLabel.name}
-                        </span>
-                        <span
-                          className="collie-mono-meta"
-                          style={{ color: "var(--collie-accent-text)" }}
-                        >
-                          {selectedLabel.count}
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <Tag
-                          className="w-3.5 h-3.5 shrink-0"
-                          strokeWidth={1.6}
-                          style={{ color: "var(--collie-text-muted)" }}
-                        />
-                        <span>审核标签</span>
-                        <span className="collie-mono-meta">
-                          {filterStats.labels.length}
-                        </span>
-                      </>
-                    )}
-                    <ChevronDown
-                      className="w-3.5 h-3.5 shrink-0"
-                      strokeWidth={1.6}
-                      style={{ color: "var(--collie-text-muted)" }}
-                    />
+                    <span className="font-medium">全部审核标签</span>
+                    <span className="inline-flex items-center gap-1.5 shrink-0">
+                      <span className="collie-mono-meta">
+                        {filterStats.total}
+                      </span>
+                      {!selectedLabel && (
+                        <Check className="w-3.5 h-3.5" strokeWidth={1.6} />
+                      )}
+                    </span>
                   </button>
 
-                  {selectedLabel && (
-                    <button
-                      type="button"
-                      onClick={() => setMrReviewFilter("all")}
-                      className="collie-ghost w-7 h-7 rounded-lg flex items-center justify-center"
-                      title="清除标签筛选"
-                      aria-label="清除标签筛选"
-                    >
-                      <X className="w-3.5 h-3.5" strokeWidth={1.6} />
-                    </button>
-                  )}
-                </div>
+                  <div
+                    className="my-1 border-t"
+                    style={{ borderColor: "var(--collie-border)" }}
+                  />
 
-                {labelMenuOpen && (
-                  <div className="glass-popover absolute right-0 top-10 w-64 rounded-xl p-1.5 z-50">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMrReviewFilter("all");
-                        setLabelMenuOpen(false);
-                      }}
-                      className="w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 text-[13px] transition-colors hover:bg-[var(--collie-glass-subtle)]"
-                      style={{
-                        background:
-                          !selectedLabel
-                            ? "var(--collie-accent-soft)"
-                            : "transparent",
-                        color:
-                          !selectedLabel
-                            ? "var(--collie-accent-text)"
-                            : "var(--collie-text-primary)",
-                      }}
-                    >
-                      <span className="font-medium">全部审核标签</span>
-                      <span className="inline-flex items-center gap-1.5 shrink-0">
-                        <span className="collie-mono-meta">
-                          {filterStats.total}
-                        </span>
-                        {!selectedLabel && (
-                          <Check className="w-3.5 h-3.5" strokeWidth={1.6} />
-                        )}
-                      </span>
-                    </button>
-
-                    <div
-                      className="my-1 border-t"
-                      style={{ borderColor: "var(--collie-border)" }}
-                    />
-
-                    <div className="max-h-72 overflow-y-auto collie-scroll space-y-0.5">
-                      {filterStats.labels.map((lbl) => {
-                        const active = selectedLabelName === lbl.name;
-                        return (
-                          <button
-                            key={lbl.name}
-                            type="button"
-                            onClick={() => {
-                              setMrReviewFilter(
-                                active ? "all" : `label:${lbl.name}`
-                              );
-                              setLabelMenuOpen(false);
-                            }}
-                            className="w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 text-[13px] transition-colors hover:bg-[var(--collie-glass-subtle)]"
-                            style={{
-                              background: active
-                                ? "var(--collie-accent-soft)"
-                                : "transparent",
-                              color: active
-                                ? "var(--collie-accent-text)"
-                                : "var(--collie-text-primary)",
-                            }}
-                          >
-                            <span className="inline-flex items-center gap-2 min-w-0">
-                              <span
-                                className="w-2 h-2 rounded-full shrink-0"
-                                style={{ backgroundColor: lbl.color }}
+                  <div className="max-h-72 overflow-y-auto collie-scroll space-y-0.5">
+                    {filterStats.labels.map((lbl) => {
+                      const active =
+                        selectedLabelName?.trim().toLowerCase() ===
+                        lbl.name.trim().toLowerCase();
+                      return (
+                        <button
+                          key={lbl.name}
+                          type="button"
+                          onClick={() => {
+                            setMrReviewFilter(
+                              active ? "all" : `label:${lbl.name}`
+                            );
+                            setLabelMenuOpen(false);
+                          }}
+                          className="w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 text-[13px] transition-colors hover:bg-[var(--collie-glass-subtle)]"
+                          style={{
+                            background: active
+                              ? "var(--collie-accent-soft)"
+                              : "transparent",
+                            color: active
+                              ? "var(--collie-accent-text)"
+                              : "var(--collie-text-primary)",
+                          }}
+                        >
+                          <span className="inline-flex items-center gap-2 min-w-0">
+                            <span
+                              className="w-2 h-2 rounded-full shrink-0"
+                              style={{ backgroundColor: lbl.color }}
+                            />
+                            <span className="truncate font-medium">
+                              {lbl.name}
+                            </span>
+                          </span>
+                          <span className="inline-flex items-center gap-1.5 shrink-0">
+                            <span className="collie-mono-meta">
+                              {lbl.count}
+                            </span>
+                            {active && (
+                              <Check
+                                className="w-3.5 h-3.5"
+                                strokeWidth={1.6}
                               />
-                              <span className="truncate font-medium">
-                                {lbl.name}
-                              </span>
-                            </span>
-                            <span className="inline-flex items-center gap-1.5 shrink-0">
-                              <span className="collie-mono-meta">
-                                {lbl.count}
-                              </span>
-                              {active && (
-                                <Check
-                                  className="w-3.5 h-3.5"
-                                  strokeWidth={1.6}
-                                />
-                              )}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
+                            )}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
-                )}
-              </div>
-            );
-          })()}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Open Hairline-Divided MR Rows */}
@@ -793,6 +654,9 @@ export function MrList({ project, snapshot }: MrListProps) {
                 selectedItem.projectId === project.id &&
                 selectedItem.iid === mr.iid;
               const reviewAction = getMrReviewActionState(mr, project);
+              const isRequesting = Boolean(
+                requestingReviewKeys[`${project.id}:${mr.iid}`]
+              );
               return (
                 <div
                   key={mr.id}
@@ -869,13 +733,16 @@ export function MrList({ project, snapshot }: MrListProps) {
                     </div>
 
                     <div className="flex items-center gap-2.5 shrink-0 collie-mono-meta">
-                      <CiStatusBadge status={mr.pipelineStatus} />
+                      <MrCiStatusBadge status={mr.pipelineStatus} />
                       {mr.hasConflicts && (
                         <span
                           className="inline-flex items-center gap-1 font-sans text-[11.5px] font-medium"
                           style={{ color: "var(--collie-danger)" }}
                         >
-                          <AlertTriangle className="w-3.5 h-3.5" strokeWidth={1.6} />
+                          <AlertTriangle
+                            className="w-3.5 h-3.5"
+                            strokeWidth={1.6}
+                          />
                           冲突
                         </span>
                       )}
@@ -892,12 +759,15 @@ export function MrList({ project, snapshot }: MrListProps) {
                         className="inline-flex items-center gap-1"
                         title="评论数"
                       >
-                        <MessageSquare className="w-3.5 h-3.5" strokeWidth={1.6} />
+                        <MessageSquare
+                          className="w-3.5 h-3.5"
+                          strokeWidth={1.6}
+                        />
                         {mr.userNotesCount}
                       </span>
                       <RequestReviewButton
                         action={reviewAction}
-                        loading={requestingReviewIid === mr.iid}
+                        loading={isRequesting}
                         offline={snapshot.offline}
                         onClick={(e) => {
                           e.stopPropagation();
@@ -906,7 +776,9 @@ export function MrList({ project, snapshot }: MrListProps) {
                       />
                       <button
                         type="button"
-                        disabled={snapshot.offline || mr.draft || mr.hasConflicts}
+                        disabled={
+                          snapshot.offline || mr.draft || mr.hasConflicts
+                        }
                         onClick={(e) => {
                           e.stopPropagation();
                           if (confirmMrIid === mr.iid) {
@@ -926,10 +798,10 @@ export function MrList({ project, snapshot }: MrListProps) {
                           snapshot.offline
                             ? "当前离线，无法合并"
                             : mr.draft
-                            ? "Draft MR 暂不可合并"
-                            : mr.hasConflicts
-                            ? "请先解决分支冲突"
-                            : `合并 ${mr.sourceBranch} → ${mr.targetBranch}`
+                              ? "Draft MR 暂不可合并"
+                              : mr.hasConflicts
+                                ? "请先解决分支冲突"
+                                : `合并 ${mr.sourceBranch} → ${mr.targetBranch}`
                         }
                       >
                         <GitMerge className="w-3.5 h-3.5" strokeWidth={1.6} />
@@ -1030,193 +902,6 @@ export function MrList({ project, snapshot }: MrListProps) {
   );
 }
 
-function MrReviewStageBadge({ stage }: { stage: MrReviewStageSummary }) {
-  return (
-    <span
-      className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[11.5px] font-medium leading-tight shrink-0"
-      style={{
-        background: stage.hasReviewLabel
-          ? "var(--collie-glass-strong)"
-          : "var(--collie-glass-subtle)",
-        borderColor: stage.hasReviewLabel
-          ? "var(--collie-border-strong)"
-          : "var(--collie-border)",
-        color: stage.hasReviewLabel
-          ? "var(--collie-text-primary)"
-          : "var(--collie-text-muted)",
-      }}
-      title={`当前审核阶段：${stage.title}`}
-    >
-      <span
-        className="w-2 h-2 rounded-full shrink-0"
-        style={{ backgroundColor: stage.color }}
-      />
-      <span>{stage.title}</span>
-    </span>
-  );
-}
-
-function OfflineBanner({ onRetry }: { onRetry: () => void }) {
-  return (
-    <div
-      className="rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-[13px]"
-      style={{
-        background: "var(--collie-warning-soft)",
-        color: "var(--collie-warning)",
-      }}
-    >
-      <div className="flex items-center gap-2 min-w-0">
-        <WifiOff className="w-4 h-4 shrink-0" strokeWidth={1.6} />
-        <span className="truncate">暂不可用，当前显示上次缓存的 MR 列表</span>
-      </div>
-      <button
-        type="button"
-        onClick={onRetry}
-        className="h-7 px-2.5 rounded-lg text-[12.5px] font-medium shrink-0 transition-opacity hover:opacity-80"
-        style={{
-          background: "var(--collie-glass-strong)",
-          color: "var(--collie-text-primary)",
-        }}
-      >
-        重试
-      </button>
-    </div>
-  );
-}
-
-function RequestReviewButton({
-  action,
-  loading,
-  offline,
-  compact = false,
-  onClick,
-}: {
-  action: ReturnType<typeof getMrReviewActionState>;
-  loading: boolean;
-  offline: boolean;
-  compact?: boolean;
-  onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
-}) {
-  const isDisabled = offline || loading || action.disabled;
-  return (
-    <button
-      type="button"
-      disabled={isDisabled}
-      onClick={onClick}
-      className={`${
-        compact ? "h-6 px-2 text-[11.5px]" : "h-7 px-2.5 text-[12.5px]"
-      } rounded-lg font-sans font-medium inline-flex items-center gap-1 border transition-colors disabled:opacity-50 disabled:cursor-not-allowed shrink-0 hover:bg-[var(--collie-glass-hover)]`}
-      style={{
-        background: "var(--collie-glass-strong)",
-        borderColor: "var(--collie-border-strong)",
-        color:
-          action.kind === "running"
-            ? "var(--collie-accent-text)"
-            : "var(--collie-text-primary)",
-      }}
-      title={
-        offline
-          ? "当前离线，无法更新 MR 标签"
-          : action.kind === "running"
-            ? "AI 审核正在进行中"
-            : action.kind === "queued"
-              ? "已带有触发标签，等待审核服务拉取"
-              : "通过标准 GitLab API 打上审核触发标签"
-      }
-    >
-      {loading || action.kind === "running" ? (
-        <Loader2 className="w-3 h-3 animate-spin" strokeWidth={1.7} />
-      ) : (
-        <Sparkles className="w-3 h-3" strokeWidth={1.7} />
-      )}
-      <span>{loading ? "标记中" : action.label}</span>
-    </button>
-  );
-}
-
-function ReviewBotHealthBadge({
-  healthUrl,
-  status,
-  loading,
-  onRefresh,
-}: {
-  healthUrl: string;
-  status: ReviewBotHealthStatus | null;
-  loading: boolean;
-  onRefresh: () => void;
-}) {
-  const isReachable = Boolean(status?.reachable && status?.ok);
-  const isActive = isReachable && (status?.activeCount ?? 0) > 0;
-  const isIntranetOffline = isReachable && Boolean(status?.offline);
-
-  let dotColor = "#94a3b8";
-  let textColor = "var(--collie-text-muted)";
-  let bg = "var(--collie-glass-subtle)";
-  let label = loading && !status ? "检查审核服务" : "审核服务离线";
-
-  if (isActive) {
-    dotColor = "#6366F1";
-    textColor = "var(--collie-accent-text)";
-    bg = "var(--collie-accent-soft)";
-    label = `审核中 (${status!.activeCount})`;
-  } else if (isIntranetOffline) {
-    dotColor = "#F59E0B";
-    textColor = "var(--collie-warning)";
-    bg = "var(--collie-warning-soft)";
-    label = "内网离线";
-  } else if (isReachable) {
-    dotColor = "#0E8A16";
-    textColor = "var(--collie-success)";
-    bg = "var(--collie-success-soft)";
-    label = "审核在线";
-  }
-
-  const jobSummary =
-    status?.currentJobs && status.currentJobs.length > 0
-      ? ` · 当前任务: ${status.currentJobs
-          .map((j) => `${j.project || ""} !${j.mrIid}`.trim())
-          .join(", ")}`
-      : "";
-  const tooltip = status?.reachable
-    ? `${healthUrl} · mode=${status.mode || "unknown"} · 队列=${status.queuedCount}${jobSummary}（点击刷新）`
-    : `${healthUrl} · ${status?.error || "不可达"}（点击重试）`;
-
-  return (
-    <button
-      type="button"
-      onClick={onRefresh}
-      disabled={loading}
-      title={tooltip}
-      className="h-7 px-2.5 rounded-lg border text-[12px] font-medium inline-flex items-center gap-1.5 transition-opacity hover:opacity-85 shrink-0"
-      style={{
-        background: bg,
-        borderColor: "var(--collie-border)",
-        color: textColor,
-      }}
-    >
-      {isActive ? (
-        <Loader2 className="w-3 h-3 animate-spin" strokeWidth={1.8} />
-      ) : (
-        <span
-          className="w-1.5 h-1.5 rounded-full shrink-0"
-          style={{ backgroundColor: dotColor }}
-        />
-      )}
-      <span>{label}</span>
-      {isReachable && status?.mode === "dry-run" && (
-        <span className="collie-mono-meta opacity-75">dry-run</span>
-      )}
-      {isReachable && (status?.queuedCount ?? 0) > 0 && (
-        <span className="collie-mono-meta">+{status!.queuedCount}</span>
-      )}
-      <RefreshCw
-        className={`w-3 h-3 opacity-60 ${loading ? "animate-spin" : ""}`}
-        strokeWidth={1.6}
-      />
-    </button>
-  );
-}
-
 function FilterTab({
   active,
   label,
@@ -1241,13 +926,13 @@ function FilterTab({
         background: active
           ? "var(--collie-accent-soft)"
           : tone === "danger"
-          ? "var(--collie-danger-soft)"
-          : "transparent",
+            ? "var(--collie-danger-soft)"
+            : "transparent",
         color: active
           ? "var(--collie-accent-text)"
           : tone === "danger"
-          ? "var(--collie-danger)"
-          : "var(--collie-text-secondary)",
+            ? "var(--collie-danger)"
+            : "var(--collie-text-secondary)",
       }}
     >
       {dotColor && (
@@ -1263,68 +948,12 @@ function FilterTab({
           active
             ? { color: "var(--collie-accent-text)" }
             : tone === "danger"
-            ? { color: "var(--collie-danger)" }
-            : undefined
+              ? { color: "var(--collie-danger)" }
+              : undefined
         }
       >
         {count}
       </span>
     </button>
-  );
-}
-
-function CiStatusBadge({
-  status,
-  compact = false,
-}: {
-  status?: string | null;
-  compact?: boolean;
-}) {
-  if (!status) return null;
-  if (status === "success") {
-    return (
-      <span
-        className="inline-flex items-center gap-1 font-sans text-[11.5px]"
-        style={{ color: "var(--collie-success)" }}
-        title="CI 通过"
-      >
-        <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.6} />
-        {!compact && "通过"}
-      </span>
-    );
-  }
-  if (status === "failed") {
-    return (
-      <span
-        className="inline-flex items-center gap-1 font-sans text-[11.5px] font-medium"
-        style={{ color: "var(--collie-danger)" }}
-        title="CI 失败"
-      >
-        <XCircle className="w-3.5 h-3.5" strokeWidth={1.6} />
-        {!compact && "失败"}
-      </span>
-    );
-  }
-  if (status === "running") {
-    return (
-      <span
-        className="inline-flex items-center gap-1 font-sans text-[11.5px]"
-        style={{ color: "var(--collie-accent-text)" }}
-        title="CI 运行中"
-      >
-        <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.6} />
-        {!compact && "运行中"}
-      </span>
-    );
-  }
-  return (
-    <span
-      className="inline-flex items-center gap-1 font-sans text-[11.5px]"
-      style={{ color: "var(--collie-warning)" }}
-      title={`CI: ${status}`}
-    >
-      <Clock className="w-3.5 h-3.5" strokeWidth={1.6} />
-      {!compact && status}
-    </span>
   );
 }

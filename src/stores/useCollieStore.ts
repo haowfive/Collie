@@ -18,6 +18,7 @@ import {
   reorderIssuesList,
   type BoardSortMode,
 } from "../utils/boardHelpers";
+import type { MrReviewFilter } from "../utils/mrReview";
 
 export type ActiveView = "overview" | "project";
 export type ActiveTab = "overview" | "board" | "mrs";
@@ -70,11 +71,13 @@ export interface CollieState {
   activeTab: ActiveTab;
   activeBoardIds: Record<string, number>;
   scopeFilter: ScopeFilter;
+  mrScopeFilter: ScopeFilter;
   milestoneFilter: number | null;
   memberFilter: number | null;
   boardSortMode: BoardSortMode;
-  mrReviewFilter: string;
+  mrReviewFilter: MrReviewFilter;
   mrViewMode: "list" | "board";
+  requestingReviewKeys: Record<string, boolean>;
   overview: OverviewSnapshot | null;
   snapshots: Record<string, ProjectSnapshot>;
   lastSyncedAt: Record<string, number>;
@@ -97,10 +100,11 @@ export interface CollieState {
   setActiveTab: (tab: ActiveTab) => void;
   setActiveBoardId: (projectId: string, boardId: number) => void;
   setScopeFilter: (scope: ScopeFilter) => void;
+  setMrScopeFilter: (scope: ScopeFilter) => void;
   setMilestoneFilter: (milestoneId: number | null) => void;
   setMemberFilter: (memberId: number | null) => void;
   setBoardSortMode: (mode: BoardSortMode) => void;
-  setMrReviewFilter: (filter: string) => void;
+  setMrReviewFilter: (filter: MrReviewFilter) => void;
   setMrViewMode: (mode: "list" | "board") => void;
 
   syncOverview: (force?: boolean) => Promise<void>;
@@ -183,11 +187,13 @@ export const useCollieStore = create<CollieState>((set, get) => ({
   activeTab: "overview",
   activeBoardIds: {},
   scopeFilter: "all",
+  mrScopeFilter: "all",
   milestoneFilter: null,
   memberFilter: null,
   boardSortMode: "board",
   mrReviewFilter: "all",
   mrViewMode: "list",
+  requestingReviewKeys: {},
   overview: null,
   snapshots: {},
   lastSyncedAt: {},
@@ -291,6 +297,7 @@ export const useCollieStore = create<CollieState>((set, get) => ({
       activeProjectId: projectId,
       activeTab: nextTab,
       scopeFilter: "all",
+      mrScopeFilter: "all",
       milestoneFilter: null,
       memberFilter: null,
       mrReviewFilter: "all",
@@ -330,6 +337,7 @@ export const useCollieStore = create<CollieState>((set, get) => ({
       scopeFilter,
       memberFilter: scopeFilter === "mine" ? null : state.memberFilter,
     })),
+  setMrScopeFilter: (mrScopeFilter) => set({ mrScopeFilter }),
   setMilestoneFilter: (milestoneFilter) => set({ milestoneFilter }),
   setMemberFilter: (memberFilter) =>
     set((state) => ({
@@ -761,6 +769,11 @@ export const useCollieStore = create<CollieState>((set, get) => ({
   },
 
   requestMrAiReview: async (projectId, mrIid) => {
+    const key = `${projectId}:${mrIid}`;
+    if (get().requestingReviewKeys[key]) return null;
+    set((state) => ({
+      requestingReviewKeys: { ...state.requestingReviewKeys, [key]: true },
+    }));
     try {
       const updated = await api.requestMrAiReview({ projectId, mrIid });
       set((state) => {
@@ -768,7 +781,12 @@ export const useCollieStore = create<CollieState>((set, get) => ({
         if (!snap) return state;
         const nextLabels = [...snap.labels];
         for (const lbl of updated.labels) {
-          if (!nextLabels.some((existing) => existing.name === lbl.name)) {
+          if (
+            !nextLabels.some(
+              (existing) =>
+                existing.name.toLowerCase() === lbl.name.toLowerCase()
+            )
+          ) {
             nextLabels.push(lbl);
           }
         }
@@ -790,6 +808,12 @@ export const useCollieStore = create<CollieState>((set, get) => ({
     } catch (err) {
       get().showToast(`请求 AI 审核失败：${formatError(err)}`, "error");
       return null;
+    } finally {
+      set((state) => {
+        const next = { ...state.requestingReviewKeys };
+        delete next[key];
+        return { requestingReviewKeys: next };
+      });
     }
   },
 

@@ -64,12 +64,59 @@ impl MrReviewStageLabels {
         ] {
             for item in list {
                 let t = item.trim();
-                if !t.is_empty() && !out.iter().any(|existing: &String| existing == t) {
+                if !t.is_empty()
+                    && !out
+                        .iter()
+                        .any(|existing: &String| existing.eq_ignore_ascii_case(t) || existing.to_lowercase() == t.to_lowercase())
+                {
                     out.push(t.to_string());
                 }
             }
         }
         out
+    }
+
+    pub fn non_pending_labels(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for list in [
+            &self.running,
+            &self.changes_requested,
+            &self.needs_human,
+            &self.ready_for_human,
+        ] {
+            for item in list {
+                let t = item.trim();
+                if !t.is_empty() {
+                    out.push(t.to_string());
+                }
+            }
+        }
+        out
+    }
+}
+
+impl ProjectConfig {
+    pub fn matches_review_label(&self, label_name: &str) -> bool {
+        let target = label_name.trim().to_lowercase();
+        if target.is_empty() {
+            return false;
+        }
+        if let Some(stages) = &self.review_stage_labels {
+            if stages
+                .all_labels()
+                .iter()
+                .any(|s| s.trim().to_lowercase() == target)
+            {
+                return true;
+            }
+        }
+        let prefix = self.review_label_prefix.trim().to_lowercase();
+        if !prefix.is_empty() && target.starts_with(&prefix) {
+            return true;
+        }
+        self.review_labels
+            .iter()
+            .any(|r| r.trim().to_lowercase() == target)
     }
 }
 
@@ -559,26 +606,44 @@ pub fn resolve_mr_review_trigger_label(project: &ProjectConfig) -> String {
             return first_pending.to_string();
         }
     }
+
+    let non_pending_lower: Vec<String> = project
+        .review_stage_labels
+        .as_ref()
+        .map(|s| {
+            s.non_pending_labels()
+                .into_iter()
+                .map(|l| l.trim().to_lowercase())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let is_non_pending = |name: &str| {
+        let lower = name.trim().to_lowercase();
+        non_pending_lower.iter().any(|n| n == &lower)
+    };
+
     if let Some(found) = project
         .review_labels
         .iter()
         .map(|s| s.trim())
-        .find(|s| !s.is_empty() && s.to_ascii_lowercase().contains("needed"))
+        .find(|s| !s.is_empty() && !is_non_pending(s) && s.to_lowercase().contains("needed"))
     {
         return found.to_string();
     }
+
+    let prefix = project.review_label_prefix.trim().trim_end_matches("::");
+    if !prefix.is_empty() {
+        return format!("{prefix}::needed");
+    }
+
     if let Some(first) = project
         .review_labels
         .iter()
         .map(|s| s.trim())
-        .find(|s| !s.is_empty())
+        .find(|s| !s.is_empty() && !is_non_pending(s))
     {
         return first.to_string();
-    }
-    let prefix = project.review_label_prefix.trim();
-    if !prefix.is_empty() {
-        let base = prefix.trim_end_matches("::");
-        return format!("{base}::needed");
     }
     "ai-review::needed".to_string()
 }
@@ -588,45 +653,65 @@ pub fn compute_mr_request_review_labels(
     project: &ProjectConfig,
 ) -> (String, Vec<String>) {
     let trigger = resolve_mr_review_trigger_label(project);
+    let trigger_lower = trigger.trim().to_lowercase();
     let prefix = project.review_label_prefix.trim().trim_end_matches("::");
-    let scoped_prefix = if prefix.is_empty() {
+    let prefix_lower = prefix.to_lowercase();
+    let scoped_prefix = if prefix_lower.is_empty() {
         "ai-review::".to_string()
     } else {
-        format!("{prefix}::")
+        format!("{prefix_lower}::")
     };
-    let process_labels = [
-        "ai-review-running",
-        "ai-review-retrying",
-        "ai-review-paused",
+    let mut process_labels: Vec<String> = vec![
+        "ai-review-running".to_string(),
+        "ai-review-retrying".to_string(),
+        "ai-review-paused".to_string(),
     ];
+    if !prefix_lower.is_empty() && prefix_lower != "ai-review" {
+        process_labels.push(format!("{prefix_lower}-running"));
+        process_labels.push(format!("{prefix_lower}-retrying"));
+        process_labels.push(format!("{prefix_lower}-paused"));
+    }
     let terminal_labels = [
         "ai-review::changes-requested",
         "ai-review::needs-human",
         "ai-review::ready-for-human",
     ];
-    let stage_configured: Vec<String> = project
+    let stage_configured_lower: Vec<String> = project
         .review_stage_labels
         .as_ref()
-        .map(|s| s.all_labels())
+        .map(|s| {
+            s.all_labels()
+                .into_iter()
+                .map(|l| l.trim().to_lowercase())
+                .collect()
+        })
         .unwrap_or_default();
+    let review_labels_lower: Vec<String> = project
+        .review_labels
+        .iter()
+        .map(|r| r.trim().to_lowercase())
+        .filter(|r| !r.is_empty())
+        .collect();
 
     let mut next: Vec<String> = current_labels
         .iter()
         .filter(|lbl| {
-            let name = lbl.as_str();
-            if name == trigger {
+            let lower = lbl.trim().to_lowercase();
+            if lower == trigger_lower {
                 return false;
             }
-            if stage_configured.iter().any(|s| s == name) {
+            if stage_configured_lower.iter().any(|s| s == &lower) {
                 return false;
             }
-            if process_labels.contains(&name) || terminal_labels.contains(&name) {
+            if process_labels.iter().any(|p| p == &lower)
+                || terminal_labels.contains(&lower.as_str())
+            {
                 return false;
             }
-            if name.starts_with(&scoped_prefix) {
+            if lower.starts_with(&scoped_prefix) {
                 return false;
             }
-            if project.review_labels.iter().any(|r| r == name) {
+            if review_labels_lower.iter().any(|r| r == &lower) {
                 return false;
             }
             true
@@ -753,6 +838,45 @@ mod tests {
         assert_eq!(
             next,
             vec!["前端".to_string(), "P1".to_string(), "待评审".to_string()]
+        );
+    }
+
+    #[test]
+    fn partial_stage_mapping_never_picks_non_pending_label_as_trigger_and_strips_case_insensitively() {
+        let mut project = sample_project();
+        project.review_labels = vec!["已通过".to_string()];
+        project.review_stage_labels = Some(MrReviewStageLabels {
+            pending: vec![],
+            running: vec![],
+            changes_requested: vec![],
+            needs_human: vec![],
+            ready_for_human: vec!["已通过".to_string()],
+        });
+        let (trigger, next) = compute_mr_request_review_labels(
+            &[
+                "backend".to_string(),
+                "已通过".to_string(),
+                "AI-Review::Changes-Requested".to_string(),
+            ],
+            &project,
+        );
+        assert_eq!(trigger, "ai-review::needed");
+        assert_eq!(
+            next,
+            vec!["backend".to_string(), "ai-review::needed".to_string()]
+        );
+
+        let mut custom_prefix = sample_project();
+        custom_prefix.review_label_prefix = "qa".to_string();
+        custom_prefix.review_labels = vec![];
+        let (qa_trigger, qa_next) = compute_mr_request_review_labels(
+            &["backend".to_string(), "qa-paused".to_string()],
+            &custom_prefix,
+        );
+        assert_eq!(qa_trigger, "qa::needed");
+        assert_eq!(
+            qa_next,
+            vec!["backend".to_string(), "qa::needed".to_string()]
         );
     }
 }

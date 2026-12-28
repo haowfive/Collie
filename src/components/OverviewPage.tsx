@@ -22,6 +22,7 @@ import {
   shouldIncludeOverviewMr,
 } from "../utils/boardHelpers";
 import { CollieMark, LabelChip, UserAvatar } from "./CollieMark";
+import { MrReviewStageBadge } from "./mr/MrReviewControls";
 import { SlidingSegmented, SlidingUnderlineTabs } from "./SlidingTabs";
 
 type OverviewTab = "issues" | "todos" | "mrs";
@@ -721,26 +722,7 @@ export function OverviewPage() {
                         </div>
 
                         <div className="flex items-center gap-2 shrink-0">
-                          <span
-                            className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[11.5px] font-medium leading-tight shrink-0"
-                            style={{
-                              background: reviewStage.hasReviewLabel
-                                ? "var(--collie-glass-strong)"
-                                : "var(--collie-glass-subtle)",
-                              borderColor: reviewStage.hasReviewLabel
-                                ? "var(--collie-border-strong)"
-                                : "var(--collie-border)",
-                              color: reviewStage.hasReviewLabel
-                                ? "var(--collie-text-primary)"
-                                : "var(--collie-text-muted)",
-                            }}
-                          >
-                            <span
-                              className="w-2 h-2 rounded-full shrink-0"
-                              style={{ backgroundColor: reviewStage.color }}
-                            />
-                            <span>{reviewStage.title}</span>
-                          </span>
+                          <MrReviewStageBadge stage={reviewStage} />
                           {mr.hasConflicts && (
                             <span
                               className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-medium leading-none"

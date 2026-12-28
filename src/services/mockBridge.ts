@@ -27,6 +27,10 @@ import {
   formatDurationSeconds,
   reorderIssuesList,
 } from "../utils/boardHelpers";
+import {
+  computeMrRequestReviewLabels,
+  getEffectiveMrReviewLabels,
+} from "../utils/mrReview";
 
 const NOW = Date.now();
 const hoursAgo = (h: number) => new Date(NOW - h * 3600_000).toISOString();
@@ -1041,39 +1045,9 @@ export const mockBridge = {
     const mr = snap?.mergeRequests.find((m) => m.iid === input.mrIid);
     if (!project || !mr) throw new Error(`MR !${input.mrIid} 不存在`);
     if (mr.state !== "opened") throw new Error("仅支持对 Open 状态的 MR 请求 AI 审核");
-    const trigger =
-      project.reviewStageLabels?.pending?.find((l) => l.trim().length > 0)?.trim() ??
-      project.reviewLabels.find((l) => l.toLowerCase().includes("needed")) ??
-      "ai-review::needed";
-    const stageLabels = project.reviewStageLabels
-      ? [
-          ...project.reviewStageLabels.pending,
-          ...project.reviewStageLabels.running,
-          ...project.reviewStageLabels.changesRequested,
-          ...project.reviewStageLabels.needsHuman,
-          ...project.reviewStageLabels.readyForHuman,
-        ]
-      : [];
-    const drop = new Set([
-      "ai-review-running",
-      "ai-review-retrying",
-      "ai-review-paused",
-      "ai-review::changes-requested",
-      "ai-review::needs-human",
-      "ai-review::ready-for-human",
-      ...project.reviewLabels,
-      ...stageLabels,
-    ]);
-    const preserved = mr.labels.filter(
-      (l) => !drop.has(l.name) && !l.name.startsWith("ai-review::")
-    );
-    const triggerLabel = {
-      name: trigger,
-      color: "#1F75CB",
-      textColor: "#ffffff",
-    };
-    mr.labels = [...preserved, triggerLabel];
-    mr.reviewLabels = [triggerLabel];
+    const { nextLabels } = computeMrRequestReviewLabels(mr.labels, project);
+    mr.labels = nextLabels;
+    mr.reviewLabels = getEffectiveMrReviewLabels(mr, project);
     mr.updatedAt = new Date().toISOString();
     return structuredClone(mr);
   },

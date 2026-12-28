@@ -19,7 +19,6 @@ import {
   classifyIssuesIntoLists,
   filterTodosByProject,
   formatRelativeTime,
-  getEffectiveMrReviewLabels,
   isIssueAssignedToUser,
   isIssueCompleted,
   isMissingActualTime,
@@ -28,7 +27,9 @@ import {
   shouldIncludeOverviewIssue,
   shouldIncludeOverviewMr,
 } from "../utils/boardHelpers";
+import { getMrReviewStageMeta } from "../utils/mrReview";
 import { CollieMark, LabelChip, UserAvatar } from "./CollieMark";
+import { MrReviewStageBadge } from "./mr/MrReviewControls";
 import { SlidingSegmented, SlidingUnderlineTabs } from "./SlidingTabs";
 
 type CompactTab = "board" | "mentions" | "mrs";
@@ -767,9 +768,10 @@ export function CompactPopover() {
                     >
                       {proj.name}
                     </span>
-                    {getEffectiveMrReviewLabels(mr, proj).slice(0, 1).map((lb) => (
-                      <LabelChip key={lb.name} label={lb} size="xs" />
-                    ))}
+                    <MrReviewStageBadge
+                      stage={getMrReviewStageMeta(mr, proj)}
+                      size="xs"
+                    />
                     {mr.pipelineStatus && (
                       <span
                         className="collie-mono-meta !text-[10.5px]"

@@ -83,7 +83,7 @@ impl CacheDb {
                             .review_labels
                             .iter()
                             .all(|l| l.starts_with("review::"));
-                    if is_legacy_prefix && is_legacy_labels {
+                    if is_legacy_prefix && is_legacy_labels && proj.review_stage_labels.is_none() {
                         proj.review_label_prefix =
                             crate::models::DEFAULT_MR_REVIEW_PREFIX.to_string();
                         proj.review_labels = crate::models::DEFAULT_MR_REVIEW_LABELS
@@ -345,5 +345,37 @@ mod tests {
 
         assert_eq!(loaded.projects[1].review_label_prefix, "qa::");
         assert_eq!(loaded.projects[1].review_labels, vec!["qa::ready"]);
+
+        // Explicit review_stage_labels using review:: prefix must NOT be clobbered by legacy migration.
+        let mut settings2 = AppSettings::default();
+        settings2.projects.push(ProjectConfig {
+            id: "explicit-review-prefix".to_string(),
+            account_id: "acc-1".to_string(),
+            remote_project_id: 124,
+            name: "Explicit".to_string(),
+            path_with_namespace: "g/exp".to_string(),
+            web_url: "http://10.52.3.188/g/exp".to_string(),
+            role: ProjectRole::Participant,
+            default_board_id: None,
+            review_label_prefix: "review::".to_string(),
+            review_labels: vec!["review::todo".to_string()],
+            review_stage_labels: Some(crate::models::MrReviewStageLabels {
+                pending: vec!["review::todo".to_string()],
+                running: vec![],
+                changes_requested: vec![],
+                needs_human: vec![],
+                ready_for_human: vec!["review::approved".to_string()],
+            }),
+            review_bot_health_url: None,
+            done_labels: vec![],
+            enabled: true,
+        });
+        db.save_settings(&settings2).unwrap();
+        let loaded2 = db.get_settings().unwrap();
+        assert_eq!(loaded2.projects[0].review_label_prefix, "review::");
+        assert_eq!(
+            loaded2.projects[0].review_stage_labels.as_ref().unwrap().pending,
+            vec!["review::todo"]
+        );
     }
 }

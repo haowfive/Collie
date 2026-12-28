@@ -4,11 +4,30 @@ import type {
   IssueItem,
   LabelInfo,
   MergeRequestItem,
-  MrReviewStageLabels,
   ProjectConfig,
   ProjectSnapshot,
   TodoItem,
 } from "../types/collie";
+
+export {
+  classifyMrReviewStage,
+  computeMrRequestReviewLabels,
+  DEFAULT_MR_REVIEW_LABEL_COLORS,
+  DEFAULT_MR_REVIEW_LABELS,
+  DEFAULT_MR_REVIEW_STAGE_LABELS,
+  getAllStageConfiguredLabels,
+  getEffectiveMrReviewLabels,
+  getMrReviewActionState,
+  getMrReviewStageMeta,
+  isMrQueuedForReview,
+  MR_REVIEW_BOARD_COLUMNS,
+  resolveProjectReviewTriggerLabel,
+  type MrReviewActionState,
+  type MrReviewBoardColumnMeta,
+  type MrReviewColumnKey,
+  type MrReviewFilter,
+  type MrReviewStageSummary,
+} from "./mrReview";
 
 export interface ClassifiedIssueCard {
   issue: IssueItem;
@@ -931,291 +950,6 @@ export function shouldIncludeOverviewMr(
     return isMrRelevantToUser(mr, userId, username);
   }
   return true;
-}
-
-export const DEFAULT_MR_REVIEW_STAGE_LABELS: Readonly<MrReviewStageLabels> = {
-  pending: ["ai-review::needed"],
-  running: ["ai-review-running", "ai-review-retrying", "ai-review-paused"],
-  changesRequested: ["ai-review::changes-requested"],
-  needsHuman: ["ai-review::needs-human"],
-  readyForHuman: ["ai-review::ready-for-human"],
-};
-
-function cleanStageLabelList(list?: string[] | null): string[] {
-  if (!Array.isArray(list)) return [];
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const raw of list) {
-    const trimmed = raw.trim();
-    if (!trimmed) continue;
-    const key = trimmed.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(trimmed);
-  }
-  return out;
-}
-
-export function getAllStageConfiguredLabels(
-  stageLabels?: MrReviewStageLabels | null
-): string[] {
-  if (!stageLabels) return [];
-  return cleanStageLabelList([
-    ...(stageLabels.pending ?? []),
-    ...(stageLabels.running ?? []),
-    ...(stageLabels.changesRequested ?? []),
-    ...(stageLabels.needsHuman ?? []),
-    ...(stageLabels.readyForHuman ?? []),
-  ]);
-}
-
-export function hasCustomReviewStageLabels(
-  project?: ProjectConfig | null
-): boolean {
-  return getAllStageConfiguredLabels(project?.reviewStageLabels).length > 0;
-}
-
-export function getEffectiveMrReviewLabels(
-  mr: MergeRequestItem,
-  project?: ProjectConfig | null
-): LabelInfo[] {
-  const stageSet = new Set(
-    getAllStageConfiguredLabels(project?.reviewStageLabels).map((s) =>
-      s.toLowerCase()
-    )
-  );
-  const configuredSet = new Set(
-    (project?.reviewLabels ?? []).map((s) => s.trim().toLowerCase())
-  );
-  const prefix = project?.reviewLabelPrefix?.trim().toLowerCase() ?? "";
-
-  if (stageSet.size > 0 || configuredSet.size > 0 || prefix.length > 0) {
-    const matched = mr.labels.filter((l) => {
-      const lower = l.name.trim().toLowerCase();
-      return (
-        stageSet.has(lower) ||
-        configuredSet.has(lower) ||
-        (prefix.length > 0 && lower.startsWith(prefix))
-      );
-    });
-    if (matched.length > 0) return matched;
-  }
-
-  return mr.reviewLabels;
-}
-
-export type MrReviewColumnKey =
-  | "pending"
-  | "running"
-  | "changes_requested"
-  | "needs_human"
-  | "ready_for_human";
-
-export interface MrReviewBoardColumnMeta {
-  key: MrReviewColumnKey;
-  stageField: keyof MrReviewStageLabels;
-  title: string;
-  color: string;
-  hint: string;
-}
-
-export const MR_REVIEW_BOARD_COLUMNS: ReadonlyArray<MrReviewBoardColumnMeta> = [
-  {
-    key: "pending",
-    stageField: "pending",
-    title: "待审核",
-    color: "#1F75CB",
-    hint: "触发入队 / 待审核",
-  },
-  {
-    key: "running",
-    stageField: "running",
-    title: "审核中",
-    color: "#6366F1",
-    hint: "进行中 / 重试 / 暂停",
-  },
-  {
-    key: "changes_requested",
-    stageField: "changesRequested",
-    title: "需修改",
-    color: "#D73A4A",
-    hint: "存在阻断问题需修改",
-  },
-  {
-    key: "needs_human",
-    stageField: "needsHuman",
-    title: "待人工确认",
-    color: "#FBCA04",
-    hint: "需人工核实或决策",
-  },
-  {
-    key: "ready_for_human",
-    stageField: "readyForHuman",
-    title: "可合并",
-    color: "#0E8A16",
-    hint: "审核通过可人工合并",
-  },
-];
-
-export function resolveProjectReviewTriggerLabel(
-  project?: ProjectConfig | null
-): string {
-  if (project) {
-    const customPending = cleanStageLabelList(
-      project.reviewStageLabels?.pending
-    );
-    if (customPending.length > 0) return customPending[0];
-    const needed = project.reviewLabels.find((l) =>
-      l.trim().toLowerCase().includes("needed")
-    );
-    if (needed?.trim()) return needed.trim();
-    const first = project.reviewLabels.find((l) => l.trim().length > 0);
-    if (first?.trim()) return first.trim();
-    const prefix = project.reviewLabelPrefix.trim().replace(/::+$/, "");
-    if (prefix) return `${prefix}::needed`;
-  }
-  return "ai-review::needed";
-}
-
-function matchesAnyConfiguredLabel(
-  mrLabelLowers: Set<string>,
-  configured?: string[] | null
-): boolean {
-  const list = cleanStageLabelList(configured);
-  return list.some((name) => mrLabelLowers.has(name.toLowerCase()));
-}
-
-export function isMrQueuedForReview(
-  mr: MergeRequestItem,
-  project?: ProjectConfig | null
-): boolean {
-  const allNames = new Set(mr.labels.map((l) => l.name.trim().toLowerCase()));
-  const customPending = cleanStageLabelList(
-    project?.reviewStageLabels?.pending
-  );
-  if (customPending.length > 0) {
-    return customPending.some((name) => allNames.has(name.toLowerCase()));
-  }
-  const triggerLower = resolveProjectReviewTriggerLabel(project).toLowerCase();
-  return (
-    allNames.has(triggerLower) ||
-    Array.from(allNames).some((n) => n.includes("needed"))
-  );
-}
-
-export function classifyMrReviewStage(
-  mr: MergeRequestItem,
-  project?: ProjectConfig | null
-): MrReviewColumnKey {
-  const allNames = new Set(mr.labels.map((l) => l.name.trim().toLowerCase()));
-  const stages = project?.reviewStageLabels;
-
-  // 1. User-configured stage mapping always takes precedence.
-  if (stages) {
-    if (matchesAnyConfiguredLabel(allNames, stages.running)) return "running";
-    if (matchesAnyConfiguredLabel(allNames, stages.pending)) return "pending";
-    if (matchesAnyConfiguredLabel(allNames, stages.changesRequested)) {
-      return "changes_requested";
-    }
-    if (matchesAnyConfiguredLabel(allNames, stages.needsHuman)) {
-      return "needs_human";
-    }
-    if (matchesAnyConfiguredLabel(allNames, stages.readyForHuman)) {
-      return "ready_for_human";
-    }
-  }
-
-  // 2. Fallback to standard keyword inference for unconfigured stages.
-  const reviewLabels = getEffectiveMrReviewLabels(mr, project);
-  const names = reviewLabels.map((l) => l.name.toLowerCase());
-  const triggerLower = resolveProjectReviewTriggerLabel(project).toLowerCase();
-
-  if (
-    names.some(
-      (n) =>
-        n === "ai-review-running" ||
-        n === "ai-review-retrying" ||
-        n === "ai-review-paused" ||
-        n.endsWith("-running") ||
-        n.endsWith("-retrying") ||
-        n.endsWith("-paused")
-    )
-  ) {
-    return "running";
-  }
-  if (names.some((n) => n === triggerLower || n.includes("needed"))) {
-    return "pending";
-  }
-  if (names.some((n) => n.includes("changes-requested"))) {
-    return "changes_requested";
-  }
-  if (names.some((n) => n.includes("needs-human"))) {
-    return "needs_human";
-  }
-  if (names.some((n) => n.includes("ready-for-human"))) {
-    return "ready_for_human";
-  }
-  return "pending";
-}
-
-export interface MrReviewStageSummary {
-  key: MrReviewColumnKey;
-  title: string;
-  color: string;
-  /** Whether the MR explicitly matched a review label (vs untriggered fallback into pending). */
-  hasReviewLabel: boolean;
-  queued: boolean;
-}
-
-export function getMrReviewStageMeta(
-  mr: MergeRequestItem,
-  project?: ProjectConfig | null
-): MrReviewStageSummary {
-  const key = classifyMrReviewStage(mr, project);
-  const meta =
-    MR_REVIEW_BOARD_COLUMNS.find((c) => c.key === key) ??
-    MR_REVIEW_BOARD_COLUMNS[0];
-  const queued = key === "pending" && isMrQueuedForReview(mr, project);
-  const hasReviewLabel = key !== "pending" || queued;
-  return {
-    key,
-    title: hasReviewLabel ? meta.title : "未触发审核",
-    color: hasReviewLabel ? meta.color : "#94a3b8",
-    hasReviewLabel,
-    queued,
-  };
-}
-
-export interface MrReviewActionState {
-  kind: "request" | "rerun" | "queued" | "running";
-  label: string;
-  disabled: boolean;
-}
-
-export function getMrReviewActionState(
-  mr: MergeRequestItem,
-  project?: ProjectConfig | null
-): MrReviewActionState {
-  const allNames = new Set(mr.labels.map((l) => l.name.trim().toLowerCase()));
-  const names = Array.from(allNames);
-  const stage = classifyMrReviewStage(mr, project);
-
-  const isPaused = names.some(
-    (n) => n === "ai-review-paused" || n.endsWith("-paused") || n.includes("暂停")
-  );
-  if (stage === "running") {
-    if (isPaused) {
-      return { kind: "rerun", label: "重新审核", disabled: false };
-    }
-    return { kind: "running", label: "审核中", disabled: true };
-  }
-  if (stage === "pending") {
-    if (isMrQueuedForReview(mr, project)) {
-      return { kind: "queued", label: "已入队", disabled: true };
-    }
-    return { kind: "request", label: "请求 AI 审核", disabled: false };
-  }
-  return { kind: "rerun", label: "重新审核", disabled: false };
 }
 
 export type BoardSortMode = "board" | "iid_desc" | "iid_asc" | "updated_desc";

@@ -13,7 +13,6 @@ import {
   GitMerge,
   Loader2,
   Search,
-  Sparkles,
   X,
 } from "lucide-react";
 import { api } from "../services/bridge";
@@ -30,12 +29,15 @@ import {
   findPrimaryListForIssue,
   formatDurationSeconds,
   formatRelativeTime,
-  getEffectiveMrReviewLabels,
-  getMrReviewActionState,
   getVisibleBoardLists,
   type TimeUnit,
 } from "../utils/boardHelpers";
+import {
+  getEffectiveMrReviewLabels,
+  getMrReviewActionState,
+} from "../utils/mrReview";
 import { LabelChip, UserAvatar } from "./CollieMark";
+import { RequestReviewButton } from "./mr/MrReviewControls";
 
 const imageCache = new Map<string, string>();
 const QUICK_DURATIONS = ["30m", "1h", "2h", "4h"];
@@ -185,6 +187,7 @@ export function DetailDrawer() {
   const overview = useCollieStore((s) => s.overview);
   const snapshots = useCollieStore((s) => s.snapshots);
   const activeBoardIds = useCollieStore((s) => s.activeBoardIds);
+  const requestingReviewKeys = useCollieStore((s) => s.requestingReviewKeys);
 
   const closeDetail = useCollieStore((s) => s.closeDetail);
   const logSpentTime = useCollieStore((s) => s.logSpentTime);
@@ -215,7 +218,6 @@ export function DetailDrawer() {
   const [removeSourceBranch, setRemoveSourceBranch] = useState(false);
   const [squashMerge, setSquashMerge] = useState(false);
   const [merging, setMerging] = useState(false);
-  const [requestingReview, setRequestingReview] = useState(false);
   const [fetchedIssue, setFetchedIssue] = useState<IssueItem | null>(null);
   const [fetchedMr, setFetchedMr] = useState<MergeRequestItem | null>(null);
   const [loadingTarget, setLoadingTarget] = useState(false);
@@ -741,16 +743,24 @@ export function DetailDrawer() {
     }
   };
 
+  const isRequestingReview = Boolean(
+    mr && requestingReviewKeys[`${mr.projectId}:${mr.iid}`]
+  );
+
   const handleRequestAiReview = async () => {
-    if (!mr || requestingReview || offline) return;
-    setRequestingReview(true);
-    try {
-      const updated = await requestMrAiReview(mr.projectId, mr.iid);
-      if (updated && !snapshotMr) {
+    if (!mr || isRequestingReview || offline) return;
+    const reqProjectId = mr.projectId;
+    const reqIid = mr.iid;
+    const updated = await requestMrAiReview(reqProjectId, reqIid);
+    if (updated && !snapshotMr) {
+      const currentSelected = useCollieStore.getState().selectedItem;
+      if (
+        currentSelected?.kind === "mr" &&
+        currentSelected.projectId === reqProjectId &&
+        currentSelected.iid === reqIid
+      ) {
         setFetchedMr(updated);
       }
-    } finally {
-      setRequestingReview(false);
     }
   };
 
@@ -896,25 +906,26 @@ export function DetailDrawer() {
               className="pb-5 border-b space-y-3.5 text-[13.5px]"
               style={{ borderColor: "var(--collie-border)" }}
             >
-              {target.labels.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {mr &&
-                    getEffectiveMrReviewLabels(mr, project).map((lbl) => (
+              {target.labels.length > 0 && (() => {
+                const mrReviewLabels = mr
+                  ? getEffectiveMrReviewLabels(mr, project)
+                  : [];
+                const mrReviewNameSet = new Set(
+                  mrReviewLabels.map((r) => r.name)
+                );
+                return (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {mrReviewLabels.map((lbl) => (
                       <LabelChip key={`rev-${lbl.name}`} label={lbl} />
                     ))}
-                  {target.labels
-                    .filter(
-                      (l) =>
-                        !mr ||
-                        !getEffectiveMrReviewLabels(mr, project).some(
-                          (r) => r.name === l.name
-                        )
-                    )
-                    .map((lbl) => (
-                      <LabelChip key={lbl.name} label={lbl} compact />
-                    ))}
-                </div>
-              )}
+                    {target.labels
+                      .filter((l) => !mrReviewNameSet.has(l.name))
+                      .map((lbl) => (
+                        <LabelChip key={lbl.name} label={lbl} compact />
+                      ))}
+                  </div>
+                );
+              })()}
 
               <div
                 className="space-y-2.5 text-[13px]"
@@ -1546,48 +1557,13 @@ export function DetailDrawer() {
                     </span>
                   ) : mr.state === "opened" && !confirmMergeOpen ? (
                     <div className="flex items-center gap-2 shrink-0">
-                      {(() => {
-                        const reviewAction = getMrReviewActionState(mr, project);
-                        return (
-                          <button
-                            type="button"
-                            disabled={
-                              offline ||
-                              requestingReview ||
-                              reviewAction.disabled
-                            }
-                            onClick={() => void handleRequestAiReview()}
-                            className="glass-pill h-8 px-3 rounded-lg text-[12.5px] font-medium inline-flex items-center gap-1.5 shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
-                            title={
-                              offline
-                                ? "当前离线，无法更新 MR 标签"
-                                : reviewAction.kind === "running"
-                                  ? "AI 审核正在进行中"
-                                  : reviewAction.kind === "queued"
-                                    ? "已打上触发标签，等待审核服务处理"
-                                    : "通过标准 GitLab API 给 MR 打上审核触发标签"
-                            }
-                          >
-                            {requestingReview ||
-                            reviewAction.kind === "running" ? (
-                              <Loader2
-                                className="w-3.5 h-3.5 animate-spin"
-                                strokeWidth={1.6}
-                              />
-                            ) : (
-                              <Sparkles
-                                className="w-3.5 h-3.5"
-                                strokeWidth={1.6}
-                              />
-                            )}
-                            <span>
-                              {requestingReview
-                                ? "标记中"
-                                : reviewAction.label}
-                            </span>
-                          </button>
-                        );
-                      })()}
+                      <RequestReviewButton
+                        action={getMrReviewActionState(mr, project)}
+                        loading={isRequestingReview}
+                        offline={offline}
+                        size="md"
+                        onClick={() => void handleRequestAiReview()}
+                      />
                       <button
                         type="button"
                         disabled={offline || mr.draft || mr.hasConflicts}
