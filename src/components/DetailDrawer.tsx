@@ -25,7 +25,7 @@ import {
 import { LabelChip, UserAvatar } from "./CollieMark";
 
 const imageCache = new Map<string, string>();
-const QUICK_DURATIONS = ["30m", "1h", "1.5h", "2h"];
+const QUICK_DURATIONS = ["30m", "1h", "2h", "4h"];
 const DRAWER_WIDTH_STORAGE_KEY = "collie.detailDrawerWidth";
 const DEFAULT_DRAWER_WIDTH = 480;
 const MIN_DRAWER_WIDTH = 360;
@@ -159,6 +159,7 @@ export function DetailDrawer() {
   const [replyText, setReplyText] = useState("");
   const [submittingReply, setSubmittingReply] = useState(false);
   const [loggingDuration, setLoggingDuration] = useState<string | null>(null);
+  const [customDuration, setCustomDuration] = useState("");
   const [confirmMergeOpen, setConfirmMergeOpen] = useState(false);
   const [removeSourceBranch, setRemoveSourceBranch] = useState(false);
   const [squashMerge, setSquashMerge] = useState(false);
@@ -350,6 +351,7 @@ export function DetailDrawer() {
     setLoadingNotes(true);
     setNotes([]);
     setReplyText("");
+    setCustomDuration("");
     setConfirmMergeOpen(false);
     setRemoveSourceBranch(false);
     setSquashMerge(false);
@@ -476,13 +478,19 @@ export function DetailDrawer() {
     }
   };
 
-  const handleQuickLogTime = async (dur: string) => {
-    if (!issue || loggingDuration) return;
-    setLoggingDuration(dur);
+  const handleQuickLogTime = async (dur: string, clearCustom = false) => {
+    const clean = dur.trim();
+    if (!issue || !clean || loggingDuration) return;
+    setLoggingDuration(clean);
     try {
-      const updated = await logSpentTime(issue.projectId, issue.iid, dur);
-      if (updated && !snapshotIssue) {
-        setFetchedIssue(updated);
+      const updated = await logSpentTime(issue.projectId, issue.iid, clean);
+      if (updated) {
+        if (!snapshotIssue) {
+          setFetchedIssue(updated);
+        }
+        if (clearCustom) {
+          setCustomDuration("");
+        }
       }
     } finally {
       setLoggingDuration(null);
@@ -743,37 +751,78 @@ export function DetailDrawer() {
               )}
 
               {issue && (
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
-                  <div className="flex items-center gap-1.5">
-                    <Clock
-                      className="w-4 h-4"
-                      strokeWidth={1.6}
-                      style={{
-                        color:
-                          issue.timeStats.totalTimeSpent === 0
-                            ? "var(--collie-warning)"
-                            : "var(--collie-text-muted)",
-                      }}
-                    />
-                    <span style={{ color: "var(--collie-text-muted)" }}>工时</span>
-                    <span className="collie-mono-meta" style={{ color: "var(--collie-text-primary)", fontWeight: 500 }}>
-                      {issue.timeStats.humanTotalTimeSpent ||
-                        formatDurationSeconds(issue.timeStats.totalTimeSpent)}
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    {QUICK_DURATIONS.map((dur) => (
-                      <button
-                        key={dur}
-                        type="button"
-                        disabled={offline || loggingDuration !== null}
-                        onClick={() => void handleQuickLogTime(dur)}
-                        className="collie-ghost h-7 px-2 rounded-lg collie-mono-meta"
-                        style={{ color: "var(--collie-text-secondary)" }}
+                <div className="space-y-2 text-[13px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Clock
+                        className="w-4 h-4"
+                        strokeWidth={1.6}
+                        style={{
+                          color:
+                            issue.timeStats.totalTimeSpent === 0
+                              ? "var(--collie-warning)"
+                              : "var(--collie-text-muted)",
+                        }}
+                      />
+                      <span style={{ color: "var(--collie-text-muted)" }}>工时</span>
+                      <span
+                        className="collie-mono-meta"
+                        style={{
+                          color: "var(--collie-text-primary)",
+                          fontWeight: 500,
+                        }}
                       >
-                        +{dur}
-                      </button>
-                    ))}
+                        {issue.timeStats.humanTotalTimeSpent ||
+                          formatDurationSeconds(issue.timeStats.totalTimeSpent)}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1">
+                      {QUICK_DURATIONS.map((dur) => (
+                        <button
+                          key={dur}
+                          type="button"
+                          disabled={offline || loggingDuration !== null}
+                          onClick={() => void handleQuickLogTime(dur)}
+                          className="collie-ghost h-7 px-2 rounded-lg collie-mono-meta"
+                          style={{ color: "var(--collie-text-secondary)" }}
+                        >
+                          +{dur}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={customDuration}
+                      disabled={offline || loggingDuration !== null}
+                      onChange={(e) => setCustomDuration(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          void handleQuickLogTime(customDuration, true);
+                        }
+                      }}
+                      placeholder="自定义工时（如 3h、1h 30m、1d）"
+                      className="glass-input flex-1 h-8 px-2.5 rounded-lg text-[12.5px] font-mono"
+                    />
+                    <button
+                      type="button"
+                      disabled={
+                        offline ||
+                        !customDuration.trim() ||
+                        loggingDuration !== null
+                      }
+                      onClick={() =>
+                        void handleQuickLogTime(customDuration, true)
+                      }
+                      className="glass-pill h-8 px-3 rounded-lg text-[12.5px] font-medium shrink-0 disabled:opacity-45"
+                    >
+                      {loggingDuration !== null &&
+                      loggingDuration === customDuration.trim()
+                        ? "记录中"
+                        : "记录"}
+                    </button>
                   </div>
                 </div>
               )}

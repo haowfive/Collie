@@ -407,5 +407,14 @@ describe("searchIssuesAndMrs", () => {
 
     const byKeyword = searchIssuesAndMrs("导入", projects, snapshots, "demo-bidmind");
     expect(byKeyword.map((h) => h.iid)).toEqual([1420]);
+
+    const otherProjectScoped = searchIssuesAndMrs(
+      "#142",
+      projects,
+      snapshots,
+      "demo-bidmind",
+      "other-project"
+    );
+    expect(otherProjectScoped).toHaveLength(0);
   });
 });

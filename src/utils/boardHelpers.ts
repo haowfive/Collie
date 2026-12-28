@@ -498,7 +498,8 @@ export function searchIssuesAndMrs(
   rawQuery: string,
   projects: ProjectConfig[],
   snapshots: Record<string, ProjectSnapshot>,
-  activeProjectId: string | null = null
+  activeProjectId: string | null = null,
+  filterProjectId: string | null = null
 ): QuickSearchHit[] {
   const trimmed = rawQuery.trim();
   const lowered = trimmed.toLowerCase();
@@ -512,6 +513,7 @@ export function searchIssuesAndMrs(
 
   for (const proj of projects) {
     if (!proj.enabled) continue;
+    if (filterProjectId && proj.id !== filterProjectId) continue;
     const snap = snapshots[proj.id];
     if (!snap) continue;
     const board =

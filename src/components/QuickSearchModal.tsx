@@ -1,19 +1,28 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { GitPullRequest, Search, X } from "lucide-react";
+import { ArrowRight, GitPullRequest, Search, X } from "lucide-react";
 import { useCollieStore } from "../stores/useCollieStore";
-import { searchIssuesAndMrs } from "../utils/boardHelpers";
+import { searchIssuesAndMrs, type QuickSearchHit } from "../utils/boardHelpers";
 
 export function QuickSearchModal() {
   const open = useCollieStore((s) => s.showQuickSearch);
   const settings = useCollieStore((s) => s.settings);
   const snapshots = useCollieStore((s) => s.snapshots);
+  const activeView = useCollieStore((s) => s.activeView);
   const activeProjectId = useCollieStore((s) => s.activeProjectId);
 
   const setOpen = useCollieStore((s) => s.setShowQuickSearch);
   const openDetail = useCollieStore((s) => s.openDetail);
   const syncProject = useCollieStore((s) => s.syncProject);
 
+  const enabledProjects = useMemo(
+    () => (settings?.projects ?? []).filter((p) => p.enabled),
+    [settings]
+  );
+
   const [query, setQuery] = useState("");
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
+    null
+  );
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -21,25 +30,80 @@ export function QuickSearchModal() {
     if (!open) return;
     setQuery("");
     setSelectedIndex(0);
+    const initialPid =
+      activeView === "project" && activeProjectId
+        ? activeProjectId
+        : enabledProjects[0]?.id ?? null;
+    setSelectedProjectId(initialPid);
     const t = setTimeout(() => inputRef.current?.focus(), 20);
-    if (settings) {
-      for (const p of settings.projects) {
-        if (p.enabled && !snapshots[p.id]) {
-          void syncProject(p.id, true);
-        }
-      }
+    if (initialPid && !snapshots[initialPid]) {
+      void syncProject(initialPid, true);
     }
     return () => clearTimeout(t);
-  }, [open]);
+  }, [open, activeView, activeProjectId, enabledProjects]);
 
-  const results = useMemo(() => {
-    if (!open || !settings) return [];
-    return searchIssuesAndMrs(query, settings.projects, snapshots, activeProjectId);
-  }, [open, settings, snapshots, activeProjectId, query]);
+  useEffect(() => {
+    if (!open || !selectedProjectId) return;
+    if (!snapshots[selectedProjectId]) {
+      void syncProject(selectedProjectId, true);
+    }
+  }, [open, selectedProjectId]);
+
+  const activeSearchProject = useMemo(
+    () => enabledProjects.find((p) => p.id === selectedProjectId) ?? null,
+    [enabledProjects, selectedProjectId]
+  );
+
+  const cachedResults = useMemo(() => {
+    if (!open || !settings || !selectedProjectId) return [];
+    return searchIssuesAndMrs(
+      query,
+      settings.projects,
+      snapshots,
+      selectedProjectId,
+      selectedProjectId
+    );
+  }, [open, settings, snapshots, selectedProjectId, query]);
+
+  // Allow jumping directly to any #iid / !iid in the selected project even if older than the cached 100 items.
+  const directLookupHit = useMemo<QuickSearchHit | null>(() => {
+    if (!activeSearchProject) return null;
+    const trimmed = query.trim();
+    const match = trimmed.match(/^([#!])?(\d+)$/);
+    if (!match) return null;
+    const prefix = match[1];
+    const iid = Number(match[2]);
+    if (!Number.isFinite(iid) || iid <= 0) return null;
+    const kind: "issue" | "mr" = prefix === "!" ? "mr" : "issue";
+    const alreadyInList = cachedResults.some(
+      (h) =>
+        h.kind === kind &&
+        h.projectId === activeSearchProject.id &&
+        h.iid === iid
+    );
+    if (alreadyInList) return null;
+    return {
+      kind,
+      projectId: activeSearchProject.id,
+      projectName: activeSearchProject.name,
+      iid,
+      title: `从 GitLab 按号拉取 ${kind === "mr" ? "MR !" : "Issue #"}${iid}`,
+      state: "opened",
+      statusLabel: "按号直达",
+      statusColor: "#4f46e5",
+      todoId: null,
+      score: 0,
+    };
+  }, [activeSearchProject, query, cachedResults]);
+
+  const results = useMemo(
+    () => (directLookupHit ? [...cachedResults, directLookupHit] : cachedResults),
+    [cachedResults, directLookupHit]
+  );
 
   useEffect(() => {
     setSelectedIndex(0);
-  }, [query]);
+  }, [query, selectedProjectId]);
 
   if (!open) return null;
 
@@ -52,6 +116,7 @@ export function QuickSearchModal() {
       projectId: hit.projectId,
       iid: hit.iid,
       todoId: hit.todoId,
+      projectName: hit.projectName,
     });
   };
 
@@ -64,10 +129,48 @@ export function QuickSearchModal() {
       }}
     >
       <div
-        className="glass-popover w-full max-w-lg rounded-2xl overflow-hidden flex flex-col max-h-[70vh]"
+        className="glass-popover w-full max-w-lg rounded-2xl overflow-hidden flex flex-col max-h-[72vh]"
         role="dialog"
-        aria-label="搜索 Issue 或 MR"
+        aria-label="按项目搜索 Issue 或 MR"
       >
+        {/* Per-Project Tabs */}
+        {enabledProjects.length > 0 && (
+          <div
+            className="px-3 py-2 border-b flex items-center gap-1.5 overflow-x-auto collie-scroll shrink-0"
+            style={{
+              borderColor: "var(--collie-border)",
+              background: "var(--collie-glass-subtle)",
+            }}
+          >
+            {enabledProjects.map((proj) => {
+              const active = proj.id === selectedProjectId;
+              return (
+                <button
+                  key={proj.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedProjectId(proj.id);
+                    inputRef.current?.focus();
+                  }}
+                  className="h-7 px-2.5 rounded-lg text-[12.5px] font-medium shrink-0 transition-colors"
+                  style={{
+                    background: active
+                      ? "var(--collie-glass-strong)"
+                      : "transparent",
+                    color: active
+                      ? "var(--collie-accent-text)"
+                      : "var(--collie-text-secondary)",
+                    boxShadow: active ? "var(--collie-shadow-sm)" : "none",
+                  }}
+                >
+                  {proj.name}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Search Input */}
         <div
           className="px-4 h-12 flex items-center gap-2.5 border-b shrink-0"
           style={{ borderColor: "var(--collie-border)" }}
@@ -103,7 +206,11 @@ export function QuickSearchModal() {
                 setOpen(false);
               }
             }}
-            placeholder="输入 Issue 号（如 142 / #142）、!MR号 或标题关键词"
+            placeholder={
+              activeSearchProject
+                ? `在「${activeSearchProject.name}」内搜索 Issue 号（如 142 / #142）、!MR号 或关键词`
+                : "输入 Issue 号、!MR号 或标题关键词"
+            }
             className="flex-1 bg-transparent text-[14px] focus:outline-none"
             style={{ color: "var(--collie-text-primary)" }}
           />
@@ -120,20 +227,28 @@ export function QuickSearchModal() {
         </div>
 
         <div className="flex-1 min-h-0 overflow-y-auto collie-scroll p-2">
-          {results.length === 0 ? (
+          {!activeSearchProject ? (
             <div
               className="py-10 text-center text-[13.5px]"
               style={{ color: "var(--collie-text-muted)" }}
             >
-              未找到匹配的 Issue 或 MR
+              尚未配置启用的项目
+            </div>
+          ) : results.length === 0 ? (
+            <div
+              className="py-10 text-center text-[13.5px]"
+              style={{ color: "var(--collie-text-muted)" }}
+            >
+              在「{activeSearchProject.name}」中未找到匹配的 Issue 或 MR
             </div>
           ) : (
             <div className="space-y-0.5">
               {results.map((hit, idx) => {
                 const active = idx === selectedIndex;
+                const isDirect = hit === directLookupHit;
                 return (
                   <button
-                    key={`${hit.kind}-${hit.projectId}-${hit.iid}`}
+                    key={`${hit.kind}-${hit.projectId}-${hit.iid}-${isDirect ? "direct" : "cache"}`}
                     type="button"
                     onMouseEnter={() => setSelectedIndex(idx)}
                     onClick={() => choose(idx)}
@@ -145,7 +260,13 @@ export function QuickSearchModal() {
                     }}
                   >
                     <div className="min-w-0 flex items-center gap-2.5 flex-1">
-                      {hit.kind === "mr" ? (
+                      {isDirect ? (
+                        <ArrowRight
+                          className="w-3.5 h-3.5 shrink-0"
+                          strokeWidth={1.6}
+                          style={{ color: "var(--collie-accent)" }}
+                        />
+                      ) : hit.kind === "mr" ? (
                         <GitPullRequest
                           className="w-3.5 h-3.5 shrink-0"
                           strokeWidth={1.6}
@@ -176,7 +297,6 @@ export function QuickSearchModal() {
                           {hit.statusLabel}
                         </span>
                       )}
-                      <span className="collie-mono-meta">{hit.projectName}</span>
                     </div>
                   </button>
                 );
@@ -193,7 +313,7 @@ export function QuickSearchModal() {
           }}
         >
           <span className="hidden sm:inline truncate">
-            支持 #142 精准搜 Issue、!88 搜 MR 或关键词
+            按项目独立检索 · 输入 #号 或 !MR号 支持直达远端拉取
           </span>
           <span className="collie-mono-meta shrink-0">↑↓ 切换 · ↵ 打开 · Esc 关闭</span>
         </div>
