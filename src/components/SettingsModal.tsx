@@ -1,9 +1,17 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   AlertCircle,
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   Cpu,
   FolderGit2,
   KeyRound,
@@ -25,8 +33,19 @@ import type {
   SourceAccount,
   WeeklyTemplate,
 } from "../types/collie";
+import { SlidingSegmented, SlidingSwitch } from "./SlidingTabs";
 
 type SettingsTab = "accounts" | "ai" | "general";
+
+const NAV_ITEMS: ReadonlyArray<{
+  id: SettingsTab;
+  label: string;
+  icon: typeof FolderGit2;
+}> = [
+  { id: "accounts", label: "账号与项目", icon: FolderGit2 },
+  { id: "ai", label: "AI 与周报", icon: Cpu },
+  { id: "general", label: "通用", icon: Sliders },
+];
 
 export function SettingsModal() {
   const showSettings = useCollieStore((s) => s.showSettings);
@@ -47,9 +66,14 @@ export function SettingsModal() {
   const [testingAccountId, setTestingAccountId] = useState<string | null>(null);
 
   const [browseAccountId, setBrowseAccountId] = useState<string>("");
+  const [browseAccountMenuOpen, setBrowseAccountMenuOpen] = useState(false);
+  const browseAccountMenuRef = useRef<HTMLDivElement>(null);
   const [remoteSearch, setRemoteSearch] = useState("");
   const [remoteProjects, setRemoteProjects] = useState<RemoteProjectOption[]>([]);
   const [loadingRemote, setLoadingRemote] = useState(false);
+  const [expandedReviewProjects, setExpandedReviewProjects] = useState<
+    Record<string, boolean>
+  >({});
 
   const [genericApiKeyInput, setGenericApiKeyInput] = useState("");
   const [savingApiKey, setSavingApiKey] = useState(false);
@@ -67,6 +91,39 @@ export function SettingsModal() {
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>("");
   const wasOpenRef = useRef(false);
 
+  // Sliding vertical pill for left navigation rail
+  const navRefs = useRef<Map<SettingsTab, HTMLButtonElement>>(new Map());
+  const navMeasuredRef = useRef(false);
+  const [navThumb, setNavThumb] = useState<{
+    top: number;
+    height: number;
+    ready: boolean;
+    animated: boolean;
+  }>({ top: 0, height: 0, ready: false, animated: false });
+
+  const measureNav = useCallback(
+    (animate: boolean) => {
+      const el = navRefs.current.get(tab);
+      if (!el || el.offsetHeight <= 0) return;
+      setNavThumb({
+        top: el.offsetTop,
+        height: el.offsetHeight,
+        ready: true,
+        animated: animate && navMeasuredRef.current,
+      });
+      navMeasuredRef.current = true;
+    },
+    [tab]
+  );
+
+  useLayoutEffect(() => {
+    if (!showSettings) {
+      navMeasuredRef.current = false;
+      return;
+    }
+    measureNav(true);
+  }, [showSettings, measureNav]);
+
   useEffect(() => {
     if (showSettings && settings && !wasOpenRef.current) {
       wasOpenRef.current = true;
@@ -75,7 +132,9 @@ export function SettingsModal() {
       setEditingAccount(null);
       setAccountTokenInput("");
       setBrowseAccountId(settings.accounts[0]?.id ?? "");
+      setBrowseAccountMenuOpen(false);
       setRemoteProjects([]);
+      setExpandedReviewProjects({});
       setGenericApiKeyInput("");
       setAiStatus(null);
       setModelPickerOpen(false);
@@ -83,6 +142,8 @@ export function SettingsModal() {
       setSelectedTemplateId(settings.weeklyReport.templates[0]?.id ?? "");
     } else if (!showSettings) {
       wasOpenRef.current = false;
+      setBrowseAccountMenuOpen(false);
+      setModelPickerOpen(false);
     }
   }, [showSettings, settings, settingsTab]);
 
@@ -115,6 +176,30 @@ export function SettingsModal() {
     };
   }, [modelPickerOpen]);
 
+  useEffect(() => {
+    if (!browseAccountMenuOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (
+        browseAccountMenuRef.current &&
+        !browseAccountMenuRef.current.contains(e.target as Node)
+      ) {
+        setBrowseAccountMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setBrowseAccountMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onOutside);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onOutside);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [browseAccountMenuOpen]);
+
   const aiProvider = draft?.ai.provider === "codex" ? "codex" : "openai";
 
   const fetchedModels = useMemo(
@@ -137,6 +222,11 @@ export function SettingsModal() {
   }, [fetchedModels, modelQuery]);
 
   if (!showSettings || !draft) return null;
+
+  const selectedBrowseAccount =
+    draft.accounts.find((a) => a.id === browseAccountId) ??
+    draft.accounts[0] ??
+    null;
 
   const handleToggleDemoMode = async (nextDemoMode: boolean) => {
     const saved = await saveSettings({ ...draft, demoMode: nextDemoMode }, true);
@@ -319,10 +409,11 @@ export function SettingsModal() {
   };
 
   const handleFetchRemoteProjects = async () => {
-    if (!browseAccountId) return;
+    const targetAccId = selectedBrowseAccount?.id;
+    if (!targetAccId) return;
     setLoadingRemote(true);
     try {
-      const list = await api.listRemoteProjects(browseAccountId, remoteSearch);
+      const list = await api.listRemoteProjects(targetAccId, remoteSearch);
       setRemoteProjects(list);
     } catch (err) {
       showToast(
@@ -335,17 +426,18 @@ export function SettingsModal() {
   };
 
   const handleAddRemoteProject = (remote: RemoteProjectOption) => {
+    const targetAccId = selectedBrowseAccount?.id;
+    if (!targetAccId) return;
     const exists = draft.projects.some(
-      (p) =>
-        p.accountId === browseAccountId && p.remoteProjectId === remote.id
+      (p) => p.accountId === targetAccId && p.remoteProjectId === remote.id
     );
     if (exists) {
       showToast("该项目已在配置列表中", "info");
       return;
     }
     const newProj: ProjectConfig = {
-      id: `proj-${browseAccountId}-${remote.id}`,
-      accountId: browseAccountId,
+      id: `proj-${targetAccId}-${remote.id}`,
+      accountId: targetAccId,
       remoteProjectId: remote.id,
       name: remote.name,
       pathWithNamespace: remote.pathWithNamespace,
@@ -365,7 +457,7 @@ export function SettingsModal() {
     setDraft((prev) =>
       prev ? { ...prev, projects: [...prev.projects, newProj] } : prev
     );
-    showToast(`已添加项目「${remote.name}」，请记得保存设置`, "success");
+    showToast(`已添加项目「${remote.name}」，记得保存设置`, "success");
   };
 
   const updateProject = (id: string, patch: Partial<ProjectConfig>) => {
@@ -403,7 +495,10 @@ export function SettingsModal() {
     }
   };
 
-  const applyFetchedModels = (models: string[], targetProvider: "openai" | "codex") => {
+  const applyFetchedModels = (
+    models: string[],
+    targetProvider: "openai" | "codex"
+  ) => {
     setDraft((prev) => {
       if (!prev) return prev;
       if (targetProvider === "codex") {
@@ -541,7 +636,7 @@ export function SettingsModal() {
     const created: WeeklyTemplate = {
       id: `tpl-${Date.now().toString(36)}`,
       name: "自定义周报模板",
-      content: "## 本周完成\n- \n\n## 下周计划\n- ",
+      content: "## 本周完成\n\n## 进行中\n- \n\n## 下周计划\n- ",
     };
     setDraft((prev) =>
       prev
@@ -557,19 +652,23 @@ export function SettingsModal() {
     setSelectedTemplateId(created.id);
   };
 
+  const isDirty =
+    Boolean(genericApiKeyInput.trim()) ||
+    JSON.stringify(draft) !== JSON.stringify(settings);
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center p-5"
       style={{ background: "var(--collie-backdrop)" }}
       onClick={() => setShowSettings(false)}
     >
       <div
-        className="glass-popover w-full max-w-4xl rounded-2xl overflow-hidden flex flex-col h-[84vh]"
+        className="glass-popover collie-modal-enter w-full max-w-[920px] h-[84vh] rounded-2xl overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div
-          className="px-6 py-5 border-b flex items-center justify-between"
+          className="px-6 h-14 border-b flex items-center justify-between shrink-0"
           style={{ borderColor: "var(--collie-border)" }}
         >
           <h2 className="text-[16px] font-semibold tracking-[-0.01em]">
@@ -585,66 +684,112 @@ export function SettingsModal() {
           </button>
         </div>
 
-        {/* Navigation + Body */}
+        {/* Body */}
         <div className="flex-1 min-h-0 flex overflow-hidden">
+          {/* Left Navigation Rail with smooth vertical sliding thumb */}
           <nav
-            className="w-48 shrink-0 border-r p-3 space-y-1"
+            className="w-48 p-3 border-r shrink-0"
             style={{
               borderColor: "var(--collie-border)",
               background: "var(--collie-glass-subtle)",
             }}
           >
-            {(
-              [
-                { id: "accounts", label: "账号与项目", Icon: FolderGit2 },
-                { id: "ai", label: "AI 与周报", Icon: Cpu },
-                { id: "general", label: "通用", Icon: Sliders },
-              ] as const
-            ).map(({ id, label, Icon }) => (
-              <button
-                key={id}
-                type="button"
-                onClick={() => setTab(id)}
-                className="w-full h-9 px-3 rounded-lg flex items-center gap-2.5 text-[13.5px] font-medium transition-colors"
-                style={{
-                  background:
-                    tab === id ? "var(--collie-accent-soft)" : "transparent",
-                  color:
-                    tab === id
-                      ? "var(--collie-accent-text)"
-                      : "var(--collie-text-secondary)",
-                }}
-              >
-                <Icon className="w-4 h-4 shrink-0" strokeWidth={1.6} />
-                {label}
-              </button>
-            ))}
+            <div className="relative space-y-1">
+              {navThumb.ready && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-0 right-0 rounded-xl border"
+                  style={{
+                    height: `${navThumb.height}px`,
+                    transform: `translate3d(0, ${navThumb.top}px, 0)`,
+                    background: "var(--collie-glass-strong)",
+                    borderColor: "var(--collie-border)",
+                    boxShadow: "var(--collie-shadow-sm)",
+                    transition: navThumb.animated
+                      ? "transform 240ms cubic-bezier(0.22, 1, 0.36, 1), height 240ms cubic-bezier(0.22, 1, 0.36, 1)"
+                      : "none",
+                    willChange: "transform, height",
+                  }}
+                />
+              )}
+
+              {NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const active = tab === item.id;
+                const metaBadge =
+                  item.id === "accounts"
+                    ? String(draft.projects.filter((p) => p.enabled).length)
+                    : item.id === "ai"
+                      ? aiProvider === "codex"
+                        ? "Codex"
+                        : draft.ai.genericBaseUrl.trim()
+                          ? "API"
+                          : null
+                      : null;
+
+                return (
+                  <button
+                    key={item.id}
+                    ref={(node) => {
+                      if (node) navRefs.current.set(item.id, node);
+                      else navRefs.current.delete(item.id);
+                    }}
+                    type="button"
+                    onClick={() => setTab(item.id)}
+                    className="relative z-10 w-full h-10 px-3 rounded-xl flex items-center justify-between gap-2 text-[13.5px] font-medium transition-colors duration-150"
+                    style={{
+                      color: active
+                        ? "var(--collie-text-primary)"
+                        : "var(--collie-text-secondary)",
+                    }}
+                  >
+                    <span className="inline-flex items-center gap-2.5 min-w-0">
+                      <Icon
+                        className="w-4 h-4 shrink-0"
+                        strokeWidth={1.6}
+                        style={{
+                          color: active
+                            ? "var(--collie-accent)"
+                            : "var(--collie-text-muted)",
+                        }}
+                      />
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {metaBadge && (
+                      <span
+                        className="collie-mono-meta shrink-0"
+                        style={{
+                          color: active
+                            ? "var(--collie-accent-text)"
+                            : "var(--collie-text-muted)",
+                        }}
+                      >
+                        {metaBadge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
           </nav>
 
-          <div className="flex-1 min-w-0 overflow-y-auto collie-scroll p-6 space-y-7 text-[13.5px]">
+          {/* Right Content Pane */}
+          <div className="flex-1 min-h-0 overflow-y-auto collie-scroll px-6 py-5 pb-12 space-y-5">
             {/* TAB 1: 账号与项目 */}
             {tab === "accounts" && (
               <>
                 {draft.demoMode && (
                   <div
-                    className="rounded-xl px-4 py-3 flex items-center justify-between gap-3 border"
+                    className="rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-[13px]"
                     style={{
-                      background: "var(--collie-warning-soft)",
-                      borderColor: "var(--collie-border)",
+                      background: "var(--collie-accent-soft)",
+                      color: "var(--collie-accent-text)",
                     }}
                   >
-                    <div className="min-w-0">
-                      <div
-                        className="text-[13.5px] font-medium"
-                        style={{ color: "var(--collie-warning)" }}
-                      >
-                        当前处于演示模式
-                      </div>
-                      <div
-                        className="text-[12.5px] mt-0.5"
-                        style={{ color: "var(--collie-text-secondary)" }}
-                      >
-                        下方展示的是内置示例账号；退出后即可管理并同步你的真实 GitLab 账号。
+                    <div>
+                      <div className="font-semibold">当前处于演示模式</div>
+                      <div className="text-[12px] opacity-85 mt-0.5">
+                        下方显示的是内置演示数据，退出演示模式或添加真实账号后即可恢复真实配置。
                       </div>
                     </div>
                     <button
@@ -657,34 +802,41 @@ export function SettingsModal() {
                   </div>
                 )}
 
-                <section className="space-y-3">
+                {/* Card 1: GitLab Accounts */}
+                <section
+                  className="rounded-xl border p-4 space-y-3"
+                  style={{
+                    borderColor: "var(--collie-border)",
+                    background: "var(--collie-glass-strong)",
+                  }}
+                >
                   <div className="flex items-center justify-between">
-                    <h3 className="text-[15px] font-semibold">GitLab 账号</h3>
+                    <h3 className="text-[14.5px] font-semibold">GitLab 账号</h3>
                     <button
                       type="button"
                       onClick={handleStartNewAccount}
-                      className="collie-ghost h-8 px-3 rounded-lg inline-flex items-center gap-1.5 text-[13px] font-medium"
+                      className="collie-ghost h-8 px-2.5 rounded-lg inline-flex items-center gap-1.5 text-[12.5px] font-medium"
                       style={{ color: "var(--collie-accent-text)" }}
                     >
-                      <Plus className="w-4 h-4" strokeWidth={1.6} />
+                      <Plus className="w-3.5 h-3.5" strokeWidth={1.8} />
                       添加账号
                     </button>
                   </div>
 
                   {draft.accounts.length > 0 && (
                     <div
-                      className="divide-y border-y"
+                      className="divide-y border-t"
                       style={{ borderColor: "var(--collie-border)" }}
                     >
                       {draft.accounts.map((acc) => (
                         <div
                           key={acc.id}
-                          className="py-3.5 flex items-center justify-between gap-3"
+                          className="py-3 first:pt-3 last:pb-0 flex items-center justify-between gap-3"
                           style={{ borderColor: "var(--collie-border)" }}
                         >
                           <div className="min-w-0 space-y-0.5">
-                            <div className="flex items-center gap-2.5">
-                              <span className="font-medium text-[14px]">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-medium text-[13.5px]">
                                 {acc.name}
                               </span>
                               <span className="collie-mono-meta truncate">
@@ -692,8 +844,11 @@ export function SettingsModal() {
                               </span>
                               {acc.hasToken && (
                                 <span
-                                  className="inline-flex items-center gap-1 text-[11.5px] font-medium"
-                                  style={{ color: "var(--collie-success)" }}
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium"
+                                  style={{
+                                    background: "var(--collie-success-soft)",
+                                    color: "var(--collie-success)",
+                                  }}
                                 >
                                   <KeyRound className="w-3 h-3" strokeWidth={1.6} />
                                   已存钥匙串
@@ -752,7 +907,9 @@ export function SettingsModal() {
                       className="rounded-xl p-4 space-y-3"
                       style={{ background: "var(--collie-glass-subtle)" }}
                     >
-                      <div className="text-[14px] font-semibold">配置 GitLab 账号</div>
+                      <div className="text-[13.5px] font-semibold">
+                        配置 GitLab 账号
+                      </div>
                       <div className="grid grid-cols-2 gap-2.5">
                         <input
                           type="text"
@@ -764,7 +921,7 @@ export function SettingsModal() {
                             })
                           }
                           placeholder="显示名称"
-                          className="glass-input h-9 px-3 rounded-lg text-[13.5px]"
+                          className="glass-input h-9 px-3 rounded-lg text-[13px]"
                         />
                         <input
                           type="text"
@@ -790,23 +947,26 @@ export function SettingsModal() {
                         }
                         className="glass-input w-full h-9 px-3 rounded-lg text-[13px] font-mono"
                       />
-                      <div className="flex items-center justify-between gap-2 pt-1">
-                        <div className="flex items-center gap-4 text-[13px]" style={{ color: "var(--collie-text-secondary)" }}>
-                          <label className="inline-flex items-center gap-1.5">
-                            <input
-                              type="checkbox"
+                      <div className="flex items-center justify-between gap-2 pt-1 flex-wrap">
+                        <div
+                          className="flex items-center gap-4 text-[12.5px]"
+                          style={{ color: "var(--collie-text-secondary)" }}
+                        >
+                          <div className="inline-flex items-center gap-2">
+                            <SlidingSwitch
                               checked={editingAccount.insecureTls}
-                              onChange={(e) =>
+                              onChange={(v) =>
                                 setEditingAccount({
                                   ...editingAccount,
-                                  insecureTls: e.target.checked,
+                                  insecureTls: v,
                                 })
                               }
+                              ariaLabel="忽略自签证书"
                             />
-                            忽略自签证书
-                          </label>
+                            <span>忽略自签证书</span>
+                          </div>
                           <label className="inline-flex items-center gap-1.5">
-                            超时(秒)
+                            <span>超时(秒)</span>
                             <input
                               type="number"
                               min={1}
@@ -818,7 +978,7 @@ export function SettingsModal() {
                                   timeoutSecs: Number(e.target.value) || 3,
                                 })
                               }
-                              className="glass-input h-8 w-16 px-2 rounded-md text-[13px] font-mono tabular-nums"
+                              className="glass-input h-8 w-16 px-2 rounded-lg text-[12.5px] font-mono tabular-nums text-center"
                             />
                           </label>
                         </div>
@@ -826,14 +986,14 @@ export function SettingsModal() {
                           <button
                             type="button"
                             onClick={() => setEditingAccount(null)}
-                            className="glass-pill h-8 px-3 rounded-lg text-[13px]"
+                            className="glass-pill h-8 px-3 rounded-lg text-[12.5px]"
                           >
                             取消
                           </button>
                           <button
                             type="button"
                             onClick={() => void handleSaveAccount()}
-                            className="glass-btn-primary h-8 px-3.5 rounded-lg text-[13px] font-medium"
+                            className="glass-btn-primary h-8 px-3.5 rounded-lg text-[12.5px] font-medium"
                           >
                             保存账号
                           </button>
@@ -843,24 +1003,90 @@ export function SettingsModal() {
                   )}
                 </section>
 
-                {/* Remote Project Browser */}
+                {/* Card 2: Remote Project Browser */}
                 {draft.accounts.length > 0 && (
-                  <section className="space-y-3">
-                    <h3 className="text-[15px] font-semibold">添加远端项目</h3>
+                  <section
+                    className="rounded-xl border p-4 space-y-3"
+                    style={{
+                      borderColor: "var(--collie-border)",
+                      background: "var(--collie-glass-strong)",
+                    }}
+                  >
+                    <h3 className="text-[14.5px] font-semibold">添加远端项目</h3>
                     <div className="flex items-center gap-2">
-                      <select
-                        value={browseAccountId}
-                        onChange={(e) => setBrowseAccountId(e.target.value)}
-                        className="glass-input h-9 px-3 rounded-lg text-[13px]"
+                      {/* Unified glass-popover account selector */}
+                      <div
+                        className="relative shrink-0"
+                        ref={browseAccountMenuRef}
                       >
-                        {draft.accounts.map((a) => (
-                          <option key={a.id} value={a.id}>
-                            {a.name}
-                          </option>
-                        ))}
-                      </select>
+                        <button
+                          type="button"
+                          onClick={() => setBrowseAccountMenuOpen((v) => !v)}
+                          className="collie-ghost h-9 px-3 rounded-lg border inline-flex items-center gap-2 text-[13px] font-medium max-w-[180px]"
+                          style={{
+                            borderColor: "var(--collie-border-strong)",
+                            background: "var(--collie-input-bg)",
+                            color: "var(--collie-text-primary)",
+                          }}
+                        >
+                          <span className="truncate">
+                            {selectedBrowseAccount?.name ?? "选择账号"}
+                          </span>
+                          <ChevronDown
+                            className="w-3.5 h-3.5 shrink-0"
+                            strokeWidth={1.6}
+                            style={{ color: "var(--collie-text-muted)" }}
+                          />
+                        </button>
+
+                        {browseAccountMenuOpen && (
+                          <div
+                            data-collie-menu-open="true"
+                            className="glass-popover absolute left-0 top-11 w-56 rounded-xl p-1.5 z-50 space-y-0.5"
+                          >
+                            {draft.accounts.map((acc) => {
+                              const isSelected =
+                                acc.id === selectedBrowseAccount?.id;
+                              return (
+                                <button
+                                  key={acc.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setBrowseAccountId(acc.id);
+                                    setBrowseAccountMenuOpen(false);
+                                  }}
+                                  className="w-full px-3 py-2 rounded-lg flex items-center justify-between gap-2 text-left text-[13px] transition-colors hover:bg-[var(--collie-glass-subtle)]"
+                                  style={{
+                                    background: isSelected
+                                      ? "var(--collie-accent-soft)"
+                                      : "transparent",
+                                    color: isSelected
+                                      ? "var(--collie-accent-text)"
+                                      : "var(--collie-text-primary)",
+                                  }}
+                                >
+                                  <span className="truncate font-medium">
+                                    {acc.name}
+                                  </span>
+                                  {isSelected && (
+                                    <Check
+                                      className="w-4 h-4 shrink-0"
+                                      strokeWidth={1.6}
+                                      style={{ color: "var(--collie-accent)" }}
+                                    />
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+
                       <div className="relative flex-1">
-                        <Search className="w-4 h-4 absolute left-3 top-2.5 opacity-50" strokeWidth={1.6} />
+                        <Search
+                          className="w-4 h-4 absolute left-3 top-2.5 opacity-45"
+                          strokeWidth={1.6}
+                        />
                         <input
                           type="text"
                           value={remoteSearch}
@@ -870,23 +1096,29 @@ export function SettingsModal() {
                               void handleFetchRemoteProjects();
                             }
                           }}
-                          placeholder="搜索项目名"
+                          placeholder="搜索远端项目名"
                           className="glass-input w-full h-9 pl-9 pr-3 rounded-lg text-[13px]"
                         />
                       </div>
                       <button
                         type="button"
-                        disabled={loadingRemote || !browseAccountId}
+                        disabled={loadingRemote || !selectedBrowseAccount}
                         onClick={() => void handleFetchRemoteProjects()}
-                        className="glass-pill h-9 px-3.5 rounded-lg text-[13px] font-medium shrink-0"
+                        className="glass-pill h-9 px-3.5 rounded-lg text-[13px] font-medium shrink-0 inline-flex items-center gap-1.5"
                       >
+                        {loadingRemote && (
+                          <Loader2
+                            className="w-3.5 h-3.5 animate-spin"
+                            strokeWidth={1.6}
+                          />
+                        )}
                         {loadingRemote ? "拉取中" : "浏览项目"}
                       </button>
                     </div>
 
                     {remoteProjects.length > 0 && (
                       <div
-                        className="rounded-xl p-2 max-h-44 overflow-y-auto collie-scroll divide-y"
+                        className="rounded-xl p-1.5 max-h-44 overflow-y-auto collie-scroll divide-y"
                         style={{
                           background: "var(--collie-glass-subtle)",
                           borderColor: "var(--collie-border)",
@@ -895,7 +1127,7 @@ export function SettingsModal() {
                         {remoteProjects.map((rp) => {
                           const alreadyAdded = draft.projects.some(
                             (p) =>
-                              p.accountId === browseAccountId &&
+                              p.accountId === selectedBrowseAccount?.id &&
                               p.remoteProjectId === rp.id
                           );
                           return (
@@ -905,7 +1137,7 @@ export function SettingsModal() {
                               style={{ borderColor: "var(--collie-border)" }}
                             >
                               <div className="min-w-0">
-                                <div className="font-medium text-[13.5px] truncate">
+                                <div className="font-medium text-[13px] truncate">
                                   {rp.name}
                                 </div>
                                 <div className="collie-mono-meta truncate">
@@ -916,7 +1148,7 @@ export function SettingsModal() {
                                 type="button"
                                 disabled={alreadyAdded}
                                 onClick={() => handleAddRemoteProject(rp)}
-                                className="glass-pill h-7 px-3 rounded-lg text-[12.5px] shrink-0"
+                                className="glass-pill h-7 px-3 rounded-lg text-[12px] shrink-0"
                               >
                                 {alreadyAdded ? "已添加" : "添加"}
                               </button>
@@ -928,112 +1160,115 @@ export function SettingsModal() {
                   </section>
                 )}
 
-                {/* Configured Projects */}
+                {/* Card 3: Configured Projects */}
                 <section className="space-y-3">
-                  <div className="flex items-baseline gap-2">
-                    <h3 className="text-[15px] font-semibold">已配置项目</h3>
+                  <div className="flex items-baseline gap-2 px-0.5">
+                    <h3 className="text-[14.5px] font-semibold">已配置项目</h3>
                     <span className="collie-mono-meta">
                       {draft.projects.length}
                     </span>
                   </div>
+
                   <div className="space-y-3">
-                    {draft.projects.map((proj) => (
-                      <div
-                        key={proj.id}
-                        className="rounded-xl p-4 space-y-3"
-                        style={{ background: "var(--collie-glass-subtle)" }}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2.5 min-w-0">
-                            <input
-                              type="checkbox"
-                              checked={proj.enabled}
-                              onChange={(e) =>
-                                updateProject(proj.id, {
-                                  enabled: e.target.checked,
-                                })
-                              }
-                              className="rounded accent-[var(--collie-accent)]"
-                            />
-                            <span className="font-semibold text-[14px] truncate">
-                              {proj.name}
-                            </span>
-                            <span className="collie-mono-meta truncate">
-                              {proj.pathWithNamespace}
-                            </span>
+                    {draft.projects.map((proj) => {
+                      const showAdvanced = Boolean(
+                        expandedReviewProjects[proj.id]
+                      );
+                      const boardLabelColumns = (() => {
+                        const snap = snapshots[proj.id];
+                        const activeBoard =
+                          snap?.boards.find(
+                            (b) => b.id === snap.activeBoardId
+                          ) ?? snap?.boards[0];
+                        if (!activeBoard) return [];
+                        return [...activeBoard.lists]
+                          .filter(
+                            (l) =>
+                              l.listType === "label" && Boolean(l.labelName)
+                          )
+                          .sort((a, b) => a.position - b.position)
+                          .map((l) => ({
+                            name: l.labelName!,
+                            color: l.color || "#64748b",
+                          }));
+                      })();
+
+                      return (
+                        <div
+                          key={proj.id}
+                          className="rounded-xl border p-4 space-y-3.5 transition-opacity"
+                          style={{
+                            borderColor: "var(--collie-border)",
+                            background: "var(--collie-glass-strong)",
+                            opacity: proj.enabled ? 1 : 0.65,
+                          }}
+                        >
+                          {/* Top row: switch + name + role sliding toggle + delete */}
+                          <div className="flex items-center justify-between gap-3 flex-wrap">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <SlidingSwitch
+                                checked={proj.enabled}
+                                onChange={(enabled) =>
+                                  updateProject(proj.id, { enabled })
+                                }
+                                ariaLabel={`启用 ${proj.name}`}
+                              />
+                              <div className="min-w-0">
+                                <div className="font-semibold text-[14px] truncate">
+                                  {proj.name}
+                                </div>
+                                <div className="collie-mono-meta truncate">
+                                  {proj.pathWithNamespace}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              <SlidingSegmented
+                                value={proj.role}
+                                onChange={(role) =>
+                                  updateProject(proj.id, { role })
+                                }
+                                size="xs"
+                                options={[
+                                  { value: "participant", label: "参与者" },
+                                  { value: "manager", label: "管理者" },
+                                ]}
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDraft((prev) =>
+                                    prev
+                                      ? {
+                                          ...prev,
+                                          projects: prev.projects.filter(
+                                            (p) => p.id !== proj.id
+                                          ),
+                                        }
+                                      : prev
+                                  )
+                                }
+                                className="collie-ghost w-7 h-7 rounded-lg inline-flex items-center justify-center"
+                                style={{ color: "var(--collie-danger)" }}
+                                title="移除项目"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" strokeWidth={1.6} />
+                              </button>
+                            </div>
                           </div>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setDraft((prev) =>
-                                prev
-                                  ? {
-                                      ...prev,
-                                      projects: prev.projects.filter(
-                                        (p) => p.id !== proj.id
-                                      ),
-                                    }
-                                  : prev
-                              )
-                            }
-                            className="collie-ghost w-7 h-7 rounded-lg inline-flex items-center justify-center"
-                            style={{ color: "var(--collie-danger)" }}
+
+                          {/* Done threshold pipeline */}
+                          <div
+                            className="rounded-xl p-3 space-y-2"
+                            style={{ background: "var(--collie-glass-subtle)" }}
                           >
-                            <Trash2 className="w-3.5 h-3.5" strokeWidth={1.6} />
-                          </button>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-3 text-[12.5px]">
-                          <label className="space-y-1">
-                            <span style={{ color: "var(--collie-text-secondary)" }}>
-                              角色
-                            </span>
-                            <select
-                              value={proj.role}
-                              onChange={(e) =>
-                                updateProject(proj.id, {
-                                  role: e.target.value as ProjectConfig["role"],
-                                })
-                              }
-                              className="glass-input w-full h-9 px-2.5 rounded-lg text-[13px]"
-                            >
-                              <option value="participant">参与者</option>
-                              <option value="manager">管理者（含 Milestone 进度）</option>
-                            </select>
-                          </label>
-
-                          <label className="space-y-1">
-                            <span style={{ color: "var(--collie-text-secondary)" }}>
-                              MR 审核标签前缀
-                            </span>
-                            <input
-                              type="text"
-                              value={proj.reviewLabelPrefix}
-                              onChange={(e) =>
-                                updateProject(proj.id, {
-                                  reviewLabelPrefix: e.target.value,
-                                })
-                              }
-                              className="glass-input w-full h-9 px-2.5 rounded-lg text-[13px] font-mono"
-                            />
-                          </label>
-
-                          <label className="space-y-1 col-span-2">
-                            <span style={{ color: "var(--collie-text-secondary)" }}>
-                              审核标签列表（逗号分隔）
-                            </span>
-                            <ReviewLabelsInput
-                              labels={proj.reviewLabels}
-                              onCommit={(labels) =>
-                                updateProject(proj.id, { reviewLabels: labels })
-                              }
-                            />
-                          </label>
-
-                          <div className="space-y-1.5 col-span-2">
-                            <div className="flex items-center justify-between gap-2">
-                              <span style={{ color: "var(--collie-text-secondary)" }}>
-                                完成起始列（选定标签及之后均算完成）
+                            <div className="flex items-center justify-between gap-2 text-[12px]">
+                              <span
+                                className="font-medium"
+                                style={{ color: "var(--collie-text-secondary)" }}
+                              >
+                                完成起始列（选定列及右侧均算完成）
                               </span>
                               {(proj.doneLabels?.length ?? 0) > 0 && (
                                 <button
@@ -1041,7 +1276,7 @@ export function SettingsModal() {
                                   onClick={() =>
                                     updateProject(proj.id, { doneLabels: [] })
                                   }
-                                  className="text-[11.5px] hover:underline"
+                                  className="hover:underline"
                                   style={{ color: "var(--collie-text-muted)" }}
                                 >
                                   恢复默认
@@ -1051,39 +1286,78 @@ export function SettingsModal() {
 
                             <DoneLabelsEditor
                               doneLabels={proj.doneLabels ?? []}
-                              boardLabelColumns={(() => {
-                                const snap = snapshots[proj.id];
-                                const activeBoard =
-                                  snap?.boards.find(
-                                    (b) => b.id === snap.activeBoardId
-                                  ) ?? snap?.boards[0];
-                                if (!activeBoard) return [];
-                                return [...activeBoard.lists]
-                                  .filter(
-                                    (l) =>
-                                      l.listType === "label" &&
-                                      Boolean(l.labelName)
-                                  )
-                                  .sort((a, b) => a.position - b.position)
-                                  .map((l) => ({
-                                    name: l.labelName!,
-                                    color: l.color || "#64748b",
-                                  }));
-                              })()}
+                              boardLabelColumns={boardLabelColumns}
                               onChange={(next) =>
                                 updateProject(proj.id, { doneLabels: next })
                               }
                             />
-                            <p
-                              className="text-[11.5px] leading-[1.45]"
+                          </div>
+
+                          {/* Collapsible Advanced: MR Review Labels */}
+                          <div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedReviewProjects((prev) => ({
+                                  ...prev,
+                                  [proj.id]: !prev[proj.id],
+                                }))
+                              }
+                              className="inline-flex items-center gap-1 text-[12px] font-medium transition-colors"
                               style={{ color: "var(--collie-text-muted)" }}
                             >
-                              点选看板中的某一列后，该列及右侧所有列（含 Closed）均视为已完成；总览将自动隐藏已完成 Issue，Milestone 进度按此统计。
-                            </p>
+                              {showAdvanced ? (
+                                <ChevronDown className="w-3.5 h-3.5" strokeWidth={1.6} />
+                              ) : (
+                                <ChevronRight className="w-3.5 h-3.5" strokeWidth={1.6} />
+                              )}
+                              <span>MR 审核标签配置</span>
+                            </button>
+
+                            {showAdvanced && (
+                              <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[12px]">
+                                <label className="space-y-1">
+                                  <span
+                                    style={{
+                                      color: "var(--collie-text-secondary)",
+                                    }}
+                                  >
+                                    标签前缀
+                                  </span>
+                                  <input
+                                    type="text"
+                                    value={proj.reviewLabelPrefix}
+                                    onChange={(e) =>
+                                      updateProject(proj.id, {
+                                        reviewLabelPrefix: e.target.value,
+                                      })
+                                    }
+                                    className="glass-input w-full h-8 px-2.5 rounded-lg text-[12.5px] font-mono"
+                                  />
+                                </label>
+                                <label className="space-y-1 sm:col-span-2">
+                                  <span
+                                    style={{
+                                      color: "var(--collie-text-secondary)",
+                                    }}
+                                  >
+                                    审核标签列表（逗号分隔）
+                                  </span>
+                                  <ReviewLabelsInput
+                                    labels={proj.reviewLabels}
+                                    onCommit={(labels) =>
+                                      updateProject(proj.id, {
+                                        reviewLabels: labels,
+                                      })
+                                    }
+                                  />
+                                </label>
+                              </div>
+                            )}
                           </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </section>
               </>
@@ -1091,57 +1365,37 @@ export function SettingsModal() {
 
             {/* TAB 2: AI 与周报 */}
             {tab === "ai" && (
-              <div className="space-y-6">
-                <section className="space-y-3.5">
+              <div className="space-y-5">
+                {/* Card 1: AI Engine */}
+                <section
+                  className="rounded-xl border p-4 space-y-4"
+                  style={{
+                    borderColor: "var(--collie-border)",
+                    background: "var(--collie-glass-strong)",
+                  }}
+                >
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <h3 className="text-[15px] font-semibold">
-                        周报 AI 引擎
-                      </h3>
+                      <h3 className="text-[14.5px] font-semibold">周报 AI 引擎</h3>
                       <p
-                        className="text-[12.5px] mt-0.5"
+                        className="text-[12px] mt-0.5"
                         style={{ color: "var(--collie-text-muted)" }}
                       >
                         {aiProvider === "codex"
-                          ? "直接调用本机 codex exec，复用 ~/.codex 配置与模型，无需重复填写 API Key"
-                          : "接入 OpenAI 兼容接口润色周报；留空时仍可生成本地结构化周报"}
+                          ? "调用本机 codex exec，复用 ~/.codex 配置；找不到 codex 时自动回退"
+                          : "OpenAI 兼容接口；留空时按模板直接整理本地周报"}
                       </p>
                     </div>
 
-                    <div
-                      className="flex items-center p-0.5 rounded-lg shrink-0"
-                      style={{ background: "var(--collie-glass-subtle)" }}
-                    >
-                      {(
-                        [
-                          { id: "codex", label: "Codex CLI" },
-                          { id: "openai", label: "OpenAI 接口" },
-                        ] as const
-                      ).map((opt) => (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => handleSwitchAiProvider(opt.id)}
-                          className="h-8 px-3 rounded-md text-[12.5px] font-medium transition-colors"
-                          style={{
-                            background:
-                              aiProvider === opt.id
-                                ? "var(--collie-glass-strong)"
-                                : "transparent",
-                            color:
-                              aiProvider === opt.id
-                                ? "var(--collie-text-primary)"
-                                : "var(--collie-text-secondary)",
-                            boxShadow:
-                              aiProvider === opt.id
-                                ? "var(--collie-shadow-sm)"
-                                : "none",
-                          }}
-                        >
-                          {opt.label}
-                        </button>
-                      ))}
-                    </div>
+                    <SlidingSegmented
+                      value={aiProvider}
+                      onChange={handleSwitchAiProvider}
+                      size="sm"
+                      options={[
+                        { value: "codex", label: "Codex CLI" },
+                        { value: "openai", label: "OpenAI 接口" },
+                      ]}
+                    />
                   </div>
 
                   <div className="space-y-3 text-[12.5px]">
@@ -1197,7 +1451,7 @@ export function SettingsModal() {
                               }}
                               placeholder={
                                 draft.ai.genericHasApiKey
-                                  ? "输入新的 API Key 覆盖钥匙串记录（留空使用已存 Key）"
+                                  ? "输入新的 API Key 覆盖（留空沿用已存 Key）"
                                   : "输入 API Key"
                               }
                               className="glass-input flex-1 h-9 px-3 rounded-lg font-mono text-[13px]"
@@ -1219,12 +1473,12 @@ export function SettingsModal() {
                       <div className="flex items-center justify-between gap-2">
                         <span style={{ color: "var(--collie-text-secondary)" }}>
                           {aiProvider === "codex"
-                            ? "Codex 模型（从本机配置拉取后选择）"
-                            : "模型（从接口拉取后选择）"}
+                            ? "Codex 模型"
+                            : "对话模型"}
                         </span>
                         {fetchedModels.length > 0 && (
                           <span className="collie-mono-meta">
-                            可选 {fetchedModels.length} 个
+                            已拉取 {fetchedModels.length} 个
                           </span>
                         )}
                       </div>
@@ -1316,7 +1570,7 @@ export function SettingsModal() {
                                     style={{ color: "var(--collie-text-muted)" }}
                                   >
                                     {aiProvider === "codex"
-                                      ? "暂无模型列表，请点击「拉取模型」读取本机 Codex 模型"
+                                      ? "暂无模型列表，点击「拉取模型」读取本机 Codex 模型"
                                       : "暂无模型列表，请先填写 Base URL 并点击「拉取模型」"}
                                   </div>
                                 ) : filteredModels.length === 0 ? (
@@ -1392,7 +1646,7 @@ export function SettingsModal() {
                           onClick={() =>
                             void handleFetchModelsForProvider(aiProvider)
                           }
-                          className="glass-pill h-9 px-3.5 rounded-lg text-[13px] font-medium inline-flex items-center gap-1.5 shrink-0"
+                          className="glass-pill h-9 px-3 rounded-lg text-[12.5px] font-medium inline-flex items-center gap-1.5 shrink-0"
                         >
                           {fetchingModels ? (
                             <Loader2
@@ -1413,7 +1667,7 @@ export function SettingsModal() {
                             testingAi
                           }
                           onClick={() => void handleTestAiConnection()}
-                          className="glass-pill h-9 px-3.5 rounded-lg text-[13px] font-medium inline-flex items-center gap-1.5 shrink-0"
+                          className="glass-pill h-9 px-3 rounded-lg text-[12.5px] font-medium inline-flex items-center gap-1.5 shrink-0"
                         >
                           {testingAi ? (
                             <Loader2
@@ -1457,56 +1711,73 @@ export function SettingsModal() {
                   </div>
                 </section>
 
+                {/* Card 2: Weekly Strategy & Templates */}
                 <section
-                  className="pt-5 border-t space-y-3.5"
-                  style={{ borderColor: "var(--collie-border)" }}
+                  className="rounded-xl border p-4 space-y-4"
+                  style={{
+                    borderColor: "var(--collie-border)",
+                    background: "var(--collie-glass-strong)",
+                  }}
                 >
-                  <div className="flex items-center justify-between">
-                    <h3 className="text-[15px] font-semibold">周报策略与模板</h3>
+                  <div className="flex items-center justify-between gap-3">
+                    <h3 className="text-[14.5px] font-semibold">周报策略与模板</h3>
                     <button
                       type="button"
                       onClick={addTemplate}
-                      className="collie-ghost h-8 px-3 rounded-lg inline-flex items-center gap-1.5 text-[13px] font-medium"
+                      className="collie-ghost h-8 px-2.5 rounded-lg inline-flex items-center gap-1 text-[12.5px] font-medium"
                       style={{ color: "var(--collie-accent-text)" }}
                     >
-                      <Plus className="w-4 h-4" strokeWidth={1.6} />
+                      <Plus className="w-3.5 h-3.5" strokeWidth={1.8} />
                       新增模板
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3 text-[12.5px]">
-                    <label className="space-y-1">
-                      <span style={{ color: "var(--collie-text-secondary)" }}>
-                        默认范围
+                  <div
+                    className="rounded-xl p-3 flex flex-wrap items-center justify-between gap-3"
+                    style={{ background: "var(--collie-glass-subtle)" }}
+                  >
+                    <div className="flex items-center gap-3">
+                      <span
+                        className="text-[12.5px] font-medium"
+                        style={{ color: "var(--collie-text-secondary)" }}
+                      >
+                        默认时间范围
                       </span>
-                      <select
+                      <SlidingSegmented
                         value={draft.weeklyReport.defaultMode}
-                        onChange={(e) =>
+                        onChange={(defaultMode) =>
                           setDraft({
                             ...draft,
                             weeklyReport: {
                               ...draft.weeklyReport,
-                              defaultMode: e.target.value as
-                                | "lookback_days"
-                                | "this_week",
+                              defaultMode,
                             },
                           })
                         }
-                        className="glass-input w-full h-9 px-2.5 rounded-lg text-[13px]"
-                      >
-                        <option value="lookback_days">按天数倒推</option>
-                        <option value="this_week">本周一至今</option>
-                      </select>
-                    </label>
+                        size="xs"
+                        options={[
+                          { value: "lookback_days", label: "按天数倒推" },
+                          { value: "this_week", label: "本周一至今" },
+                        ]}
+                      />
+                    </div>
 
-                    <label className="space-y-1">
-                      <span style={{ color: "var(--collie-text-secondary)" }}>
-                        倒推天数
-                      </span>
+                    <label
+                      className={`inline-flex items-center gap-2 text-[12.5px] transition-opacity ${
+                        draft.weeklyReport.defaultMode === "lookback_days"
+                          ? "opacity-100"
+                          : "opacity-45"
+                      }`}
+                      style={{ color: "var(--collie-text-secondary)" }}
+                    >
+                      <span>倒推</span>
                       <input
                         type="number"
                         min={1}
                         max={30}
+                        disabled={
+                          draft.weeklyReport.defaultMode !== "lookback_days"
+                        }
                         value={draft.weeklyReport.lookbackDays}
                         onChange={(e) =>
                           setDraft({
@@ -1517,83 +1788,100 @@ export function SettingsModal() {
                             },
                           })
                         }
-                        className="glass-input w-full h-9 px-3 rounded-lg text-[13px] font-mono tabular-nums"
+                        className="glass-input h-7 w-14 px-2 rounded-lg text-[12.5px] font-mono tabular-nums text-center"
                       />
+                      <span>天</span>
                     </label>
                   </div>
 
-                  <div className="flex flex-wrap gap-1.5">
-                    {draft.weeklyReport.templates.map((tpl) => (
-                      <button
-                        key={tpl.id}
-                        type="button"
-                        onClick={() => setSelectedTemplateId(tpl.id)}
-                        className="h-8 px-3 rounded-lg text-[13px] font-medium transition-colors"
-                        style={{
-                          background:
-                            activeTemplate?.id === tpl.id
-                              ? "var(--collie-accent-soft)"
-                              : "var(--collie-glass-subtle)",
-                          color:
-                            activeTemplate?.id === tpl.id
-                              ? "var(--collie-accent-text)"
-                              : "var(--collie-text-secondary)",
-                        }}
-                      >
-                        {tpl.name}
-                      </button>
-                    ))}
-                  </div>
+                  {draft.weeklyReport.templates.length > 0 && activeTemplate && (
+                    <div className="space-y-3">
+                      {draft.weeklyReport.templates.length <= 4 ? (
+                        <SlidingSegmented
+                          value={activeTemplate.id}
+                          onChange={setSelectedTemplateId}
+                          size="sm"
+                          options={draft.weeklyReport.templates.map((tpl) => ({
+                            value: tpl.id,
+                            label: tpl.name || "未命名模板",
+                          }))}
+                        />
+                      ) : (
+                        <div className="flex flex-wrap gap-1.5">
+                          {draft.weeklyReport.templates.map((tpl) => (
+                            <button
+                              key={tpl.id}
+                              type="button"
+                              onClick={() => setSelectedTemplateId(tpl.id)}
+                              className="h-8 px-3 rounded-lg text-[12.5px] font-medium transition-colors"
+                              style={{
+                                background:
+                                  activeTemplate.id === tpl.id
+                                    ? "var(--collie-accent-soft)"
+                                    : "var(--collie-glass-subtle)",
+                                color:
+                                  activeTemplate.id === tpl.id
+                                    ? "var(--collie-accent-text)"
+                                    : "var(--collie-text-secondary)",
+                              }}
+                            >
+                              {tpl.name}
+                            </button>
+                          ))}
+                        </div>
+                      )}
 
-                  {activeTemplate && (
-                    <div className="space-y-2.5">
-                      <div className="flex items-center gap-2.5">
-                        <input
-                          type="text"
-                          value={activeTemplate.name}
+                      <div className="space-y-2.5">
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={activeTemplate.name}
+                            onChange={(e) =>
+                              updateTemplate(activeTemplate.id, {
+                                name: e.target.value,
+                              })
+                            }
+                            placeholder="模板名称"
+                            className="glass-input flex-1 h-9 px-3 rounded-lg text-[13px] font-medium"
+                          />
+                          {draft.weeklyReport.templates.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDraft((prev) =>
+                                  prev
+                                    ? {
+                                        ...prev,
+                                        weeklyReport: {
+                                          ...prev.weeklyReport,
+                                          templates:
+                                            prev.weeklyReport.templates.filter(
+                                              (t) => t.id !== activeTemplate.id
+                                            ),
+                                        },
+                                      }
+                                    : prev
+                                )
+                              }
+                              className="collie-ghost h-9 w-9 rounded-lg inline-flex items-center justify-center"
+                              style={{ color: "var(--collie-danger)" }}
+                              title="删除此模板"
+                            >
+                              <Trash2 className="w-4 h-4" strokeWidth={1.6} />
+                            </button>
+                          )}
+                        </div>
+                        <textarea
+                          value={activeTemplate.content}
                           onChange={(e) =>
                             updateTemplate(activeTemplate.id, {
-                              name: e.target.value,
+                              content: e.target.value,
                             })
                           }
-                          className="glass-input flex-1 h-9 px-3 rounded-lg text-[13.5px]"
+                          rows={7}
+                          className="glass-input w-full rounded-xl p-3 font-mono text-[12.5px] leading-[1.6] resize-none"
                         />
-                        {draft.weeklyReport.templates.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setDraft((prev) =>
-                                prev
-                                  ? {
-                                      ...prev,
-                                      weeklyReport: {
-                                        ...prev.weeklyReport,
-                                        templates:
-                                          prev.weeklyReport.templates.filter(
-                                            (t) => t.id !== activeTemplate.id
-                                          ),
-                                      },
-                                    }
-                                  : prev
-                              )
-                            }
-                            className="collie-ghost h-9 w-9 rounded-lg inline-flex items-center justify-center"
-                            style={{ color: "var(--collie-danger)" }}
-                          >
-                            <Trash2 className="w-4 h-4" strokeWidth={1.6} />
-                          </button>
-                        )}
                       </div>
-                      <textarea
-                        value={activeTemplate.content}
-                        onChange={(e) =>
-                          updateTemplate(activeTemplate.id, {
-                            content: e.target.value,
-                          })
-                        }
-                        rows={5}
-                        className="glass-input w-full rounded-xl p-3 font-mono text-[13px] leading-[1.6] resize-none"
-                      />
                     </div>
                   )}
                 </section>
@@ -1603,17 +1891,45 @@ export function SettingsModal() {
             {/* TAB 3: 通用 */}
             {tab === "general" && (
               <section
-                className="divide-y"
-                style={{ borderColor: "var(--collie-border)" }}
+                className="rounded-xl border divide-y"
+                style={{
+                  borderColor: "var(--collie-border)",
+                  background: "var(--collie-glass-strong)",
+                }}
               >
                 <div
-                  className="pb-5 flex items-center justify-between gap-4"
+                  className="p-4 flex items-center justify-between gap-4"
+                  style={{ borderColor: "var(--collie-border)" }}
+                >
+                  <div>
+                    <div className="font-medium text-[14px]">外观主题</div>
+                    <div
+                      className="text-[12px] mt-0.5"
+                      style={{ color: "var(--collie-text-muted)" }}
+                    >
+                      纯白浅色与深色炭灰自适应切换
+                    </div>
+                  </div>
+                  <SlidingSegmented
+                    value={draft.theme}
+                    onChange={(theme) => setDraft({ ...draft, theme })}
+                    size="sm"
+                    options={[
+                      { value: "system", label: "跟随系统" },
+                      { value: "light", label: "浅色" },
+                      { value: "dark", label: "深色" },
+                    ]}
+                  />
+                </div>
+
+                <div
+                  className="p-4 flex items-center justify-between gap-4"
                   style={{ borderColor: "var(--collie-border)" }}
                 >
                   <div>
                     <div className="font-medium text-[14px]">全局快捷键</div>
                     <div
-                      className="text-[12.5px] mt-0.5"
+                      className="text-[12px] mt-0.5"
                       style={{ color: "var(--collie-text-muted)" }}
                     >
                       默认 Alt+Shift+K，保存后生效
@@ -1625,84 +1941,28 @@ export function SettingsModal() {
                     onChange={(e) =>
                       setDraft({ ...draft, shortcut: e.target.value })
                     }
-                    className="glass-input w-44 h-9 px-3 rounded-lg font-mono text-[13px] text-center"
+                    className="glass-input w-40 h-9 px-3 rounded-lg font-mono text-[13px] text-center"
                   />
                 </div>
 
                 <div
-                  className="py-5 flex items-center justify-between gap-4"
-                  style={{ borderColor: "var(--collie-border)" }}
-                >
-                  <div>
-                    <div className="font-medium text-[14px]">外观主题</div>
-                    <div
-                      className="text-[12.5px] mt-0.5"
-                      style={{ color: "var(--collie-text-muted)" }}
-                    >
-                      纯白浅色与深色炭灰自适应切换
-                    </div>
-                  </div>
-                  <div
-                    className="flex items-center p-0.5 rounded-lg"
-                    style={{ background: "var(--collie-glass-subtle)" }}
-                  >
-                    {(
-                      [
-                        { id: "system", label: "跟随系统" },
-                        { id: "light", label: "浅色" },
-                        { id: "dark", label: "深色" },
-                      ] as const
-                    ).map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setDraft({ ...draft, theme: opt.id })}
-                        className="h-8 px-3 rounded-md text-[13px] font-medium transition-colors"
-                        style={{
-                          background:
-                            draft.theme === opt.id
-                              ? "var(--collie-glass-strong)"
-                              : "transparent",
-                          color:
-                            draft.theme === opt.id
-                              ? "var(--collie-text-primary)"
-                              : "var(--collie-text-secondary)",
-                          boxShadow:
-                            draft.theme === opt.id
-                              ? "var(--collie-shadow-sm)"
-                              : "none",
-                        }}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div
-                  className="pt-5 flex items-center justify-between gap-4"
+                  className="p-4 flex items-center justify-between gap-4"
                   style={{ borderColor: "var(--collie-border)" }}
                 >
                   <div>
                     <div className="font-medium text-[14px]">演示模式</div>
                     <div
-                      className="text-[12.5px] mt-0.5"
+                      className="text-[12px] mt-0.5"
                       style={{ color: "var(--collie-text-muted)" }}
                     >
                       使用内置仿真数据体验全部交互
                     </div>
                   </div>
-                  <label className="inline-flex items-center gap-2 cursor-pointer text-[13.5px]">
-                    <input
-                      type="checkbox"
-                      checked={draft.demoMode}
-                      onChange={(e) =>
-                        void handleToggleDemoMode(e.target.checked)
-                      }
-                      className="w-4 h-4 rounded accent-[var(--collie-accent)]"
-                    />
-                    <span>{draft.demoMode ? "已开启" : "已关闭"}</span>
-                  </label>
+                  <SlidingSwitch
+                    checked={draft.demoMode}
+                    onChange={(v) => void handleToggleDemoMode(v)}
+                    ariaLabel="切换演示模式"
+                  />
                 </div>
               </section>
             )}
@@ -1711,24 +1971,35 @@ export function SettingsModal() {
 
         {/* Footer */}
         <div
-          className="px-6 py-4 border-t flex items-center justify-end gap-2.5"
+          className="px-6 h-14 border-t flex items-center justify-between gap-3 shrink-0"
           style={{ borderColor: "var(--collie-border)" }}
         >
-          <button
-            type="button"
-            onClick={() => setShowSettings(false)}
-            className="glass-pill h-9 px-4 rounded-xl text-[13.5px] font-medium"
+          <span
+            className="text-[12px]"
+            style={{ color: "var(--collie-text-muted)" }}
           >
-            取消
-          </button>
-          <button
-            type="button"
-            disabled={saving}
-            onClick={() => void handleSaveAll()}
-            className="glass-btn-primary h-9 px-5 rounded-xl text-[13.5px] font-medium"
-          >
-            {saving ? "保存中" : "保存设置"}
-          </button>
+            {isDirty ? "有未保存的修改" : "所有设置已同步"}
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowSettings(false)}
+              className="glass-pill h-9 px-4 rounded-xl text-[13px] font-medium"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void handleSaveAll()}
+              className="glass-btn-primary h-9 px-5 rounded-xl text-[13px] font-medium inline-flex items-center gap-1.5"
+            >
+              {saving && (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.6} />
+              )}
+              {saving ? "保存中" : "保存设置"}
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -1759,7 +2030,7 @@ function ReviewLabelsInput({
         );
       }}
       placeholder="review::pending, review::approved"
-      className="glass-input w-full h-9 px-2.5 rounded-lg text-[13px] font-mono"
+      className="glass-input w-full h-8 px-2.5 rounded-lg text-[12.5px] font-mono"
     />
   );
 }
@@ -1807,7 +2078,7 @@ function DoneLabelsEditor({
                 <button
                   type="button"
                   onClick={() => selectThreshold(col.name)}
-                  className="h-7 px-2.5 rounded-lg text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors border"
+                  className="h-7 px-2.5 rounded-lg text-[12px] font-medium inline-flex items-center gap-1.5 transition-all duration-150 border"
                   style={{
                     background: isStart
                       ? "var(--collie-accent-soft)"
@@ -1838,7 +2109,7 @@ function DoneLabelsEditor({
                     style={{ backgroundColor: col.color }}
                   />
                   <span>{col.name}</span>
-                  {isIncluded && <span className="text-[11px]">✓</span>}
+                  {isIncluded && <Check className="w-3 h-3" strokeWidth={2} />}
                 </button>
                 {idx < boardLabelColumns.length - 1 && (
                   <span
@@ -1862,7 +2133,7 @@ function DoneLabelsEditor({
             const clean = val.trim();
             onChange(clean ? [clean] : []);
           }}
-          placeholder="留空用默认，或填写完成起始列标签（如 Done、dev-ready）"
+          placeholder="留空用默认，或填写完成起始列标签（如 Done、rc-ready）"
           className="glass-input w-full h-9 px-2.5 rounded-lg text-[12.5px] font-mono"
         />
       )}

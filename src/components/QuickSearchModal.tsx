@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, GitPullRequest, Search, UserX, X } from "lucide-react";
 import { useCollieStore } from "../stores/useCollieStore";
 import { searchIssuesAndMrs, type QuickSearchHit } from "../utils/boardHelpers";
+import { SlidingSegmented } from "./SlidingTabs";
 
 export function QuickSearchModal() {
   const open = useCollieStore((s) => s.showQuickSearch);
@@ -141,7 +142,7 @@ export function QuickSearchModal() {
       }}
     >
       <div
-        className="glass-popover w-full max-w-lg rounded-2xl overflow-hidden flex flex-col max-h-[72vh]"
+        className="glass-popover collie-modal-enter w-full max-w-lg rounded-2xl overflow-hidden flex flex-col max-h-[72vh]"
         role="dialog"
         aria-label="按项目搜索 Issue 或 MR"
       >
@@ -154,32 +155,19 @@ export function QuickSearchModal() {
               background: "var(--collie-glass-subtle)",
             }}
           >
-            <div className="flex items-center gap-1.5 overflow-x-auto collie-scroll min-w-0">
-              {enabledProjects.map((proj) => {
-                const active = proj.id === selectedProjectId;
-                return (
-                  <button
-                    key={proj.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedProjectId(proj.id);
-                      inputRef.current?.focus();
-                    }}
-                    className="h-7 px-2.5 rounded-lg text-[12.5px] font-medium shrink-0 transition-colors"
-                    style={{
-                      background: active
-                        ? "var(--collie-glass-strong)"
-                        : "transparent",
-                      color: active
-                        ? "var(--collie-accent-text)"
-                        : "var(--collie-text-secondary)",
-                      boxShadow: active ? "var(--collie-shadow-sm)" : "none",
-                    }}
-                  >
-                    {proj.name}
-                  </button>
-                );
-              })}
+            <div className="overflow-x-auto collie-scroll min-w-0 py-0.5">
+              <SlidingSegmented
+                value={selectedProjectId ?? enabledProjects[0]?.id ?? ""}
+                onChange={(pid) => {
+                  setSelectedProjectId(pid);
+                  inputRef.current?.focus();
+                }}
+                size="xs"
+                options={enabledProjects.map((proj) => ({
+                  value: proj.id,
+                  label: proj.name,
+                }))}
+              />
             </div>
 
             <button

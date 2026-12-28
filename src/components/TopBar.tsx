@@ -21,6 +21,7 @@ import {
   isMissingTimeReminderForUser,
 } from "../utils/boardHelpers";
 import { CollieMark } from "./CollieMark";
+import { SlidingSegmented, SlidingUnderlineTabs } from "./SlidingTabs";
 
 export function TopBar() {
   const settings = useCollieStore((s) => s.settings);
@@ -289,54 +290,37 @@ export function TopBar() {
           )}
         </div>
 
-        {/* Borderless Ghost Navigation Tabs (看板 | MR) */}
+        {/* Borderless Ghost Navigation Tabs (看板 | MR) with sliding indicator */}
         {activeView === "project" && activeProject && (
           <>
             <span
               className="h-4 w-px mx-1 shrink-0"
               style={{ background: "var(--collie-border-strong)" }}
             />
-            <nav className="flex items-center gap-1 h-full">
-              <button
-                type="button"
-                onClick={() => setActiveTab("board")}
-                className="relative h-full px-3 flex items-center text-[13.5px] font-medium transition-colors"
-                style={{
-                  color:
-                    activeTab === "board"
-                      ? "var(--collie-text-primary)"
-                      : "var(--collie-text-secondary)",
-                }}
-              >
-                看板
-                {activeTab === "board" && (
-                  <span
-                    className="absolute left-2.5 right-2.5 bottom-0 h-[2px] rounded-full"
-                    style={{ background: "var(--collie-accent)" }}
-                  />
-                )}
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab("mrs")}
-                className="relative h-full px-3 flex items-center gap-1.5 text-[13.5px] font-medium transition-colors"
-                style={{
-                  color:
-                    activeTab === "mrs"
-                      ? "var(--collie-text-primary)"
-                      : "var(--collie-text-secondary)",
-                }}
-              >
-                <span>MR</span>
-                <span className="collie-mono-meta">{openMrCount}</span>
-                {activeTab === "mrs" && (
-                  <span
-                    className="absolute left-2.5 right-2.5 bottom-0 h-[2px] rounded-full"
-                    style={{ background: "var(--collie-accent)" }}
-                  />
-                )}
-              </button>
-            </nav>
+            <SlidingUnderlineTabs
+              value={activeTab === "mrs" ? "mrs" : "board"}
+              onChange={(next) => setActiveTab(next)}
+              insetX={10}
+              className="items-center gap-1 h-full"
+              items={[
+                {
+                  value: "board",
+                  className: "h-full px-3 flex items-center text-[13.5px] font-medium",
+                  content: "看板",
+                },
+                {
+                  value: "mrs",
+                  className:
+                    "h-full px-3 flex items-center gap-1.5 text-[13.5px] font-medium",
+                  content: (
+                    <>
+                      <span>MR</span>
+                      <span className="collie-mono-meta">{openMrCount}</span>
+                    </>
+                  ),
+                },
+              ]}
+            />
           </>
         )}
 
@@ -528,51 +512,18 @@ export function TopBar() {
           <span>周报</span>
         </button>
 
-        {/* Scope Segmented Switch (我的 | 全部) */}
+        {/* Scope Segmented Switch (我的 | 全部) with Magpie-style sliding pill */}
         {activeView === "project" && (
-          <div
-            className="flex items-center p-0.5 rounded-lg ml-1"
-            style={{ background: "var(--collie-glass-subtle)" }}
-          >
-            <button
-              type="button"
-              onClick={() => setScopeFilter("mine")}
-              className="h-7 px-2.5 rounded-md text-[12.5px] font-medium transition-colors"
-              style={{
-                background:
-                  scopeFilter === "mine"
-                    ? "var(--collie-glass-strong)"
-                    : "transparent",
-                color:
-                  scopeFilter === "mine"
-                    ? "var(--collie-text-primary)"
-                    : "var(--collie-text-secondary)",
-                boxShadow:
-                  scopeFilter === "mine" ? "var(--collie-shadow-sm)" : "none",
-              }}
-            >
-              我的
-            </button>
-            <button
-              type="button"
-              onClick={() => setScopeFilter("all")}
-              className="h-7 px-2.5 rounded-md text-[12.5px] font-medium transition-colors"
-              style={{
-                background:
-                  scopeFilter === "all"
-                    ? "var(--collie-glass-strong)"
-                    : "transparent",
-                color:
-                  scopeFilter === "all"
-                    ? "var(--collie-text-primary)"
-                    : "var(--collie-text-secondary)",
-                boxShadow:
-                  scopeFilter === "all" ? "var(--collie-shadow-sm)" : "none",
-              }}
-            >
-              全部
-            </button>
-          </div>
+          <SlidingSegmented
+            value={scopeFilter}
+            onChange={(next) => setScopeFilter(next)}
+            size="sm"
+            className="ml-1"
+            options={[
+              { value: "mine", label: "我的" },
+              { value: "all", label: "全部" },
+            ]}
+          />
         )}
 
         <span

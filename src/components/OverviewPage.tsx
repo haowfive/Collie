@@ -12,6 +12,7 @@ import {
   isMrRelevantToUser,
 } from "../utils/boardHelpers";
 import { CollieMark, LabelChip, UserAvatar } from "./CollieMark";
+import { SlidingUnderlineTabs } from "./SlidingTabs";
 
 type OverviewTab = "issues" | "todos" | "mrs";
 
@@ -210,13 +211,17 @@ export function OverviewPage() {
           </div>
         )}
 
-        {/* Switchable KPI Tab Strip */}
+        {/* Switchable KPI Tab Strip with smooth sliding underline */}
         <div
           className="flex items-end justify-between gap-4 border-b"
           style={{ borderColor: "var(--collie-border)" }}
         >
-          <div className="flex items-stretch gap-2" role="tablist">
-            {(
+          <SlidingUnderlineTabs
+            value={activeOverviewTab}
+            onChange={setActiveOverviewTab}
+            insetX={12}
+            className="gap-2"
+            items={(
               [
                 {
                   id: "issues" as const,
@@ -239,51 +244,38 @@ export function OverviewPage() {
               ] as const
             ).map((tab) => {
               const active = activeOverviewTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setActiveOverviewTab(tab.id)}
-                  className="relative px-4 pt-2 pb-4 rounded-t-xl text-left min-w-[132px] transition-colors hover:bg-[var(--collie-glass-subtle)]"
-                  style={{
-                    color: active
-                      ? "var(--collie-text-primary)"
-                      : "var(--collie-text-secondary)",
-                  }}
-                >
-                  <div className="text-[13px] flex items-center gap-2 mb-1">
-                    <span className={active ? "font-semibold" : "font-medium"}>
-                      {tab.label}
-                    </span>
-                    {tab.dotColor && (
-                      <span
-                        className="w-1.5 h-1.5 rounded-full"
-                        style={{ background: tab.dotColor }}
-                      />
-                    )}
-                  </div>
-                  <div
-                    className="text-[26px] font-semibold leading-none tabular-nums tracking-[-0.02em]"
-                    style={{
-                      color: active
-                        ? "var(--collie-accent-text)"
-                        : "var(--collie-text-primary)",
-                    }}
-                  >
-                    {tab.count}
-                  </div>
-                  {active && (
-                    <span
-                      className="absolute left-3 right-3 bottom-0 h-[2px] rounded-full"
-                      style={{ background: "var(--collie-accent)" }}
-                    />
-                  )}
-                </button>
-              );
+              return {
+                value: tab.id,
+                className:
+                  "px-4 pt-2 pb-4 rounded-t-xl text-left min-w-[132px] hover:bg-[var(--collie-glass-subtle)]",
+                content: (
+                  <>
+                    <div className="text-[13px] flex items-center gap-2 mb-1">
+                      <span className={active ? "font-semibold" : "font-medium"}>
+                        {tab.label}
+                      </span>
+                      {tab.dotColor && (
+                        <span
+                          className="w-1.5 h-1.5 rounded-full"
+                          style={{ background: tab.dotColor }}
+                        />
+                      )}
+                    </div>
+                    <div
+                      className="text-[26px] font-semibold leading-none tabular-nums tracking-[-0.02em] transition-colors duration-150"
+                      style={{
+                        color: active
+                          ? "var(--collie-accent-text)"
+                          : "var(--collie-text-primary)",
+                      }}
+                    >
+                      {tab.count}
+                    </div>
+                  </>
+                ),
+              };
             })}
-          </div>
+          />
 
           {overview?.syncedAt && (
             <span className="collie-mono-meta pb-4 shrink-0">

@@ -251,7 +251,7 @@ function BoardColumnView({
       }}
     >
       {/* Clean Column Header */}
-      <div className="px-1.5 pb-3 flex items-center justify-between gap-2 shrink-0">
+      <div className="px-1.5 pb-2.5 flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">
           <span
             className="w-[7px] h-[7px] rounded-full shrink-0"
@@ -265,8 +265,8 @@ function BoardColumnView({
         <span className="collie-mono-meta shrink-0">{cards.length}</span>
       </div>
 
-      {/* Cards */}
-      <div className="flex-1 min-h-0 overflow-y-auto collie-scroll space-y-2.5 pr-0.5">
+      {/* Cards — extra inset padding prevents clipping top/side borders, hover lift & focus ring */}
+      <div className="flex-1 min-h-0 overflow-y-auto collie-scroll space-y-2.5 -mx-1 px-1 pt-1.5 pb-2">
         {cards.length === 0 ? (
           <div
             className="py-10 text-center text-[12.5px] rounded-xl border border-dashed"

@@ -157,6 +157,7 @@
     background: var(--collie-popover-bg);
     border: 1px solid var(--collie-border-strong);
     box-shadow: var(--collie-shadow-lg);
+    animation: collie-popover-enter 150ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
   .glass-column {
@@ -312,14 +313,42 @@
   }
 }
 
+@keyframes collie-popover-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(-3px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes collie-modal-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 .collie-lightbox-enter {
   animation: collie-lightbox-enter 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.collie-modal-enter {
+  animation: collie-modal-enter 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {
   .collie-animate-wag,
   .collie-mode-enter,
-  .collie-lightbox-enter {
+  .collie-lightbox-enter,
+  .collie-modal-enter,
+  .glass-popover {
     animation: none;
   }
 }

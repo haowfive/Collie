@@ -26,6 +26,7 @@ import {
   isMrRelevantToUser,
 } from "../utils/boardHelpers";
 import { CollieMark, LabelChip } from "./CollieMark";
+import { SlidingSegmented, SlidingUnderlineTabs } from "./SlidingTabs";
 
 type CompactTab = "board" | "mentions" | "mrs";
 
@@ -430,68 +431,58 @@ export function CompactPopover() {
         </div>
       </header>
 
-      {/* Clean Underline Tab Bar */}
+      {/* Clean Underline Tab Bar with sliding indicator */}
       <div
         className="px-5 flex items-center justify-between gap-2 border-b shrink-0"
         style={{ borderColor: "var(--collie-border)" }}
       >
-        <div className="flex items-center gap-5">
-          {(
+        <SlidingUnderlineTabs
+          value={compactTab}
+          onChange={setCompactTab}
+          className="items-center gap-5"
+          items={(
             [
               { id: "board", label: "看板", count: null },
               { id: "mentions", label: "@我", count: todos.length },
               { id: "mrs", label: "MR", count: compactMrs.length },
             ] as const
           ).map((item) => {
-            const active = compactTab === item.id;
             const highlightMention = item.id === "mentions" && todos.length > 0;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setCompactTab(item.id)}
-                className="relative py-2.5 text-[13.5px] font-medium inline-flex items-center gap-1.5 transition-colors"
-                style={{
-                  color: active
-                    ? "var(--collie-text-primary)"
-                    : "var(--collie-text-secondary)",
-                }}
-              >
-                <span>{item.label}</span>
-                {item.count !== null && (
-                  <span
-                    className="collie-mono-meta"
-                    style={
-                      highlightMention
-                        ? { color: "var(--collie-danger)", fontWeight: 600 }
-                        : undefined
-                    }
-                  >
-                    {item.count}
-                  </span>
-                )}
-                {active && (
-                  <span
-                    className="absolute left-0 right-0 bottom-0 h-[2px] rounded-full"
-                    style={{ background: "var(--collie-accent)" }}
-                  />
-                )}
-              </button>
-            );
+            return {
+              value: item.id,
+              className:
+                "py-2.5 text-[13.5px] font-medium inline-flex items-center gap-1.5",
+              content: (
+                <>
+                  <span>{item.label}</span>
+                  {item.count !== null && (
+                    <span
+                      className="collie-mono-meta"
+                      style={
+                        highlightMention
+                          ? { color: "var(--collie-danger)", fontWeight: 600 }
+                          : undefined
+                      }
+                    >
+                      {item.count}
+                    </span>
+                  )}
+                </>
+              ),
+            };
           })}
-        </div>
+        />
 
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() =>
-              setScopeFilter(scopeFilter === "mine" ? "all" : "mine")
-            }
-            className="collie-ghost h-7 px-2 rounded-lg text-[12.5px] font-medium"
-            title="切换 我的 / 全部"
-          >
-            {scopeFilter === "mine" ? "我的" : "全部"}
-          </button>
+        <div className="flex items-center gap-1.5">
+          <SlidingSegmented
+            value={scopeFilter}
+            onChange={(next) => setScopeFilter(next)}
+            size="xs"
+            options={[
+              { value: "mine", label: "我的" },
+              { value: "all", label: "全部" },
+            ]}
+          />
           <button
             type="button"
             onClick={() => setShowMissingTime(true)}

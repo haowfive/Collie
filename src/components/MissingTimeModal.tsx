@@ -4,6 +4,7 @@ import { api } from "../services/bridge";
 import { useCollieStore } from "../stores/useCollieStore";
 import type { IssueItem, TimeSuggestion } from "../types/collie";
 import { isMissingTimeReminderForUser } from "../utils/boardHelpers";
+import { SlidingSwitch } from "./SlidingTabs";
 
 const BASE_DURATIONS = ["30m", "1h", "2h", "4h"];
 
@@ -114,7 +115,7 @@ export function MissingTimeModal() {
       onClick={() => setShowMissingTime(false)}
     >
       <div
-        className="glass-popover w-full max-w-2xl rounded-2xl overflow-hidden flex flex-col max-h-[84vh]"
+        className="glass-popover collie-modal-enter w-full max-w-2xl rounded-2xl overflow-hidden flex flex-col max-h-[84vh]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -135,17 +136,16 @@ export function MissingTimeModal() {
           </div>
 
           <div className="flex items-center gap-3">
-            <label className="inline-flex items-center gap-2 text-[13px] cursor-pointer select-none">
-              <input
-                type="checkbox"
+            <div className="inline-flex items-center gap-2 text-[13px] select-none">
+              <SlidingSwitch
                 checked={includeBacklog}
-                onChange={(e) => setIncludeBacklog(e.target.checked)}
-                className="rounded accent-[var(--collie-accent)]"
+                onChange={setIncludeBacklog}
+                ariaLabel="包含待办"
               />
               <span style={{ color: "var(--collie-text-secondary)" }}>
                 包含待办
               </span>
-            </label>
+            </div>
             <button
               type="button"
               onClick={() => setShowMissingTime(false)}
