@@ -73,7 +73,19 @@ pub struct AiConfig {
     pub generic_model: String,
     #[serde(default)]
     pub generic_has_api_key: bool,
+    #[serde(default)]
+    pub available_models: Vec<String>,
     pub generic_cli_command: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AiConnectionTestResult {
+    pub ok: bool,
+    pub latency_ms: u64,
+    pub models: Vec<String>,
+    pub tested_model: Option<String>,
+    pub message: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

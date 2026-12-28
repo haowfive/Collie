@@ -1415,7 +1415,13 @@ pub async fn fetch_weekly_project_items(
     start_date: &str,
 ) -> Result<(Vec<IssueItem>, Vec<MergeRequestItem>)> {
     let pid = project.remote_project_id;
-    let after_raw = format!("{start_date}T00:00:00Z");
+    // Subtract 1 day as UTC timezone safety buffer; local-date filtering runs afterwards.
+    let buffered_start = chrono::NaiveDate::parse_from_str(start_date, "%Y-%m-%d")
+        .ok()
+        .and_then(|d| d.pred_opt())
+        .map(|d| d.format("%Y-%m-%d").to_string())
+        .unwrap_or_else(|| start_date.to_string());
+    let after_raw = format!("{buffered_start}T00:00:00Z");
     let after = urlencoding::encode(&after_raw);
     let issues_url = api_url(
         account,

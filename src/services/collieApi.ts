@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AiConnectionTestResult,
   AppSettings,
   IssueItem,
   MergeMergeRequestInput,
@@ -57,6 +58,21 @@ export const collieApi = {
     }),
   saveGenericAiKey: (apiKey: string) =>
     call<void>("save_generic_ai_key", { apiKey }),
+  fetchAiModels: (baseUrl: string, apiKey?: string | null) =>
+    call<string[]>("fetch_ai_models", {
+      baseUrl,
+      apiKey: apiKey ?? null,
+    }),
+  testAiConnection: (
+    baseUrl: string,
+    apiKey?: string | null,
+    model?: string | null
+  ) =>
+    call<AiConnectionTestResult>("test_ai_connection", {
+      baseUrl,
+      apiKey: apiKey ?? null,
+      model: model ?? null,
+    }),
 
   // Sync & Cache (Zero polling: cache-first + on-demand refresh)
   getCachedOverview: () => call<OverviewSnapshot | null>("get_cached_overview"),

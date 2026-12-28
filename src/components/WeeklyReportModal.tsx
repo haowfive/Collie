@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
   Check,
+  ChevronDown,
   Copy,
   Loader2,
   X,
@@ -30,6 +31,7 @@ export function WeeklyReportModal() {
   const showWeeklyReport = useCollieStore((s) => s.showWeeklyReport);
   const settings = useCollieStore((s) => s.settings);
   const setShowWeeklyReport = useCollieStore((s) => s.setShowWeeklyReport);
+  const setShowSettings = useCollieStore((s) => s.setShowSettings);
   const saveSettings = useCollieStore((s) => s.saveSettings);
   const showToast = useCollieStore((s) => s.showToast);
 
@@ -48,35 +50,68 @@ export function WeeklyReportModal() {
   const [loadingMaterials, setLoadingMaterials] = useState(false);
   const [extraNotes, setExtraNotes] = useState("");
   const [templateId, setTemplateId] = useState("");
+  const [templateMenuOpen, setTemplateMenuOpen] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [result, setResult] = useState<WeeklyReportResult | null>(null);
   const [editableContent, setEditableContent] = useState("");
   const [previewMode, setPreviewMode] = useState(false);
   const [copied, setCopied] = useState(false);
+  const wasOpenRef = useRef(false);
+  const templateMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!showWeeklyReport || !settings) return;
-    const range = computeDefaultWeeklyRange(
-      settings.weeklyReport.defaultMode,
-      settings.weeklyReport.lookbackDays
-    );
-    setStartDate(range.startDate);
-    setEndDate(range.endDate);
+    if (showWeeklyReport && settings && !wasOpenRef.current) {
+      wasOpenRef.current = true;
+      const range = computeDefaultWeeklyRange(
+        settings.weeklyReport.defaultMode,
+        settings.weeklyReport.lookbackDays
+      );
+      setStartDate(range.startDate);
+      setEndDate(range.endDate);
 
-    const enabledIds = enabledProjects.map((p) => p.id);
-    const remembered = settings.weeklyReport.lastProjectIds.filter((id) =>
-      enabledIds.includes(id)
-    );
-    setSelectedProjectIds(remembered.length > 0 ? remembered : enabledIds);
+      const enabledIds = enabledProjects.map((p) => p.id);
+      const remembered = settings.weeklyReport.lastProjectIds.filter((id) =>
+        enabledIds.includes(id)
+      );
+      setSelectedProjectIds(remembered.length > 0 ? remembered : enabledIds);
 
-    const firstTpl = settings.weeklyReport.templates[0];
-    if (firstTpl) {
-      setTemplateId(firstTpl.id);
+      const firstTpl = settings.weeklyReport.templates[0];
+      if (firstTpl) {
+        setTemplateId(firstTpl.id);
+      }
+      setTemplateMenuOpen(false);
+      setResult(null);
+      setEditableContent("");
+      setPreviewMode(false);
+    } else if (!showWeeklyReport) {
+      wasOpenRef.current = false;
+      setTemplateMenuOpen(false);
     }
-    setResult(null);
-    setEditableContent("");
-    setPreviewMode(false);
   }, [showWeeklyReport, settings, enabledProjects]);
+
+  useEffect(() => {
+    if (!templateMenuOpen) return;
+    const onOutside = (e: MouseEvent) => {
+      if (
+        templateMenuRef.current &&
+        !templateMenuRef.current.contains(e.target as Node)
+      ) {
+        setTemplateMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setTemplateMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onOutside);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onOutside);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [templateMenuOpen]);
 
   useEffect(() => {
     if (
@@ -446,26 +481,93 @@ export function WeeklyReportModal() {
                 >
                   模板
                 </label>
-                <select
-                  value={templateId}
-                  onChange={(e) => setTemplateId(e.target.value)}
-                  className="glass-input w-full h-9 px-3 rounded-lg text-[13.5px]"
-                >
-                  {templates.map((tpl) => (
-                    <option key={tpl.id} value={tpl.id}>
-                      {tpl.name}
-                    </option>
-                  ))}
-                </select>
+                <div className="relative" ref={templateMenuRef}>
+                  <button
+                    type="button"
+                    onClick={() => setTemplateMenuOpen((v) => !v)}
+                    className="collie-ghost w-full h-9 px-3 rounded-lg border flex items-center justify-between gap-2 text-left text-[13.5px] font-medium"
+                    style={{
+                      borderColor: "var(--collie-border-strong)",
+                      background: "var(--collie-input-bg)",
+                      color: "var(--collie-text-primary)",
+                    }}
+                    aria-label="选择周报模板"
+                  >
+                    <span className="truncate">
+                      {activeTemplate?.name ?? "默认模板"}
+                    </span>
+                    <ChevronDown
+                      className="w-4 h-4 shrink-0"
+                      strokeWidth={1.6}
+                      style={{ color: "var(--collie-text-muted)" }}
+                    />
+                  </button>
+
+                  {templateMenuOpen && (
+                    <div
+                      data-collie-menu-open="true"
+                      className="glass-popover absolute left-0 right-0 bottom-11 rounded-xl p-1.5 z-50 space-y-0.5"
+                    >
+                      {templates.map((tpl) => {
+                        const isSelected = activeTemplate?.id === tpl.id;
+                        return (
+                          <button
+                            key={tpl.id}
+                            type="button"
+                            onClick={() => {
+                              setTemplateId(tpl.id);
+                              setTemplateMenuOpen(false);
+                            }}
+                            className="w-full px-3 py-2 rounded-lg flex items-center justify-between gap-2 text-left text-[13.5px] transition-colors hover:bg-[var(--collie-glass-subtle)]"
+                            style={{
+                              background: isSelected
+                                ? "var(--collie-accent-soft)"
+                                : "transparent",
+                              color: isSelected
+                                ? "var(--collie-accent-text)"
+                                : "var(--collie-text-primary)",
+                            }}
+                          >
+                            <span className="truncate font-medium">
+                              {tpl.name}
+                            </span>
+                            {isSelected && (
+                              <Check
+                                className="w-4 h-4 shrink-0"
+                                strokeWidth={1.6}
+                                style={{ color: "var(--collie-accent)" }}
+                              />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               </div>
 
               <div
-                className="text-[12px] leading-[1.5]"
+                className="flex items-center justify-between gap-2 text-[12px] leading-[1.5]"
                 style={{ color: "var(--collie-text-muted)" }}
               >
-                {settings.ai.genericBaseUrl.trim()
-                  ? `将通过已配置的 AI 接口（${settings.ai.genericModel || "未填模型"}）生成周报`
-                  : "未配置 AI 接口时将按勾选素材直接整理本地 Markdown 周报，可在「设置 → AI 与周报」接入模型"}
+                <span>
+                  {settings.ai.genericBaseUrl.trim()
+                    ? settings.ai.genericModel.trim()
+                      ? `将通过 AI 模型「${settings.ai.genericModel}」生成周报`
+                      : "已填写 AI 接口，请先在设置中拉取并选择模型"
+                    : "未配置 AI 接口时将按勾选素材直接整理本地 Markdown 周报"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowWeeklyReport(false);
+                    setShowSettings(true, "ai");
+                  }}
+                  className="shrink-0 font-medium hover:underline"
+                  style={{ color: "var(--collie-accent-text)" }}
+                >
+                  配置 AI
+                </button>
               </div>
             </div>
 

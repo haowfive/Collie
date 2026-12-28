@@ -1,9 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertCircle,
+  Check,
   CheckCircle2,
+  ChevronDown,
   Cpu,
   FolderGit2,
   KeyRound,
+  Loader2,
+  PlugZap,
   Plus,
   RefreshCw,
   Search,
@@ -25,6 +30,7 @@ type SettingsTab = "accounts" | "ai" | "general";
 
 export function SettingsModal() {
   const showSettings = useCollieStore((s) => s.showSettings);
+  const settingsTab = useCollieStore((s) => s.settingsTab);
   const settings = useCollieStore((s) => s.settings);
   const snapshots = useCollieStore((s) => s.snapshots);
   const setShowSettings = useCollieStore((s) => s.setShowSettings);
@@ -47,6 +53,16 @@ export function SettingsModal() {
 
   const [genericApiKeyInput, setGenericApiKeyInput] = useState("");
   const [savingApiKey, setSavingApiKey] = useState(false);
+  const [fetchingModels, setFetchingModels] = useState(false);
+  const [testingAi, setTestingAi] = useState(false);
+  const [aiStatus, setAiStatus] = useState<{
+    ok: boolean;
+    message: string;
+  } | null>(null);
+  const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [modelQuery, setModelQuery] = useState("");
+  const modelPickerRef = useRef<HTMLDivElement>(null);
+  const modelSearchRef = useRef<HTMLInputElement>(null);
 
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>("");
   const wasOpenRef = useRef(false);
@@ -54,17 +70,61 @@ export function SettingsModal() {
   useEffect(() => {
     if (showSettings && settings && !wasOpenRef.current) {
       wasOpenRef.current = true;
+      setTab(settingsTab);
       setDraft(structuredClone(settings));
       setEditingAccount(null);
       setAccountTokenInput("");
       setBrowseAccountId(settings.accounts[0]?.id ?? "");
       setRemoteProjects([]);
       setGenericApiKeyInput("");
+      setAiStatus(null);
+      setModelPickerOpen(false);
+      setModelQuery("");
       setSelectedTemplateId(settings.weeklyReport.templates[0]?.id ?? "");
     } else if (!showSettings) {
       wasOpenRef.current = false;
     }
-  }, [showSettings, settings]);
+  }, [showSettings, settings, settingsTab]);
+
+  useEffect(() => {
+    if (!modelPickerOpen) {
+      setModelQuery("");
+      return;
+    }
+    const onOutside = (e: MouseEvent) => {
+      if (
+        modelPickerRef.current &&
+        !modelPickerRef.current.contains(e.target as Node)
+      ) {
+        setModelPickerOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setModelPickerOpen(false);
+      }
+    };
+    const t = setTimeout(() => modelSearchRef.current?.focus(), 20);
+    document.addEventListener("mousedown", onOutside);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener("mousedown", onOutside);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [modelPickerOpen]);
+
+  const fetchedModels = useMemo(
+    () => draft?.ai.availableModels ?? [],
+    [draft?.ai.availableModels]
+  );
+
+  const filteredModels = useMemo(() => {
+    const q = modelQuery.trim().toLowerCase();
+    if (!q) return fetchedModels;
+    return fetchedModels.filter((m) => m.toLowerCase().includes(q));
+  }, [fetchedModels, modelQuery]);
 
   if (!showSettings || !draft) return null;
 
@@ -88,11 +148,26 @@ export function SettingsModal() {
   const handleSaveAll = async () => {
     setSaving(true);
     try {
-      const saved = await saveSettings(draft, true);
+      let nextDraft = draft;
+      if (genericApiKeyInput.trim()) {
+        await api.saveGenericAiKey(genericApiKeyInput.trim());
+        nextDraft = {
+          ...draft,
+          ai: { ...draft.ai, genericHasApiKey: true },
+        };
+        setDraft(nextDraft);
+        setGenericApiKeyInput("");
+      }
+      const saved = await saveSettings(nextDraft, true);
       if (saved) {
         showToast("设置已保存并同步", "success");
         setShowSettings(false);
       }
+    } catch (err) {
+      showToast(
+        `保存设置失败：${err instanceof Error ? err.message : String(err)}`,
+        "error"
+      );
     } finally {
       setSaving(false);
     }
@@ -315,6 +390,75 @@ export function SettingsModal() {
       );
     } finally {
       setSavingApiKey(false);
+    }
+  };
+
+  const applyFetchedModels = (models: string[]) => {
+    setDraft((prev) => {
+      if (!prev) return prev;
+      const keepCurrent =
+        prev.ai.genericModel && models.includes(prev.ai.genericModel);
+      const nextModel = keepCurrent
+        ? prev.ai.genericModel
+        : models[0] ?? prev.ai.genericModel;
+      return {
+        ...prev,
+        ai: {
+          ...prev.ai,
+          availableModels: models,
+          genericModel: nextModel,
+        },
+      };
+    });
+  };
+
+  const handleFetchAiModels = async () => {
+    const baseUrl = draft.ai.genericBaseUrl.trim();
+    if (!baseUrl || fetchingModels) return;
+    setFetchingModels(true);
+    setAiStatus(null);
+    try {
+      const models = await api.fetchAiModels(
+        baseUrl,
+        genericApiKeyInput.trim() || null
+      );
+      applyFetchedModels(models);
+      setAiStatus({
+        ok: true,
+        message: `已拉取 ${models.length} 个可用模型，请从下拉列表选择`,
+      });
+      setModelPickerOpen(true);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setAiStatus({ ok: false, message: msg });
+      showToast(`拉取模型失败：${msg}`, "error");
+    } finally {
+      setFetchingModels(false);
+    }
+  };
+
+  const handleTestAiConnection = async () => {
+    const baseUrl = draft.ai.genericBaseUrl.trim();
+    if (!baseUrl || testingAi) return;
+    setTestingAi(true);
+    setAiStatus(null);
+    try {
+      const res = await api.testAiConnection(
+        baseUrl,
+        genericApiKeyInput.trim() || null,
+        draft.ai.genericModel.trim() || null
+      );
+      if (res.models.length > 0) {
+        applyFetchedModels(res.models);
+      }
+      setAiStatus({ ok: res.ok, message: res.message });
+      showToast(res.message, "success");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setAiStatus({ ok: false, message: msg });
+      showToast(`AI 连接测试失败：${msg}`, "error");
+    } finally {
+      setTestingAi(false);
     }
   };
 
@@ -917,63 +1061,279 @@ export function SettingsModal() {
                       </span>
                     )}
                   </div>
-                  <div className="grid grid-cols-2 gap-3 text-[12.5px]">
-                    <label className="space-y-1">
+                  <div className="space-y-3 text-[12.5px]">
+                    <label className="block space-y-1">
                       <span style={{ color: "var(--collie-text-secondary)" }}>
                         Base URL
                       </span>
                       <input
                         type="text"
                         value={draft.ai.genericBaseUrl}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          setAiStatus(null);
                           setDraft({
                             ...draft,
                             ai: { ...draft.ai, genericBaseUrl: e.target.value },
-                          })
-                        }
+                          });
+                        }}
                         placeholder="https://api.openai.com/v1"
                         className="glass-input w-full h-9 px-3 rounded-lg font-mono text-[13px]"
                       />
                     </label>
-                    <label className="space-y-1">
-                      <span style={{ color: "var(--collie-text-secondary)" }}>
-                        Model
-                      </span>
-                      <input
-                        type="text"
-                        value={draft.ai.genericModel}
-                        onChange={(e) =>
-                          setDraft({
-                            ...draft,
-                            ai: { ...draft.ai, genericModel: e.target.value },
-                          })
-                        }
-                        placeholder="gpt-4.1-mini"
-                        className="glass-input w-full h-9 px-3 rounded-lg font-mono text-[13px]"
-                      />
-                    </label>
-                  </div>
 
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="password"
-                      value={genericApiKeyInput}
-                      onChange={(e) => setGenericApiKeyInput(e.target.value)}
-                      placeholder={
-                        draft.ai.genericHasApiKey
-                          ? "输入新的 API Key 覆盖钥匙串记录"
-                          : "输入 API Key"
-                      }
-                      className="glass-input flex-1 h-9 px-3 rounded-lg font-mono text-[13px]"
-                    />
-                    <button
-                      type="button"
-                      disabled={!genericApiKeyInput.trim() || savingApiKey}
-                      onClick={() => void handleSaveGenericApiKey()}
-                      className="glass-pill h-9 px-3.5 rounded-lg text-[13px] font-medium shrink-0"
-                    >
-                      {savingApiKey ? "保存中" : "存入钥匙串"}
-                    </button>
+                    <div className="space-y-1">
+                      <span style={{ color: "var(--collie-text-secondary)" }}>
+                        API Key
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="password"
+                          value={genericApiKeyInput}
+                          onChange={(e) => {
+                            setAiStatus(null);
+                            setGenericApiKeyInput(e.target.value);
+                          }}
+                          placeholder={
+                            draft.ai.genericHasApiKey
+                              ? "输入新的 API Key 覆盖钥匙串记录（留空使用已存 Key）"
+                              : "输入 API Key"
+                          }
+                          className="glass-input flex-1 h-9 px-3 rounded-lg font-mono text-[13px]"
+                        />
+                        <button
+                          type="button"
+                          disabled={!genericApiKeyInput.trim() || savingApiKey}
+                          onClick={() => void handleSaveGenericApiKey()}
+                          className="glass-pill h-9 px-3.5 rounded-lg text-[13px] font-medium shrink-0"
+                        >
+                          {savingApiKey ? "保存中" : "存入钥匙串"}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span style={{ color: "var(--collie-text-secondary)" }}>
+                          模型（从接口拉取后选择）
+                        </span>
+                        {fetchedModels.length > 0 && (
+                          <span className="collie-mono-meta">
+                            可选 {fetchedModels.length} 个
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <div className="relative flex-1 min-w-0" ref={modelPickerRef}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (
+                                fetchedModels.length === 0 &&
+                                draft.ai.genericBaseUrl.trim() &&
+                                !fetchingModels
+                              ) {
+                                void handleFetchAiModels();
+                                return;
+                              }
+                              setModelPickerOpen((v) => !v);
+                            }}
+                            className="collie-ghost w-full h-9 px-3 rounded-lg border flex items-center justify-between gap-2 text-left text-[13px]"
+                            style={{
+                              borderColor: "var(--collie-border-strong)",
+                              background: "var(--collie-input-bg)",
+                              color: draft.ai.genericModel
+                                ? "var(--collie-text-primary)"
+                                : "var(--collie-text-muted)",
+                            }}
+                            aria-label="选择 AI 模型"
+                          >
+                            <span className="truncate font-mono">
+                              {draft.ai.genericModel ||
+                                (fetchedModels.length > 0
+                                  ? "请选择模型"
+                                  : "请先点击右侧「拉取模型」")}
+                            </span>
+                            <ChevronDown
+                              className="w-4 h-4 shrink-0"
+                              strokeWidth={1.6}
+                              style={{ color: "var(--collie-text-muted)" }}
+                            />
+                          </button>
+
+                          {modelPickerOpen && (
+                            <div
+                              data-collie-menu-open="true"
+                              className="glass-popover absolute left-0 right-0 top-11 rounded-xl overflow-hidden z-50 flex flex-col"
+                            >
+                              <div
+                                className="px-2.5 h-9 flex items-center gap-2 border-b shrink-0"
+                                style={{ borderColor: "var(--collie-border)" }}
+                              >
+                                <Search
+                                  className="w-3.5 h-3.5 shrink-0"
+                                  strokeWidth={1.6}
+                                  style={{ color: "var(--collie-text-muted)" }}
+                                />
+                                <input
+                                  ref={modelSearchRef}
+                                  type="text"
+                                  value={modelQuery}
+                                  onChange={(e) => setModelQuery(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Escape") {
+                                      e.stopPropagation();
+                                      setModelPickerOpen(false);
+                                    }
+                                  }}
+                                  placeholder="搜索模型名称"
+                                  className="flex-1 bg-transparent text-[12.5px] font-mono focus:outline-none"
+                                  style={{ color: "var(--collie-text-primary)" }}
+                                />
+                                {modelQuery && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setModelQuery("")}
+                                    className="collie-ghost w-5 h-5 rounded flex items-center justify-center"
+                                    aria-label="清空"
+                                  >
+                                    <X className="w-3 h-3" strokeWidth={1.6} />
+                                  </button>
+                                )}
+                              </div>
+
+                              <div className="max-h-56 overflow-y-auto collie-scroll p-1.5 space-y-0.5">
+                                {fetchedModels.length === 0 ? (
+                                  <div
+                                    className="py-5 px-3 text-center text-[12.5px]"
+                                    style={{ color: "var(--collie-text-muted)" }}
+                                  >
+                                    暂无模型列表，请先填写 Base URL 并点击「拉取模型」
+                                  </div>
+                                ) : filteredModels.length === 0 ? (
+                                  <div
+                                    className="py-5 px-3 text-center text-[12.5px]"
+                                    style={{ color: "var(--collie-text-muted)" }}
+                                  >
+                                    未找到匹配的模型
+                                  </div>
+                                ) : (
+                                  filteredModels.map((modelId) => {
+                                    const isSelected =
+                                      draft.ai.genericModel === modelId;
+                                    return (
+                                      <button
+                                        key={modelId}
+                                        type="button"
+                                        onClick={() => {
+                                          setDraft((prev) =>
+                                            prev
+                                              ? {
+                                                  ...prev,
+                                                  ai: {
+                                                    ...prev.ai,
+                                                    genericModel: modelId,
+                                                  },
+                                                }
+                                              : prev
+                                          );
+                                          setModelPickerOpen(false);
+                                        }}
+                                        className="w-full px-3 py-2 rounded-lg flex items-center justify-between gap-2 text-left text-[13px] font-mono transition-colors hover:bg-[var(--collie-glass-subtle)]"
+                                        style={{
+                                          background: isSelected
+                                            ? "var(--collie-accent-soft)"
+                                            : "transparent",
+                                          color: isSelected
+                                            ? "var(--collie-accent-text)"
+                                            : "var(--collie-text-primary)",
+                                        }}
+                                      >
+                                        <span className="truncate font-medium">
+                                          {modelId}
+                                        </span>
+                                        {isSelected && (
+                                          <Check
+                                            className="w-4 h-4 shrink-0"
+                                            strokeWidth={1.6}
+                                            style={{ color: "var(--collie-accent)" }}
+                                          />
+                                        )}
+                                      </button>
+                                    );
+                                  })
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={
+                            !draft.ai.genericBaseUrl.trim() || fetchingModels
+                          }
+                          onClick={() => void handleFetchAiModels()}
+                          className="glass-pill h-9 px-3.5 rounded-lg text-[13px] font-medium inline-flex items-center gap-1.5 shrink-0"
+                        >
+                          {fetchingModels ? (
+                            <Loader2
+                              className="w-3.5 h-3.5 animate-spin"
+                              strokeWidth={1.6}
+                            />
+                          ) : (
+                            <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.6} />
+                          )}
+                          拉取模型
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={
+                            !draft.ai.genericBaseUrl.trim() || testingAi
+                          }
+                          onClick={() => void handleTestAiConnection()}
+                          className="glass-pill h-9 px-3.5 rounded-lg text-[13px] font-medium inline-flex items-center gap-1.5 shrink-0"
+                        >
+                          {testingAi ? (
+                            <Loader2
+                              className="w-3.5 h-3.5 animate-spin"
+                              strokeWidth={1.6}
+                            />
+                          ) : (
+                            <PlugZap className="w-3.5 h-3.5" strokeWidth={1.6} />
+                          )}
+                          测试连接
+                        </button>
+                      </div>
+                    </div>
+
+                    {aiStatus && (
+                      <div
+                        className="rounded-xl px-3.5 py-2.5 flex items-start gap-2 text-[12.5px] leading-[1.5]"
+                        style={{
+                          background: aiStatus.ok
+                            ? "var(--collie-success-soft)"
+                            : "var(--collie-danger-soft)",
+                          color: aiStatus.ok
+                            ? "var(--collie-success)"
+                            : "var(--collie-danger)",
+                        }}
+                      >
+                        {aiStatus.ok ? (
+                          <CheckCircle2
+                            className="w-4 h-4 shrink-0 mt-0.5"
+                            strokeWidth={1.6}
+                          />
+                        ) : (
+                          <AlertCircle
+                            className="w-4 h-4 shrink-0 mt-0.5"
+                            strokeWidth={1.6}
+                          />
+                        )}
+                        <span className="break-all">{aiStatus.message}</span>
+                      </div>
+                    )}
                   </div>
                 </section>
 

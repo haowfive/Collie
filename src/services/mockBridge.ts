@@ -1,4 +1,5 @@
 import type {
+  AiConnectionTestResult,
   AppSettings,
   IssueItem,
   MergeMergeRequestInput,
@@ -106,6 +107,7 @@ let mockSettings: AppSettings = {
     genericBaseUrl: "",
     genericModel: "",
     genericHasApiKey: false,
+    availableModels: [],
     genericCliCommand: null,
   },
   weeklyReport: {
@@ -791,6 +793,31 @@ export const mockBridge = {
   },
   async saveGenericAiKey(apiKey: string): Promise<void> {
     mockSettings.ai.genericHasApiKey = apiKey.trim().length > 0;
+  },
+  async fetchAiModels(baseUrl: string): Promise<string[]> {
+    if (!baseUrl.trim()) {
+      throw new Error("请先填写 AI 接口 Base URL");
+    }
+    return ["gpt-4.1-mini", "gpt-4.1", "deepseek-chat", "qwen-plus"];
+  },
+  async testAiConnection(
+    baseUrl: string,
+    _apiKey?: string | null,
+    model?: string | null
+  ): Promise<AiConnectionTestResult> {
+    if (!baseUrl.trim()) {
+      throw new Error("请先填写 AI 接口 Base URL");
+    }
+    const models = ["gpt-4.1-mini", "gpt-4.1", "deepseek-chat", "qwen-plus"];
+    return {
+      ok: true,
+      latencyMs: 120,
+      models,
+      testedModel: model?.trim() || null,
+      message: model?.trim()
+        ? `连接成功，模型「${model.trim()}」响应正常（120 ms）`
+        : `连接成功，已拉取 ${models.length} 个可用模型（120 ms）`,
+    };
   },
 
   async getCachedOverview(): Promise<OverviewSnapshot | null> {

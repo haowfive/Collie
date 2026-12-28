@@ -82,6 +82,7 @@ export interface CollieState {
   showMissingTime: boolean;
   showWeeklyReport: boolean;
   showSettings: boolean;
+  settingsTab: "accounts" | "ai" | "general";
   showQuickSearch: boolean;
   showMentionsPopover: boolean;
   toast: ToastMessage | null;
@@ -138,7 +139,10 @@ export interface CollieState {
   closeDetail: () => void;
   setShowMissingTime: (open: boolean) => void;
   setShowWeeklyReport: (open: boolean) => void;
-  setShowSettings: (open: boolean) => void;
+  setShowSettings: (
+    open: boolean,
+    tab?: "accounts" | "ai" | "general"
+  ) => void;
   setShowQuickSearch: (open: boolean) => void;
   setShowMentionsPopover: (open: boolean) => void;
   dismissMissingTimeBubble: () => void;
@@ -176,6 +180,7 @@ export const useCollieStore = create<CollieState>((set, get) => ({
   showMissingTime: false,
   showWeeklyReport: false,
   showSettings: false,
+  settingsTab: "accounts",
   showQuickSearch: false,
   showMentionsPopover: false,
   toast: null,
@@ -788,11 +793,14 @@ export const useCollieStore = create<CollieState>((set, get) => ({
     }
     set({ showWeeklyReport });
   },
-  setShowSettings: (showSettings) => {
+  setShowSettings: (showSettings, tab) => {
     if (showSettings && get().windowMode === "compact") {
       void get().setWindowMode("expanded");
     }
-    set({ showSettings });
+    set((state) => ({
+      showSettings,
+      settingsTab: tab ?? state.settingsTab,
+    }));
   },
   setShowQuickSearch: (showQuickSearch) => set({ showQuickSearch }),
   setShowMentionsPopover: (showMentionsPopover) => set({ showMentionsPopover }),

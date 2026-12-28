@@ -33,7 +33,16 @@ export interface AiConfig {
   genericBaseUrl: string;
   genericModel: string;
   genericHasApiKey: boolean;
+  availableModels?: string[];
   genericCliCommand?: string | null;
+}
+
+export interface AiConnectionTestResult {
+  ok: boolean;
+  latencyMs: number;
+  models: string[];
+  testedModel?: string | null;
+  message: string;
 }
 
 export interface WeeklyTemplate {

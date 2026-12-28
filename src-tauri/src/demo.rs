@@ -1358,24 +1358,28 @@ impl DemoStore {
         end_date: &str,
         perspective: &str,
     ) -> Vec<WeeklyMaterialItem> {
-        let mut all_issues = Vec::new();
-        let mut all_mrs = Vec::new();
+        let mut all_items = Vec::new();
         for (pid, snap) in &self.snapshots {
             if !project_ids.is_empty() && !project_ids.iter().any(|id| id == pid) {
                 continue;
             }
-            all_issues.extend(snap.issues.clone());
-            all_mrs.extend(snap.merge_requests.clone());
+            let active_board = snap
+                .active_board_id
+                .and_then(|bid| snap.boards.iter().find(|b| b.id == bid))
+                .or_else(|| snap.boards.first());
+            all_items.extend(ai_runner::filter_weekly_materials(
+                &snap.issues,
+                &snap.merge_requests,
+                start_date,
+                end_date,
+                perspective,
+                Some(101),
+                Some("ahao"),
+                active_board,
+            ));
         }
-        ai_runner::filter_weekly_materials(
-            &all_issues,
-            &all_mrs,
-            start_date,
-            end_date,
-            perspective,
-            Some(101),
-            Some("ahao"),
-        )
+        all_items.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        all_items
     }
 
     pub fn proxy_demo_image(image_url: &str) -> String {

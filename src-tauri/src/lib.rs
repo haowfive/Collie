@@ -11,10 +11,11 @@ use cache::CacheDb;
 use chrono::Utc;
 use demo::DemoStore;
 use models::{
-    AccountStatus, AppSettings, IssueItem, MergeMergeRequestRequest, MergeRequestItem,
-    MoveIssueColumnRequest, NoteItem, OverviewSnapshot, ProjectConfig, ProjectRole,
-    ProjectSnapshot, ProviderKind, RemoteProjectOption, SourceAccount, TimeSuggestion,
-    UpdateIssueMetaRequest, WeeklyMaterialItem, WeeklyReportRequest, WeeklyReportResult,
+    AccountStatus, AiConnectionTestResult, AppSettings, IssueItem, MergeMergeRequestRequest,
+    MergeRequestItem, MoveIssueColumnRequest, NoteItem, OverviewSnapshot, ProjectConfig,
+    ProjectRole, ProjectSnapshot, ProviderKind, RemoteProjectOption, SourceAccount,
+    TimeSuggestion, UpdateIssueMetaRequest, WeeklyMaterialItem, WeeklyReportRequest,
+    WeeklyReportResult,
 };
 use providers::gitlab;
 use reqwest::Client;
@@ -450,6 +451,46 @@ fn save_generic_ai_key(state: State<'_, AppState>, api_key: String) -> Result<()
     let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
     db.save_settings(&settings).map_err(err_str)?;
     Ok(())
+}
+
+fn resolve_ai_api_key(inline_api_key: Option<String>) -> Option<String> {
+    if let Some(key) = inline_api_key.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+        return Some(key.to_string());
+    }
+    secrets::get_secret(secrets::generic_ai_key_name())
+        .ok()
+        .flatten()
+        .map(|k| k.trim().to_string())
+        .filter(|k| !k.is_empty())
+}
+
+#[tauri::command]
+async fn fetch_ai_models(
+    state: State<'_, AppState>,
+    base_url: String,
+    api_key: Option<String>,
+) -> Result<Vec<String>, String> {
+    let resolved_key = resolve_ai_api_key(api_key);
+    let bypass = gitlab::is_private_or_local_url(&base_url);
+    let client = state.http_client(20, false, bypass)?;
+    ai_runner::fetch_ai_models(&client, &base_url, resolved_key.as_deref())
+        .await
+        .map_err(err_str)
+}
+
+#[tauri::command]
+async fn test_ai_connection(
+    state: State<'_, AppState>,
+    base_url: String,
+    api_key: Option<String>,
+    model: Option<String>,
+) -> Result<AiConnectionTestResult, String> {
+    let resolved_key = resolve_ai_api_key(api_key);
+    let bypass = gitlab::is_private_or_local_url(&base_url);
+    let client = state.http_client(25, false, bypass)?;
+    ai_runner::test_ai_connection(&client, &base_url, resolved_key.as_deref(), model.as_deref())
+        .await
+        .map_err(err_str)
 }
 
 #[tauri::command]
@@ -1264,6 +1305,17 @@ async fn collect_weekly_materials(
             .flatten()
             .filter(|t| !t.trim().is_empty());
 
+        let cached_snapshot = {
+            let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+            db.get_project_snapshot(&project.id).ok().flatten()
+        };
+        let active_board = cached_snapshot.as_ref().and_then(|snap| {
+            let bid = project.default_board_id.or(snap.active_board_id);
+            bid.and_then(|id| snap.boards.iter().find(|b| b.id == id))
+                .or_else(|| snap.boards.first())
+                .cloned()
+        });
+
         let (issues, mrs) = match (
             token,
             state.http_client_for_account_with_min_timeout(&account, 5),
@@ -1273,24 +1325,14 @@ async fn collect_weekly_materials(
                     .await
                 {
                     Ok(pair) => pair,
-                    Err(_) => {
-                        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
-                        db.get_project_snapshot(&project.id)
-                            .ok()
-                            .flatten()
-                            .map(|s| (s.issues, s.merge_requests))
-                            .unwrap_or_default()
-                    }
+                    Err(_) => cached_snapshot
+                        .map(|s| (s.issues, s.merge_requests))
+                        .unwrap_or_default(),
                 }
             }
-            _ => {
-                let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
-                db.get_project_snapshot(&project.id)
-                    .ok()
-                    .flatten()
-                    .map(|s| (s.issues, s.merge_requests))
-                    .unwrap_or_default()
-            }
+            _ => cached_snapshot
+                .map(|s| (s.issues, s.merge_requests))
+                .unwrap_or_default(),
         };
 
         let items = ai_runner::filter_weekly_materials(
@@ -1301,6 +1343,7 @@ async fn collect_weekly_materials(
             &perspective,
             account.user_id,
             account.username.as_deref(),
+            active_board.as_ref(),
         );
         all_items.extend(items);
     }
@@ -1319,7 +1362,7 @@ async fn generate_weekly_report(
         .ok()
         .flatten();
     let bypass = gitlab::is_private_or_local_url(&settings.ai.generic_base_url);
-    let client = state.http_client(60, false, bypass)?;
+    let client = state.http_client(90, false, bypass)?;
     ai_runner::generate_weekly_report(&client, &settings, api_key.as_deref(), &req)
         .await
         .map_err(err_str)
@@ -1404,6 +1447,8 @@ pub fn run() {
             test_account_connection,
             list_remote_projects,
             save_generic_ai_key,
+            fetch_ai_models,
+            test_ai_connection,
             get_cached_overview,
             sync_overview,
             get_cached_project_snapshot,
