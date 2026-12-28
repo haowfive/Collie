@@ -12,6 +12,7 @@
     <img src="https://img.shields.io/badge/Tauri-v2-24C8DB?style=flat-square" alt="Tauri v2" />
     <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square" alt="React 19" />
     <img src="https://img.shields.io/badge/Rust-Backend-DEA584?style=flat-square" alt="Rust" />
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-4F46E5?style=flat-square" alt="Apache-2.0 协议" /></a>
   </p>
 </div>
 
@@ -124,3 +125,7 @@ Collie/
 - GitLab Personal Access Token 与 AI API Key 优先存入 **macOS 钥匙串**（`com.collie.app`），无钥匙串环境自动回退到仅当前用户可读（`0600`）的 `~/.collie/.secrets.json`。
 - 应用配置与项目离线快照保存在本地 `~/.collie/collie.db`。
 - 不含任何遥测上报，所有网络请求仅发往你主动配置的 GitLab 与 AI 接口地址。
+
+## 开源协议
+
+本项目基于 [Apache License 2.0](./LICENSE) 开源。

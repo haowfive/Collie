@@ -3,6 +3,7 @@ name = "collie"
 version = "0.1.0"
 description = "Collie - macOS top-bar developer command center for GitLab, T3 Code, time tracking, and weekly reports"
 authors = ["Collie"]
+license = "Apache-2.0"
 edition = "2021"
 
 [lib]

@@ -12,6 +12,7 @@
     <img src="https://img.shields.io/badge/Tauri-v2-24C8DB?style=flat-square" alt="Tauri v2" />
     <img src="https://img.shields.io/badge/React-19-61DAFB?style=flat-square" alt="React 19" />
     <img src="https://img.shields.io/badge/Rust-Backend-DEA584?style=flat-square" alt="Rust" />
+    <a href="./LICENSE"><img src="https://img.shields.io/badge/License-Apache--2.0-4F46E5?style=flat-square" alt="Apache-2.0 License" /></a>
   </p>
 </div>
 
@@ -124,3 +125,7 @@ Collie/
 - Credentials (GitLab Personal Access Tokens & AI API keys) are stored in the **macOS Keychain** (`com.collie.app`), with an owner-only (`0600`) fallback at `~/.collie/.secrets.json` when Keychain access is unavailable.
 - Settings and offline project snapshots are stored locally in `~/.collie/collie.db`.
 - Collie makes no telemetry requests; network calls go exclusively to the GitLab hosts and AI endpoints you explicitly configure.
+
+## License
+
+Licensed under the [Apache License 2.0](./LICENSE).
