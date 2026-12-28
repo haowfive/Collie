@@ -551,10 +551,8 @@ export function DetailDrawer() {
 
   const handleToggleAssignee = async (memberId: number) => {
     if (!issue || updatingMeta || offline) return;
-    const currentIds = issue.assignees.map((a) => a.id);
-    const nextIds = currentIds.includes(memberId)
-      ? currentIds.filter((id) => id !== memberId)
-      : [...currentIds, memberId];
+    const alreadyAssigned = issue.assignees.some((a) => a.id === memberId);
+    const nextIds = alreadyAssigned ? [] : [memberId];
     setUpdatingMeta(true);
     try {
       const updated = await updateIssueMeta({
@@ -562,8 +560,11 @@ export function DetailDrawer() {
         issueIid: issue.iid,
         assigneeIds: nextIds,
       });
-      if (updated && !snapshotIssue) {
-        setFetchedIssue(updated);
+      if (updated) {
+        if (!snapshotIssue) {
+          setFetchedIssue(updated);
+        }
+        setAssigneePickerOpen(false);
       }
     } finally {
       setUpdatingMeta(false);

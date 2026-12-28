@@ -1172,8 +1172,23 @@ impl DemoStore {
                 issue.milestone = milestones.iter().find(|m| m.id == mid).cloned();
             }
         }
+        let handed_off =
+            req.assignee_ids.is_some() && !issue.assignees.iter().any(|u| u.id == 101);
+        let remote_pid = issue.remote_project_id;
+        if handed_off {
+            issue.has_mention_for_me = false;
+            issue.todo_id = None;
+        }
         issue.updated_at = Utc::now().to_rfc3339();
-        Ok(issue.clone())
+        let result = issue.clone();
+        if handed_off {
+            self.overview.todos.retain(|t| {
+                !(t.target_type == "Issue"
+                    && t.target_iid == req.issue_iid
+                    && t.remote_project_id == remote_pid)
+            });
+        }
+        Ok(result)
     }
 
     pub fn get_issue_notes(&self, project_id: &str, issue_iid: u64) -> Vec<NoteItem> {
@@ -1406,17 +1421,20 @@ mod tests {
         assert!(!moved.labels.iter().any(|l| l.name == "进行中"));
         assert!(moved.labels.iter().any(|l| l.name == "bug"));
 
-        // Update assignees & milestone directly
+        // Update assignees & milestone directly (handing off #142 away from me auto-clears todo 9001)
+        assert!(demo.overview.todos.iter().any(|t| t.id == 9001));
         let reassigned = demo
             .update_issue_meta(&UpdateIssueMetaRequest {
                 project_id: DEMO_PROJECT_BIDMIND.to_string(),
                 issue_iid: 142,
-                assignee_ids: Some(vec![102, 103]),
+                assignee_ids: Some(vec![102]),
                 milestone_id: Some(250),
             })
             .unwrap();
-        assert_eq!(reassigned.assignees.len(), 2);
+        assert_eq!(reassigned.assignees.len(), 1);
         assert_eq!(reassigned.milestone.as_ref().map(|m| m.id), Some(250));
+        assert!(!reassigned.has_mention_for_me);
+        assert!(!demo.overview.todos.iter().any(|t| t.id == 9001));
         let cleared_ms = demo
             .update_issue_meta(&UpdateIssueMetaRequest {
                 project_id: DEMO_PROJECT_BIDMIND.to_string(),
@@ -1435,16 +1453,16 @@ mod tests {
             Some("1h 30m")
         );
 
-        // Mark todo done clears mention badge
-        assert!(demo.overview.todos.iter().any(|t| t.id == 9001));
-        demo.mark_todo_done(9001);
-        assert!(!demo.overview.todos.iter().any(|t| t.id == 9001));
+        // Mark todo done clears mention badge (using todo 9002 on #140)
+        assert!(demo.overview.todos.iter().any(|t| t.id == 9002));
+        demo.mark_todo_done(9002);
+        assert!(!demo.overview.todos.iter().any(|t| t.id == 9002));
         let refreshed_issue = demo
             .get_project_snapshot(DEMO_PROJECT_BIDMIND)
             .unwrap()
             .issues
             .into_iter()
-            .find(|i| i.iid == 142)
+            .find(|i| i.iid == 140)
             .unwrap();
         assert!(!refreshed_issue.has_mention_for_me);
 

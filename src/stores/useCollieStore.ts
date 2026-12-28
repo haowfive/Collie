@@ -497,14 +497,65 @@ export const useCollieStore = create<CollieState>((set, get) => ({
 
   updateIssueMeta: async (input) => {
     try {
+      const hadTodoBefore = (get().overview?.todos ?? []).some(
+        (t) =>
+          t.targetType === "Issue" &&
+          t.targetIid === input.issueIid &&
+          (t.projectId === input.projectId ||
+            t.remoteProjectId ===
+              get().settings?.projects.find((p) => p.id === input.projectId)
+                ?.remoteProjectId)
+      );
       const updated = await api.updateIssueMeta(input);
       get().updateIssueInSnapshot(input.projectId, updated);
+
+      let autoDismissed = false;
+      if (
+        input.assigneeIds != null &&
+        !updated.hasMentionForMe &&
+        updated.todoId == null
+      ) {
+        set((state) => {
+          const prevTodos = state.overview?.todos ?? [];
+          const nextTodos = prevTodos.filter(
+            (t) =>
+              !(
+                t.targetType === "Issue" &&
+                t.targetIid === updated.iid &&
+                (t.projectId === input.projectId ||
+                  t.remoteProjectId === updated.remoteProjectId)
+              )
+          );
+          if (nextTodos.length !== prevTodos.length) {
+            autoDismissed = true;
+          }
+          const nextSelected =
+            state.selectedItem?.kind === "issue" &&
+            state.selectedItem.projectId === input.projectId &&
+            state.selectedItem.iid === updated.iid
+              ? { ...state.selectedItem, todoId: null }
+              : state.selectedItem;
+          return {
+            overview: state.overview
+              ? { ...state.overview, todos: nextTodos }
+              : state.overview,
+            selectedItem: nextSelected,
+          };
+        });
+        if (autoDismissed || hadTodoBefore) {
+          const remaining = get().overview?.todos.length ?? 0;
+          void api.updateTrayBadge(remaining).catch(() => {});
+        }
+      }
+
       const label =
-        input.assigneeIds != null && input.milestoneId != null
-          ? "已更新指派人与迭代"
-          : input.assigneeIds != null
-            ? "已更新指派人"
-            : "已更新 Milestone";
+        autoDismissed
+          ? "已转派并消除 @我 提醒"
+          : input.assigneeIds != null && input.milestoneId != null
+            ? "已更新指派人与迭代"
+            : input.assigneeIds != null
+              ? "已更新指派人"
+              : "已更新 Milestone";
       get().showToast(label, "success");
       return updated;
     } catch (err) {

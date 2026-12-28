@@ -708,16 +708,22 @@ async fn move_issue_column(
 
 #[tauri::command]
 async fn update_issue_meta(
+    app: AppHandle,
     state: State<'_, AppState>,
     req: UpdateIssueMetaRequest,
 ) -> Result<IssueItem, String> {
     if state.is_demo_context(Some(&req.project_id))? {
-        let mut demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
-        return demo.update_issue_meta(&req).map_err(err_str);
+        let (updated, remaining) = {
+            let mut demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
+            let updated = demo.update_issue_meta(&req).map_err(err_str)?;
+            (updated, demo.overview.todos.len())
+        };
+        let _ = window::update_tray_badge(&app, remaining);
+        return Ok(updated);
     }
 
     let (project, account, token) = state.resolve_project_and_account(&req.project_id)?;
-    let (snapshot_labels, todo_id) = {
+    let (snapshot_labels, matching_todo_ids) = {
         let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
         let labels = db
             .get_project_snapshot(&req.project_id)
@@ -725,36 +731,81 @@ async fn update_issue_meta(
             .flatten()
             .map(|s| s.labels)
             .unwrap_or_default();
-        let tid = db
+        let tids: Vec<u64> = db
             .get_overview()
             .ok()
             .flatten()
-            .and_then(|ov| {
+            .map(|ov| {
                 ov.todos
                     .into_iter()
-                    .find(|t| {
+                    .filter(|t| {
                         t.account_id == account.id
                             && t.remote_project_id == project.remote_project_id
                             && t.target_type == "Issue"
                             && t.target_iid == req.issue_iid
                     })
                     .map(|t| t.id)
-            });
-        (labels, tid)
+                    .collect()
+            })
+            .unwrap_or_default();
+        (labels, tids)
     };
 
     let client = state.http_client_for_account(&account)?;
-    let updated = gitlab::update_issue_meta(
+    let mut updated = gitlab::update_issue_meta(
         &client,
         &account,
         &token,
         &project,
         &req,
         &snapshot_labels,
-        todo_id,
+        matching_todo_ids.first().copied(),
     )
     .await
     .map_err(err_str)?;
+
+    // When the user hands off / unassigns themselves from this issue, auto-dismiss its @me todos.
+    let handed_off_from_me = req.assignee_ids.is_some()
+        && !updated.assignees.iter().any(|u| {
+            account.user_id.map(|id| id == u.id).unwrap_or(false)
+                || account
+                    .username
+                    .as_deref()
+                    .map(|un| un.eq_ignore_ascii_case(&u.username))
+                    .unwrap_or(false)
+        });
+
+    if handed_off_from_me && !matching_todo_ids.is_empty() {
+        let mut dismissed_ids = Vec::new();
+        for tid in &matching_todo_ids {
+            if gitlab::mark_todo_done(&client, &account, &token, *tid)
+                .await
+                .is_ok()
+            {
+                dismissed_ids.push(*tid);
+            }
+        }
+        if !dismissed_ids.is_empty() {
+            let remaining = {
+                let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+                if let Ok(Some(mut ov)) = db.get_overview() {
+                    ov.todos.retain(|t| !dismissed_ids.contains(&t.id));
+                    let rem = ov.todos.len();
+                    let _ = db.save_overview(&ov);
+                    Some(rem)
+                } else {
+                    None
+                }
+            };
+            if dismissed_ids.len() == matching_todo_ids.len() {
+                updated.has_mention_for_me = false;
+                updated.todo_id = None;
+            }
+            if let Some(rem) = remaining {
+                let _ = window::update_tray_badge(&app, rem);
+            }
+        }
+    }
 
     {
         let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;

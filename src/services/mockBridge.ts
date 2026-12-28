@@ -864,6 +864,21 @@ export const mockBridge = {
           ? null
           : snap.milestones.find((m) => m.id === input.milestoneId) ?? null;
     }
+    if (
+      input.assigneeIds != null &&
+      !issue.assignees.some((a) => a.id === USER_ME.id)
+    ) {
+      issue.hasMentionForMe = false;
+      issue.todoId = null;
+      mockOverview.todos = mockOverview.todos.filter(
+        (t) =>
+          !(
+            t.targetType === "Issue" &&
+            t.targetIid === input.issueIid &&
+            t.remoteProjectId === issue.remoteProjectId
+          )
+      );
+    }
     issue.updatedAt = new Date().toISOString();
     return structuredClone(issue);
   },
