@@ -40,7 +40,7 @@ import {
   type MrReviewColumnKey,
   type MrReviewStageSummary,
 } from "../utils/boardHelpers";
-import { LabelChip, UserAvatar } from "./CollieMark";
+import { UserAvatar } from "./CollieMark";
 import { SlidingSegmented } from "./SlidingTabs";
 
 interface MrListProps {
@@ -315,7 +315,11 @@ export function MrList({ project, snapshot }: MrListProps) {
   const boardColumns = useMemo(() => {
     const buckets: Record<
       MrReviewColumnKey,
-      Array<{ mr: MergeRequestItem; reviewLabels: LabelInfo[]; queued: boolean }>
+      Array<{
+        mr: MergeRequestItem;
+        stage: MrReviewStageSummary;
+        queued: boolean;
+      }>
     > = {
       pending: [],
       running: [],
@@ -325,9 +329,9 @@ export function MrList({ project, snapshot }: MrListProps) {
     };
 
     for (const entry of mrWithReviewLabels) {
-      const stage = classifyMrReviewStage(entry.mr, project);
+      const stageKey = classifyMrReviewStage(entry.mr, project);
       const queued = isMrQueuedForReview(entry.mr, project);
-      buckets[stage].push({ ...entry, queued });
+      buckets[stageKey].push({ mr: entry.mr, stage: entry.stage, queued });
     }
 
     // Put explicitly queued MRs above untriggered MRs inside the "待审核" column
@@ -441,7 +445,7 @@ export function MrList({ project, snapshot }: MrListProps) {
                       暂无 MR
                     </div>
                   ) : (
-                    items.map(({ mr, reviewLabels, queued }) => {
+                    items.map(({ mr, stage }) => {
                       const isSelected =
                         selectedItem?.kind === "mr" &&
                         selectedItem.projectId === project.id &&
@@ -489,20 +493,7 @@ export function MrList({ project, snapshot }: MrListProps) {
                             </div>
 
                             <div className="flex items-center gap-1.5 flex-wrap">
-                              {reviewLabels.map((lbl) => (
-                                <LabelChip key={lbl.name} label={lbl} compact />
-                              ))}
-                              {meta.key === "pending" && !queued && (
-                                <span
-                                  className="px-1.5 py-0.5 rounded text-[11px] font-medium"
-                                  style={{
-                                    background: "var(--collie-glass-subtle)",
-                                    color: "var(--collie-text-muted)",
-                                  }}
-                                >
-                                  未触发审核
-                                </span>
-                              )}
+                              <MrReviewStageBadge stage={stage} />
                               {mr.draft && (
                                 <span className="collie-mono-meta px-1.5 py-0.5 rounded bg-[var(--collie-glass-subtle)]">
                                   Draft
@@ -796,17 +787,11 @@ export function MrList({ project, snapshot }: MrListProps) {
             className="divide-y"
             style={{ borderColor: "var(--collie-border)" }}
           >
-            {visibleMrs.map(({ mr, reviewLabels, stage }) => {
+            {visibleMrs.map(({ mr, stage }) => {
               const isSelected =
                 selectedItem?.kind === "mr" &&
                 selectedItem.projectId === project.id &&
                 selectedItem.iid === mr.iid;
-              const otherLabels = mr.labels.filter(
-                (l) => !reviewLabels.some((r) => r.name === l.name)
-              );
-              const distinctReviewLabels = reviewLabels.filter(
-                (l) => l.name.trim().toLowerCase() !== stage.title.trim().toLowerCase()
-              );
               const reviewAction = getMrReviewActionState(mr, project);
               return (
                 <div
@@ -827,7 +812,7 @@ export function MrList({ project, snapshot }: MrListProps) {
                       : undefined,
                   }}
                 >
-                  {/* Top row: crisp 14px title + Draft / @我 + review stage badge & labels */}
+                  {/* Top row: crisp 14px title + Draft / @我 + review stage badge only */}
                   <div className="flex items-start justify-between gap-4">
                     <div className="flex items-center gap-2 min-w-0 flex-1">
                       <span className="text-[14px] font-medium leading-[1.55] truncate">
@@ -855,15 +840,8 @@ export function MrList({ project, snapshot }: MrListProps) {
                       )}
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <MrReviewStageBadge stage={stage} />
-                      {distinctReviewLabels.slice(0, 1).map((lbl) => (
-                        <LabelChip key={lbl.name} label={lbl} compact />
-                      ))}
-                      {distinctReviewLabels.length === 0 &&
-                        otherLabels.slice(0, 1).map((lbl) => (
-                          <LabelChip key={lbl.name} label={lbl} compact />
-                        ))}
                     </div>
                   </div>
 
