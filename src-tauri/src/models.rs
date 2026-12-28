@@ -53,6 +53,8 @@ pub struct ProjectConfig {
     #[serde(default)]
     pub review_labels: Vec<String>,
     #[serde(default)]
+    pub review_bot_health_url: Option<String>,
+    #[serde(default)]
     pub done_labels: Vec<String>,
     #[serde(default = "default_true")]
     pub enabled: bool,
@@ -477,6 +479,110 @@ pub struct MergeMergeRequestRequest {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct RequestMrReviewRequest {
+    pub project_id: String,
+    pub mr_iid: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewBotJobSummary {
+    #[serde(default)]
+    pub project: String,
+    #[serde(default)]
+    pub project_id: Option<u64>,
+    #[serde(default)]
+    pub mr_iid: u64,
+    #[serde(default)]
+    pub started_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewBotHealthStatus {
+    pub reachable: bool,
+    pub ok: bool,
+    pub mode: Option<String>,
+    pub offline: bool,
+    pub active_count: usize,
+    pub queued_count: usize,
+    pub current_jobs: Vec<ReviewBotJobSummary>,
+    pub error: Option<String>,
+}
+
+pub fn resolve_mr_review_trigger_label(project: &ProjectConfig) -> String {
+    if let Some(found) = project
+        .review_labels
+        .iter()
+        .map(|s| s.trim())
+        .find(|s| !s.is_empty() && s.to_ascii_lowercase().contains("needed"))
+    {
+        return found.to_string();
+    }
+    if let Some(first) = project
+        .review_labels
+        .iter()
+        .map(|s| s.trim())
+        .find(|s| !s.is_empty())
+    {
+        return first.to_string();
+    }
+    let prefix = project.review_label_prefix.trim();
+    if !prefix.is_empty() {
+        let base = prefix.trim_end_matches("::");
+        return format!("{base}::needed");
+    }
+    "ai-review::needed".to_string()
+}
+
+pub fn compute_mr_request_review_labels(
+    current_labels: &[String],
+    project: &ProjectConfig,
+) -> (String, Vec<String>) {
+    let trigger = resolve_mr_review_trigger_label(project);
+    let prefix = project.review_label_prefix.trim().trim_end_matches("::");
+    let scoped_prefix = if prefix.is_empty() {
+        "ai-review::".to_string()
+    } else {
+        format!("{prefix}::")
+    };
+    let process_labels = [
+        "ai-review-running",
+        "ai-review-retrying",
+        "ai-review-paused",
+    ];
+    let terminal_labels = [
+        "ai-review::changes-requested",
+        "ai-review::needs-human",
+        "ai-review::ready-for-human",
+    ];
+
+    let mut next: Vec<String> = current_labels
+        .iter()
+        .filter(|lbl| {
+            let name = lbl.as_str();
+            if name == trigger {
+                return false;
+            }
+            if process_labels.contains(&name) || terminal_labels.contains(&name) {
+                return false;
+            }
+            if name.starts_with(&scoped_prefix) {
+                return false;
+            }
+            if project.review_labels.iter().any(|r| r == name) {
+                return false;
+            }
+            true
+        })
+        .cloned()
+        .collect();
+    next.push(trigger.clone());
+    (trigger, next)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TimeSuggestion {
     pub project_id: String,
     pub issue_iid: u64,
@@ -523,4 +629,51 @@ pub struct WeeklyReportResult {
     pub content: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback_notice: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_project() -> ProjectConfig {
+        ProjectConfig {
+            id: "p1".to_string(),
+            account_id: "a1".to_string(),
+            remote_project_id: 146,
+            name: "BidMind".to_string(),
+            path_with_namespace: "linxiuxing/bidmind".to_string(),
+            web_url: "http://10.52.3.188/linxiuxing/bidmind".to_string(),
+            role: ProjectRole::Manager,
+            default_board_id: None,
+            review_label_prefix: "ai-review".to_string(),
+            review_labels: DEFAULT_MR_REVIEW_LABELS
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
+            review_bot_health_url: None,
+            done_labels: vec![],
+            enabled: true,
+        }
+    }
+
+    #[test]
+    fn computes_request_review_labels_preserving_business_labels() {
+        let project = sample_project();
+        let current = vec![
+            "backend".to_string(),
+            "P1".to_string(),
+            "ai-review::changes-requested".to_string(),
+            "ai-review-paused".to_string(),
+        ];
+        let (trigger, next) = compute_mr_request_review_labels(&current, &project);
+        assert_eq!(trigger, "ai-review::needed");
+        assert_eq!(
+            next,
+            vec![
+                "backend".to_string(),
+                "P1".to_string(),
+                "ai-review::needed".to_string()
+            ]
+        );
+    }
 }

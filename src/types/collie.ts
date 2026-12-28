@@ -25,6 +25,7 @@ export interface ProjectConfig {
   defaultBoardId?: number | null;
   reviewLabelPrefix: string;
   reviewLabels: string[];
+  reviewBotHealthUrl?: string | null;
   doneLabels?: string[];
   enabled: boolean;
 }
@@ -239,6 +240,29 @@ export interface MergeMergeRequestInput {
   mrIid: number;
   squash?: boolean;
   shouldRemoveSourceBranch?: boolean;
+}
+
+export interface RequestMrReviewInput {
+  projectId: string;
+  mrIid: number;
+}
+
+export interface ReviewBotJobSummary {
+  project: string;
+  projectId?: number | null;
+  mrIid: number;
+  startedAt?: string | null;
+}
+
+export interface ReviewBotHealthStatus {
+  reachable: boolean;
+  ok: boolean;
+  mode?: string | null;
+  offline: boolean;
+  activeCount: number;
+  queuedCount: number;
+  currentJobs: ReviewBotJobSummary[];
+  error?: string | null;
 }
 
 export interface UpdateIssueMetaInput {

@@ -14,8 +14,8 @@ use models::{
     AccountStatus, AiConnectionTestResult, AppSettings, IssueItem, MergeMergeRequestRequest,
     MergeRequestItem, MoveIssueColumnRequest, NoteItem, OverviewSnapshot, ProjectConfig,
     ProjectRole, ProjectSnapshot, ProviderKind, RemoteProjectOption, ReorderIssueRequest,
-    SourceAccount, TimeSuggestion, UpdateIssueMetaRequest, WeeklyMaterialItem, WeeklyReportRequest,
-    WeeklyReportResult,
+    RequestMrReviewRequest, ReviewBotHealthStatus, SourceAccount, TimeSuggestion,
+    UpdateIssueMetaRequest, WeeklyMaterialItem, WeeklyReportRequest, WeeklyReportResult,
 };
 use providers::gitlab;
 use reqwest::Client;
@@ -173,6 +173,7 @@ impl AppState {
                     .iter()
                     .map(|s| s.to_string())
                     .collect(),
+                review_bot_health_url: None,
                 done_labels: vec![],
                 enabled: false,
             };
@@ -1148,6 +1149,86 @@ async fn merge_merge_request(
 }
 
 #[tauri::command]
+async fn request_mr_ai_review(
+    state: State<'_, AppState>,
+    req: RequestMrReviewRequest,
+) -> Result<MergeRequestItem, String> {
+    if state.is_demo_context(Some(&req.project_id))? {
+        let mut demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
+        return demo
+            .request_mr_ai_review(&req.project_id, req.mr_iid)
+            .map_err(err_str);
+    }
+
+    let (project, account, token) = state.resolve_project_and_account(&req.project_id)?;
+    let (snapshot_labels, todo_id) = {
+        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+        let labels = db
+            .get_project_snapshot(&req.project_id)
+            .ok()
+            .flatten()
+            .map(|s| s.labels)
+            .unwrap_or_default();
+        let tid = db
+            .get_overview()
+            .ok()
+            .flatten()
+            .and_then(|ov| {
+                ov.todos
+                    .into_iter()
+                    .find(|t| {
+                        t.account_id == account.id
+                            && t.remote_project_id == project.remote_project_id
+                            && t.target_type == "MergeRequest"
+                            && t.target_iid == req.mr_iid
+                    })
+                    .map(|t| t.id)
+            });
+        (labels, tid)
+    };
+
+    let client = state.http_client_for_account(&account)?;
+    let updated = gitlab::request_mr_ai_review(
+        &client,
+        &account,
+        &token,
+        &project,
+        req.mr_iid,
+        &snapshot_labels,
+        todo_id,
+    )
+    .await
+    .map_err(err_str)?;
+
+    {
+        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+        if let Ok(Some(mut snap)) = db.get_project_snapshot(&req.project_id) {
+            if let Some(slot) = snap.merge_requests.iter_mut().find(|m| m.iid == updated.iid) {
+                *slot = updated.clone();
+            }
+            for lbl in &updated.labels {
+                if !snap.labels.iter().any(|existing| existing.name == lbl.name) {
+                    snap.labels.push(lbl.clone());
+                }
+            }
+            let _ = db.save_project_snapshot(&snap);
+        }
+    }
+
+    Ok(updated)
+}
+
+#[tauri::command]
+async fn check_review_bot_health(
+    state: State<'_, AppState>,
+    url: String,
+) -> Result<ReviewBotHealthStatus, String> {
+    let bypass = gitlab::is_private_or_local_url(&url);
+    let client = state.http_client(2, false, bypass)?;
+    Ok(gitlab::check_review_bot_health(&client, &url).await)
+}
+
+#[tauri::command]
 async fn mark_todo_done(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1524,6 +1605,8 @@ pub fn run() {
             get_mr_notes,
             add_mr_note,
             merge_merge_request,
+            request_mr_ai_review,
+            check_review_bot_health,
             mark_todo_done,
             proxy_gitlab_image,
             estimate_issue_time,

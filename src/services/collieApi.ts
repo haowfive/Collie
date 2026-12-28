@@ -9,6 +9,8 @@ import type {
   OverviewSnapshot,
   ProjectSnapshot,
   RemoteProjectOption,
+  RequestMrReviewInput,
+  ReviewBotHealthStatus,
   SourceAccount,
   TimeSuggestion,
   UpdateIssueMetaInput,
@@ -136,6 +138,15 @@ export const collieApi = {
         shouldRemoveSourceBranch: Boolean(input.shouldRemoveSourceBranch),
       },
     }),
+  requestMrAiReview: (input: RequestMrReviewInput) =>
+    call<MergeRequestItem>("request_mr_ai_review", {
+      req: {
+        projectId: input.projectId,
+        mrIid: input.mrIid,
+      },
+    }),
+  checkReviewBotHealth: (url: string) =>
+    call<ReviewBotHealthStatus>("check_review_bot_health", { url }),
   markTodoDone: (accountId: string, todoId: number) =>
     call<number>("mark_todo_done", { accountId, todoId }),
 

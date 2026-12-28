@@ -454,6 +454,7 @@ export function SettingsModal() {
         "ai-review::needs-human",
         "ai-review::ready-for-human",
       ],
+      reviewBotHealthUrl: "",
       doneLabels: [],
       enabled: true,
     };
@@ -1353,6 +1354,37 @@ export function SettingsModal() {
                                         reviewLabels: labels,
                                       })
                                     }
+                                  />
+                                </label>
+                                <label className="space-y-1 sm:col-span-3">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span
+                                      style={{
+                                        color: "var(--collie-text-secondary)",
+                                      }}
+                                    >
+                                      审核服务 /healthz URL（可选）
+                                    </span>
+                                    <span
+                                      className="text-[11px]"
+                                      style={{
+                                        color: "var(--collie-text-muted)",
+                                      }}
+                                    >
+                                      留空不显示状态徽章
+                                    </span>
+                                  </div>
+                                  <input
+                                    type="text"
+                                    value={proj.reviewBotHealthUrl ?? ""}
+                                    onChange={(e) =>
+                                      updateProject(proj.id, {
+                                        reviewBotHealthUrl:
+                                          e.target.value.trim() || null,
+                                      })
+                                    }
+                                    placeholder="例如 http://127.0.0.1:4789/healthz"
+                                    className="glass-input w-full h-8 px-2.5 rounded-lg text-[12.5px] font-mono"
                                   />
                                 </label>
                               </div>

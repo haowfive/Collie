@@ -74,6 +74,7 @@ export interface CollieState {
   memberFilter: number | null;
   boardSortMode: BoardSortMode;
   mrReviewFilter: string;
+  mrViewMode: "list" | "board";
   overview: OverviewSnapshot | null;
   snapshots: Record<string, ProjectSnapshot>;
   lastSyncedAt: Record<string, number>;
@@ -100,6 +101,7 @@ export interface CollieState {
   setMemberFilter: (memberId: number | null) => void;
   setBoardSortMode: (mode: BoardSortMode) => void;
   setMrReviewFilter: (filter: string) => void;
+  setMrViewMode: (mode: "list" | "board") => void;
 
   syncOverview: (force?: boolean) => Promise<void>;
   syncProject: (projectId: string, force?: boolean) => Promise<void>;
@@ -131,6 +133,10 @@ export interface CollieState {
     projectId: string,
     mrIid: number,
     options?: { squash?: boolean; shouldRemoveSourceBranch?: boolean }
+  ) => Promise<MergeRequestItem | null>;
+  requestMrAiReview: (
+    projectId: string,
+    mrIid: number
   ) => Promise<MergeRequestItem | null>;
   markTodoDone: (
     accountId: string,
@@ -181,6 +187,7 @@ export const useCollieStore = create<CollieState>((set, get) => ({
   memberFilter: null,
   boardSortMode: "board",
   mrReviewFilter: "all",
+  mrViewMode: "list",
   overview: null,
   snapshots: {},
   lastSyncedAt: {},
@@ -332,6 +339,7 @@ export const useCollieStore = create<CollieState>((set, get) => ({
 
   setBoardSortMode: (boardSortMode) => set({ boardSortMode }),
   setMrReviewFilter: (mrReviewFilter) => set({ mrReviewFilter }),
+  setMrViewMode: (mrViewMode) => set({ mrViewMode }),
 
   syncOverview: async (force = false) => {
     const now = Date.now();
@@ -748,6 +756,39 @@ export const useCollieStore = create<CollieState>((set, get) => ({
       return merged;
     } catch (err) {
       get().showToast(`合并失败：${formatError(err)}`, "error");
+      return null;
+    }
+  },
+
+  requestMrAiReview: async (projectId, mrIid) => {
+    try {
+      const updated = await api.requestMrAiReview({ projectId, mrIid });
+      set((state) => {
+        const snap = state.snapshots[projectId];
+        if (!snap) return state;
+        const nextLabels = [...snap.labels];
+        for (const lbl of updated.labels) {
+          if (!nextLabels.some((existing) => existing.name === lbl.name)) {
+            nextLabels.push(lbl);
+          }
+        }
+        return {
+          snapshots: {
+            ...state.snapshots,
+            [projectId]: {
+              ...snap,
+              labels: nextLabels,
+              mergeRequests: snap.mergeRequests.map((m) =>
+                m.iid === updated.iid ? updated : m
+              ),
+            },
+          },
+        };
+      });
+      get().showToast(`已为 !${mrIid} 标记请求 AI 审核`, "success");
+      return updated;
+    } catch (err) {
+      get().showToast(`请求 AI 审核失败：${formatError(err)}`, "error");
       return null;
     }
   },

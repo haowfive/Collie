@@ -307,6 +307,7 @@ mod tests {
                 "review::pending".to_string(),
                 "review::approved".to_string(),
             ],
+            review_bot_health_url: None,
             done_labels: vec![],
             enabled: true,
         });
@@ -321,6 +322,7 @@ mod tests {
             default_board_id: None,
             review_label_prefix: "qa::".to_string(),
             review_labels: vec!["qa::ready".to_string()],
+            review_bot_health_url: None,
             done_labels: vec![],
             enabled: true,
         });

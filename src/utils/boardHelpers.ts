@@ -949,6 +949,149 @@ export function getEffectiveMrReviewLabels(
   );
 }
 
+export type MrReviewColumnKey =
+  | "pending"
+  | "running"
+  | "changes_requested"
+  | "needs_human"
+  | "ready_for_human";
+
+export interface MrReviewBoardColumnMeta {
+  key: MrReviewColumnKey;
+  title: string;
+  color: string;
+  hint: string;
+}
+
+export const MR_REVIEW_BOARD_COLUMNS: ReadonlyArray<MrReviewBoardColumnMeta> = [
+  {
+    key: "pending",
+    title: "待审核",
+    color: "#1F75CB",
+    hint: "ai-review::needed / 未触发",
+  },
+  {
+    key: "running",
+    title: "审核中",
+    color: "#6366F1",
+    hint: "running / retrying / paused",
+  },
+  {
+    key: "changes_requested",
+    title: "需修改",
+    color: "#D73A4A",
+    hint: "ai-review::changes-requested",
+  },
+  {
+    key: "needs_human",
+    title: "待人工确认",
+    color: "#FBCA04",
+    hint: "ai-review::needs-human",
+  },
+  {
+    key: "ready_for_human",
+    title: "可合并",
+    color: "#0E8A16",
+    hint: "ai-review::ready-for-human",
+  },
+];
+
+export function resolveProjectReviewTriggerLabel(
+  project?: ProjectConfig | null
+): string {
+  if (project) {
+    const needed = project.reviewLabels.find((l) =>
+      l.trim().toLowerCase().includes("needed")
+    );
+    if (needed?.trim()) return needed.trim();
+    const first = project.reviewLabels.find((l) => l.trim().length > 0);
+    if (first?.trim()) return first.trim();
+    const prefix = project.reviewLabelPrefix.trim().replace(/::+$/, "");
+    if (prefix) return `${prefix}::needed`;
+  }
+  return "ai-review::needed";
+}
+
+export function classifyMrReviewStage(
+  mr: MergeRequestItem,
+  project?: ProjectConfig | null
+): MrReviewColumnKey {
+  const reviewLabels = getEffectiveMrReviewLabels(mr, project);
+  const names = reviewLabels.map((l) => l.name.toLowerCase());
+  const triggerLower = resolveProjectReviewTriggerLabel(project).toLowerCase();
+
+  if (
+    names.some(
+      (n) =>
+        n === "ai-review-running" ||
+        n === "ai-review-retrying" ||
+        n === "ai-review-paused" ||
+        n.endsWith("-running") ||
+        n.endsWith("-retrying") ||
+        n.endsWith("-paused")
+    )
+  ) {
+    return "running";
+  }
+  if (names.some((n) => n === triggerLower || n.includes("needed"))) {
+    return "pending";
+  }
+  if (names.some((n) => n.includes("changes-requested"))) {
+    return "changes_requested";
+  }
+  if (names.some((n) => n.includes("needs-human"))) {
+    return "needs_human";
+  }
+  if (names.some((n) => n.includes("ready-for-human"))) {
+    return "ready_for_human";
+  }
+  return "pending";
+}
+
+export interface MrReviewActionState {
+  kind: "request" | "rerun" | "queued" | "running";
+  label: string;
+  disabled: boolean;
+}
+
+export function getMrReviewActionState(
+  mr: MergeRequestItem,
+  project?: ProjectConfig | null
+): MrReviewActionState {
+  const reviewLabels = getEffectiveMrReviewLabels(mr, project);
+  const names = reviewLabels.map((l) => l.name.toLowerCase());
+  const triggerLower = resolveProjectReviewTriggerLabel(project).toLowerCase();
+
+  if (
+    names.some(
+      (n) =>
+        n === "ai-review-running" ||
+        n === "ai-review-retrying" ||
+        n.endsWith("-running") ||
+        n.endsWith("-retrying")
+    )
+  ) {
+    return { kind: "running", label: "审核中", disabled: true };
+  }
+  if (names.some((n) => n === "ai-review-paused" || n.endsWith("-paused"))) {
+    return { kind: "rerun", label: "重新审核", disabled: false };
+  }
+  if (names.some((n) => n === triggerLower || n.includes("needed"))) {
+    return { kind: "queued", label: "已入队", disabled: true };
+  }
+  if (
+    names.some(
+      (n) =>
+        n.includes("changes-requested") ||
+        n.includes("needs-human") ||
+        n.includes("ready-for-human")
+    )
+  ) {
+    return { kind: "rerun", label: "重新审核", disabled: false };
+  }
+  return { kind: "request", label: "请求 AI 审核", disabled: false };
+}
+
 export type BoardSortMode = "board" | "iid_desc" | "iid_asc" | "updated_desc";
 
 export function sortBoardIssues(

@@ -1,9 +1,9 @@
 use crate::ai_runner;
 use crate::models::{
-    AccountStatus, BoardInfo, BoardList, IssueItem, LabelInfo, MergeRequestItem, MilestoneInfo,
-    NoteItem, OverviewSnapshot, ProjectConfig, ProjectRole, ProjectSnapshot, ProviderKind,
-    ReorderIssueRequest, SourceAccount, TimeStats, TimeSuggestion, TodoItem,
-    UpdateIssueMetaRequest, UserRef, WeeklyMaterialItem,
+    compute_mr_request_review_labels, AccountStatus, BoardInfo, BoardList, IssueItem, LabelInfo,
+    MergeRequestItem, MilestoneInfo, NoteItem, OverviewSnapshot, ProjectConfig, ProjectRole,
+    ProjectSnapshot, ProviderKind, ReorderIssueRequest, SourceAccount, TimeStats, TimeSuggestion,
+    TodoItem, UpdateIssueMetaRequest, UserRef, WeeklyMaterialItem,
 };
 use crate::providers::{apply_mutation_to_issue, compute_column_move_mutation};
 use crate::time_tracker;
@@ -85,6 +85,7 @@ impl DemoStore {
                 "ai-review::needs-human".to_string(),
                 "ai-review::ready-for-human".to_string(),
             ],
+            review_bot_health_url: None,
             done_labels: vec![],
             enabled: true,
         };
@@ -108,6 +109,7 @@ impl DemoStore {
                 "ai-review::needs-human".to_string(),
                 "ai-review::ready-for-human".to_string(),
             ],
+            review_bot_health_url: None,
             done_labels: vec![],
             enabled: true,
         };
@@ -1381,6 +1383,68 @@ impl DemoStore {
         Ok(result)
     }
 
+    pub fn request_mr_ai_review(
+        &mut self,
+        project_id: &str,
+        mr_iid: u64,
+    ) -> Result<MergeRequestItem> {
+        let project = self
+            .projects
+            .iter()
+            .find(|p| p.id == project_id)
+            .cloned()
+            .ok_or_else(|| anyhow!("Demo 项目不存在: {project_id}"))?;
+        let snap = self
+            .snapshots
+            .get_mut(project_id)
+            .ok_or_else(|| anyhow!("Demo 项目不存在: {project_id}"))?;
+        let mr = snap
+            .merge_requests
+            .iter_mut()
+            .find(|m| m.iid == mr_iid)
+            .ok_or_else(|| anyhow!("Demo MR !{mr_iid} 不存在"))?;
+        if mr.state != "opened" {
+            bail!("仅支持对 Open 状态的 MR 请求 AI 审核");
+        }
+        let current_names: Vec<String> = mr.labels.iter().map(|l| l.name.clone()).collect();
+        let (trigger, next_names) = compute_mr_request_review_labels(&current_names, &project);
+        let mut catalog: HashMap<String, LabelInfo> = snap
+            .labels
+            .iter()
+            .map(|l| (l.name.clone(), l.clone()))
+            .collect();
+        for l in &mr.labels {
+            catalog.entry(l.name.clone()).or_insert_with(|| l.clone());
+        }
+        catalog.entry(trigger.clone()).or_insert_with(|| LabelInfo {
+            name: trigger.clone(),
+            color: "#1F75CB".to_string(),
+            text_color: Some("#ffffff".to_string()),
+        });
+        mr.labels = next_names
+            .into_iter()
+            .map(|name| {
+                catalog.get(&name).cloned().unwrap_or(LabelInfo {
+                    name,
+                    color: "#64748b".to_string(),
+                    text_color: Some("#ffffff".to_string()),
+                })
+            })
+            .collect();
+        mr.review_labels = mr
+            .labels
+            .iter()
+            .filter(|l| {
+                (!project.review_label_prefix.is_empty()
+                    && l.name.starts_with(&project.review_label_prefix))
+                    || project.review_labels.iter().any(|r| r == &l.name)
+            })
+            .cloned()
+            .collect();
+        mr.updated_at = Utc::now().to_rfc3339();
+        Ok(mr.clone())
+    }
+
     pub fn collect_weekly_materials(
         &self,
         project_ids: &[String],
@@ -1517,6 +1581,14 @@ mod tests {
         let note = demo.add_issue_note(DEMO_PROJECT_BIDMIND, 142, "测试环境已验证通过");
         assert_eq!(note.body, "测试环境已验证通过");
         assert_eq!(demo.get_issue_notes(DEMO_PROJECT_BIDMIND, 142).len(), 3);
+
+        // Request AI review on MR !91 (replaces terminal/process labels with ai-review::needed)
+        let queued = demo.request_mr_ai_review(DEMO_PROJECT_BIDMIND, 91).unwrap();
+        assert!(queued.labels.iter().any(|l| l.name == "ai-review::needed"));
+        assert!(!queued
+            .labels
+            .iter()
+            .any(|l| l.name == "ai-review::changes-requested"));
 
         // Merge MR (succeeds for clean open MR, rejects draft/conflict)
         assert!(demo.merge_merge_request(DEMO_PROJECT_BIDMIND, 91).is_err()); // draft

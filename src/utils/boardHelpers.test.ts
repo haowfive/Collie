@@ -4,17 +4,20 @@ import {
   applyOptimisticMove,
   buildSpentDuration,
   classifyIssuesIntoLists,
+  classifyMrReviewStage,
   computeDefaultWeeklyRange,
   computeMilestoneProgress,
   computeWeeklyPresetRange,
   filterTodosByProject,
   getDefaultWeeklyStatusKeys,
+  getMrReviewActionState,
   getProjectWeeklyStatusOptions,
   isIssueCompleted,
   isMissingActualTime,
   isMissingTimeReminderForUser,
   isTimeReminderTargetList,
   reorderIssuesList,
+  resolveProjectReviewTriggerLabel,
   searchIssuesAndMrs,
   shouldIncludeOverviewIssue,
   shouldIncludeOverviewMr,
@@ -676,5 +679,87 @@ describe("searchIssuesAndMrs", () => {
     expect(reorderIssuesList(list, 7, null, 101).map((i) => i.iid)).toEqual([7, 12, 35]);
     // Move a (#12, id 101) after b (id 102)
     expect(reorderIssuesList(list, 12, 102, 103).map((i) => i.iid)).toEqual([35, 12, 7]);
+  });
+
+  it("classifies MRs into 5 review board columns and derives request-review action states", () => {
+    const project = {
+      id: "proj-bidmind",
+      accountId: "acc-1",
+      remoteProjectId: 146,
+      name: "BidMind",
+      pathWithNamespace: "linxiuxing/bidmind",
+      webUrl: "http://10.52.3.188/linxiuxing/bidmind",
+      role: "manager" as const,
+      reviewLabelPrefix: "ai-review",
+      reviewLabels: [
+        "ai-review::needed",
+        "ai-review-running",
+        "ai-review-retrying",
+        "ai-review-paused",
+        "ai-review::changes-requested",
+        "ai-review::needs-human",
+        "ai-review::ready-for-human",
+      ],
+      enabled: true,
+    };
+
+    const makeMr = (labelNames: string[]) => ({
+      id: 1,
+      iid: 10,
+      projectId: "proj-bidmind",
+      remoteProjectId: 146,
+      projectName: "BidMind",
+      title: "test mr",
+      description: "",
+      state: "opened" as const,
+      sourceBranch: "feat/a",
+      targetBranch: "develop#1",
+      assignees: [],
+      reviewers: [],
+      labels: labelNames.map((name) => ({ name, color: "#1F75CB" })),
+      reviewLabels: [],
+      hasConflicts: false,
+      draft: false,
+      userNotesCount: 0,
+      webUrl: "",
+      createdAt: "",
+      updatedAt: "",
+      hasMentionForMe: false,
+    });
+
+    expect(resolveProjectReviewTriggerLabel(project)).toBe("ai-review::needed");
+    expect(classifyMrReviewStage(makeMr([]), project)).toBe("pending");
+    expect(classifyMrReviewStage(makeMr(["ai-review::needed"]), project)).toBe("pending");
+    expect(classifyMrReviewStage(makeMr(["ai-review-running", "ai-review::needed"]), project)).toBe("running");
+    expect(classifyMrReviewStage(makeMr(["ai-review-paused"]), project)).toBe("running");
+    expect(classifyMrReviewStage(makeMr(["ai-review::changes-requested"]), project)).toBe("changes_requested");
+    expect(classifyMrReviewStage(makeMr(["ai-review::needs-human"]), project)).toBe("needs_human");
+    expect(classifyMrReviewStage(makeMr(["ai-review::ready-for-human"]), project)).toBe("ready_for_human");
+
+    expect(getMrReviewActionState(makeMr([]), project)).toEqual({
+      kind: "request",
+      label: "请求 AI 审核",
+      disabled: false,
+    });
+    expect(getMrReviewActionState(makeMr(["ai-review::needed"]), project)).toEqual({
+      kind: "queued",
+      label: "已入队",
+      disabled: true,
+    });
+    expect(getMrReviewActionState(makeMr(["ai-review-running"]), project)).toEqual({
+      kind: "running",
+      label: "审核中",
+      disabled: true,
+    });
+    expect(getMrReviewActionState(makeMr(["ai-review::changes-requested"]), project)).toEqual({
+      kind: "rerun",
+      label: "重新审核",
+      disabled: false,
+    });
+    expect(getMrReviewActionState(makeMr(["ai-review-paused"]), project)).toEqual({
+      kind: "rerun",
+      label: "重新审核",
+      disabled: false,
+    });
   });
 });

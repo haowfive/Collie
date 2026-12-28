@@ -8,6 +8,8 @@ import type {
   OverviewSnapshot,
   ProjectSnapshot,
   RemoteProjectOption,
+  RequestMrReviewInput,
+  ReviewBotHealthStatus,
   SourceAccount,
   TimeSuggestion,
   UpdateIssueMetaInput,
@@ -1030,6 +1032,63 @@ export const mockBridge = {
       mr.hasMentionForMe = false;
     }
     return structuredClone(mr);
+  },
+  async requestMrAiReview(
+    input: RequestMrReviewInput
+  ): Promise<MergeRequestItem> {
+    const project = mockSettings.projects.find((p) => p.id === input.projectId);
+    const snap = mockSnapshots[input.projectId];
+    const mr = snap?.mergeRequests.find((m) => m.iid === input.mrIid);
+    if (!project || !mr) throw new Error(`MR !${input.mrIid} 不存在`);
+    if (mr.state !== "opened") throw new Error("仅支持对 Open 状态的 MR 请求 AI 审核");
+    const trigger =
+      project.reviewLabels.find((l) => l.toLowerCase().includes("needed")) ??
+      "ai-review::needed";
+    const drop = new Set([
+      "ai-review-running",
+      "ai-review-retrying",
+      "ai-review-paused",
+      "ai-review::changes-requested",
+      "ai-review::needs-human",
+      "ai-review::ready-for-human",
+      ...project.reviewLabels,
+    ]);
+    const preserved = mr.labels.filter(
+      (l) => !drop.has(l.name) && !l.name.startsWith("ai-review::")
+    );
+    const triggerLabel = {
+      name: trigger,
+      color: "#1F75CB",
+      textColor: "#ffffff",
+    };
+    mr.labels = [...preserved, triggerLabel];
+    mr.reviewLabels = [triggerLabel];
+    mr.updatedAt = new Date().toISOString();
+    return structuredClone(mr);
+  },
+  async checkReviewBotHealth(url: string): Promise<ReviewBotHealthStatus> {
+    if (!url.trim()) {
+      return {
+        reachable: false,
+        ok: false,
+        mode: null,
+        offline: true,
+        activeCount: 0,
+        queuedCount: 0,
+        currentJobs: [],
+        error: "未配置地址",
+      };
+    }
+    return {
+      reachable: true,
+      ok: true,
+      mode: "dry-run",
+      offline: false,
+      activeCount: 0,
+      queuedCount: 0,
+      currentJobs: [],
+      error: null,
+    };
   },
   async markTodoDone(_accountId: string, todoId: number): Promise<number> {
     mockOverview.todos = mockOverview.todos.filter((t) => t.id !== todoId);

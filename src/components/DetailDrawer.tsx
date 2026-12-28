@@ -13,6 +13,7 @@ import {
   GitMerge,
   Loader2,
   Search,
+  Sparkles,
   X,
 } from "lucide-react";
 import { api } from "../services/bridge";
@@ -30,6 +31,7 @@ import {
   formatDurationSeconds,
   formatRelativeTime,
   getEffectiveMrReviewLabels,
+  getMrReviewActionState,
   getVisibleBoardLists,
   type TimeUnit,
 } from "../utils/boardHelpers";
@@ -187,6 +189,7 @@ export function DetailDrawer() {
   const closeDetail = useCollieStore((s) => s.closeDetail);
   const logSpentTime = useCollieStore((s) => s.logSpentTime);
   const mergeMergeRequest = useCollieStore((s) => s.mergeMergeRequest);
+  const requestMrAiReview = useCollieStore((s) => s.requestMrAiReview);
   const moveIssue = useCollieStore((s) => s.moveIssue);
   const updateIssueMeta = useCollieStore((s) => s.updateIssueMeta);
   const markTodoDone = useCollieStore((s) => s.markTodoDone);
@@ -212,6 +215,7 @@ export function DetailDrawer() {
   const [removeSourceBranch, setRemoveSourceBranch] = useState(false);
   const [squashMerge, setSquashMerge] = useState(false);
   const [merging, setMerging] = useState(false);
+  const [requestingReview, setRequestingReview] = useState(false);
   const [fetchedIssue, setFetchedIssue] = useState<IssueItem | null>(null);
   const [fetchedMr, setFetchedMr] = useState<MergeRequestItem | null>(null);
   const [loadingTarget, setLoadingTarget] = useState(false);
@@ -734,6 +738,19 @@ export function DetailDrawer() {
       }
     } finally {
       setMerging(false);
+    }
+  };
+
+  const handleRequestAiReview = async () => {
+    if (!mr || requestingReview || offline) return;
+    setRequestingReview(true);
+    try {
+      const updated = await requestMrAiReview(mr.projectId, mr.iid);
+      if (updated && !snapshotMr) {
+        setFetchedMr(updated);
+      }
+    } finally {
+      setRequestingReview(false);
     }
   };
 
@@ -1528,24 +1545,68 @@ export function DetailDrawer() {
                       {mr.mergedAt ? formatRelativeTime(mr.mergedAt) : "Merged"}
                     </span>
                   ) : mr.state === "opened" && !confirmMergeOpen ? (
-                    <button
-                      type="button"
-                      disabled={offline || mr.draft || mr.hasConflicts}
-                      onClick={() => setConfirmMergeOpen(true)}
-                      className="glass-btn-primary h-8 px-3.5 rounded-lg text-[13px] font-medium inline-flex items-center gap-1.5 shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
-                      title={
-                        offline
-                          ? "当前离线，无法合并"
-                          : mr.draft
-                          ? "Draft MR 需先取消 Draft 状态"
-                          : mr.hasConflicts
-                          ? "请先解决分支冲突"
-                          : `将 ${mr.sourceBranch} 合并到 ${mr.targetBranch}`
-                      }
-                    >
-                      <GitMerge className="w-3.5 h-3.5" strokeWidth={1.6} />
-                      合并 MR
-                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {(() => {
+                        const reviewAction = getMrReviewActionState(mr, project);
+                        return (
+                          <button
+                            type="button"
+                            disabled={
+                              offline ||
+                              requestingReview ||
+                              reviewAction.disabled
+                            }
+                            onClick={() => void handleRequestAiReview()}
+                            className="glass-pill h-8 px-3 rounded-lg text-[12.5px] font-medium inline-flex items-center gap-1.5 shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
+                            title={
+                              offline
+                                ? "当前离线，无法更新 MR 标签"
+                                : reviewAction.kind === "running"
+                                  ? "AI 审核正在进行中"
+                                  : reviewAction.kind === "queued"
+                                    ? "已打上触发标签，等待审核服务处理"
+                                    : "通过标准 GitLab API 给 MR 打上审核触发标签"
+                            }
+                          >
+                            {requestingReview ||
+                            reviewAction.kind === "running" ? (
+                              <Loader2
+                                className="w-3.5 h-3.5 animate-spin"
+                                strokeWidth={1.6}
+                              />
+                            ) : (
+                              <Sparkles
+                                className="w-3.5 h-3.5"
+                                strokeWidth={1.6}
+                              />
+                            )}
+                            <span>
+                              {requestingReview
+                                ? "标记中"
+                                : reviewAction.label}
+                            </span>
+                          </button>
+                        );
+                      })()}
+                      <button
+                        type="button"
+                        disabled={offline || mr.draft || mr.hasConflicts}
+                        onClick={() => setConfirmMergeOpen(true)}
+                        className="glass-btn-primary h-8 px-3.5 rounded-lg text-[13px] font-medium inline-flex items-center gap-1.5 shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
+                        title={
+                          offline
+                            ? "当前离线，无法合并"
+                            : mr.draft
+                            ? "Draft MR 需先取消 Draft 状态"
+                            : mr.hasConflicts
+                            ? "请先解决分支冲突"
+                            : `将 ${mr.sourceBranch} 合并到 ${mr.targetBranch}`
+                        }
+                      >
+                        <GitMerge className="w-3.5 h-3.5" strokeWidth={1.6} />
+                        合并 MR
+                      </button>
+                    </div>
                   ) : null}
                 </div>
 
