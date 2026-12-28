@@ -9,6 +9,7 @@ import type {
   RemoteProjectOption,
   SourceAccount,
   TimeSuggestion,
+  UpdateIssueMetaInput,
   WeeklyMaterialItem,
   WeeklyReportRequest,
   WeeklyReportResult,
@@ -842,6 +843,29 @@ export const mockBridge = {
     );
     snap.issues[idx] = updated;
     return structuredClone(updated);
+  },
+
+  async updateIssueMeta(input: UpdateIssueMetaInput): Promise<IssueItem> {
+    const snap = mockSnapshots[input.projectId];
+    const issue = snap?.issues.find((i) => i.iid === input.issueIid);
+    if (!snap || !issue) throw new Error(`未找到 Issue #${input.issueIid}`);
+    if (input.assigneeIds != null) {
+      issue.assignees = input.assigneeIds
+        .map(
+          (id) =>
+            snap.members.find((m) => m.id === id) ??
+            issue.assignees.find((a) => a.id === id)
+        )
+        .filter((u): u is NonNullable<typeof u> => Boolean(u));
+    }
+    if (input.milestoneId != null) {
+      issue.milestone =
+        input.milestoneId === 0
+          ? null
+          : snap.milestones.find((m) => m.id === input.milestoneId) ?? null;
+    }
+    issue.updatedAt = new Date().toISOString();
+    return structuredClone(issue);
   },
 
   async getIssueDetail(projectId: string, issueIid: number): Promise<IssueItem> {

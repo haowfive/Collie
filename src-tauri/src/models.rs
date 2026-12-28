@@ -362,6 +362,15 @@ pub struct MoveIssueColumnRequest {
     pub to_list_id: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateIssueMetaRequest {
+    pub project_id: String,
+    pub issue_iid: u64,
+    pub assignee_ids: Option<Vec<u64>>,
+    pub milestone_id: Option<u64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MergeMergeRequestRequest {

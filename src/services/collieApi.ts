@@ -10,6 +10,7 @@ import type {
   RemoteProjectOption,
   SourceAccount,
   TimeSuggestion,
+  UpdateIssueMetaInput,
   WeeklyMaterialItem,
   WeeklyReportRequest,
   WeeklyReportResult,
@@ -68,6 +69,15 @@ export const collieApi = {
   // Issue, Board & MR mutations
   moveIssueColumn: (input: MoveIssueInput) =>
     call<IssueItem>("move_issue_column", { req: input }),
+  updateIssueMeta: (input: UpdateIssueMetaInput) =>
+    call<IssueItem>("update_issue_meta", {
+      req: {
+        projectId: input.projectId,
+        issueIid: input.issueIid,
+        assigneeIds: input.assigneeIds ?? null,
+        milestoneId: input.milestoneId ?? null,
+      },
+    }),
   getIssueDetail: (projectId: string, issueIid: number) =>
     call<IssueItem>("get_issue_detail", { projectId, issueIid }),
   getMrDetail: (projectId: string, mrIid: number) =>

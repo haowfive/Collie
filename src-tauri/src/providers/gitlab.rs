@@ -1,7 +1,7 @@
 use crate::models::{
     BoardInfo, BoardList, IssueItem, LabelInfo, MergeMergeRequestRequest, MergeRequestItem,
     MilestoneInfo, MoveIssueColumnRequest, NoteItem, ProjectConfig, ProjectSnapshot,
-    RemoteProjectOption, SourceAccount, TimeStats, TodoItem, UserRef,
+    RemoteProjectOption, SourceAccount, TimeStats, TodoItem, UpdateIssueMetaRequest, UserRef,
 };
 use crate::providers::{compute_column_move_mutation, IssueColumnMutation};
 use anyhow::{anyhow, Context, Result};
@@ -920,6 +920,80 @@ pub async fn move_issue_column(
     Ok(map_issue(raw, project, &label_catalog, &todos))
 }
 
+pub fn build_gitlab_issue_meta_payload(req: &UpdateIssueMetaRequest) -> serde_json::Value {
+    let mut body = serde_json::Map::new();
+    if let Some(aids) = &req.assignee_ids {
+        body.insert(
+            "assignee_ids".to_string(),
+            serde_json::Value::Array(aids.iter().map(|&id| serde_json::Value::from(id)).collect()),
+        );
+    }
+    if let Some(mid) = req.milestone_id {
+        body.insert("milestone_id".to_string(), serde_json::Value::from(mid));
+    }
+    serde_json::Value::Object(body)
+}
+
+pub async fn update_issue_meta(
+    client: &Client,
+    account: &SourceAccount,
+    token: &str,
+    project: &ProjectConfig,
+    req: &UpdateIssueMetaRequest,
+    snapshot_labels: &[LabelInfo],
+    todo_id: Option<u64>,
+) -> Result<IssueItem> {
+    let payload = build_gitlab_issue_meta_payload(req);
+    let url = api_url(
+        account,
+        &format!(
+            "/projects/{}/issues/{}?with_labels_details=true",
+            project.remote_project_id, req.issue_iid
+        ),
+    );
+    let retry_delays_ms = [350_u64, 800_u64];
+    let mut attempt = 0_usize;
+    let raw: RawGitLabIssue = loop {
+        let resp = match client
+            .put(&url)
+            .header("PRIVATE-TOKEN", token)
+            .json(&payload)
+            .send()
+            .await
+        {
+            Ok(r) => r,
+            Err(err) => {
+                if !err.is_connect() && attempt < retry_delays_ms.len() {
+                    let delay = retry_delays_ms[attempt];
+                    attempt += 1;
+                    tokio::time::sleep(Duration::from_millis(delay)).await;
+                    continue;
+                }
+                return Err(err).with_context(|| format!("更新 Issue #{} 失败", req.issue_iid));
+            }
+        };
+        let status = resp.status();
+        if matches!(status.as_u16(), 429 | 502 | 503 | 504) && attempt < retry_delays_ms.len() {
+            let delay = retry_delays_ms[attempt];
+            attempt += 1;
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+            continue;
+        }
+        let ok = check_response(resp).await?;
+        break ok.json().await.context("解析更新后的 Issue 失败")?;
+    };
+
+    let label_catalog: HashMap<String, LabelInfo> = snapshot_labels
+        .iter()
+        .map(|l| (l.name.clone(), l.clone()))
+        .collect();
+    let mut todos = HashMap::new();
+    if let Some(tid) = todo_id {
+        todos.insert(raw.iid, tid);
+    }
+    Ok(map_issue(raw, project, &label_catalog, &todos))
+}
+
 pub async fn get_issue_detail(
     client: &Client,
     account: &SourceAccount,
@@ -1477,5 +1551,18 @@ mod tests {
         assert!(msg_405.contains("暂不可合并"));
         let msg_403 = format_merge_error(403, r#"{"message":"Forbidden"}"#);
         assert!(msg_403.contains("无权合并"));
+    }
+
+    #[test]
+    fn builds_gitlab_issue_meta_payload_for_assignees_and_milestone() {
+        let req = UpdateIssueMetaRequest {
+            project_id: "p1".to_string(),
+            issue_iid: 42,
+            assignee_ids: Some(vec![99, 102]),
+            milestone_id: Some(0),
+        };
+        let payload = build_gitlab_issue_meta_payload(&req);
+        assert_eq!(payload["assignee_ids"], serde_json::json!([99, 102]));
+        assert_eq!(payload["milestone_id"], 0);
     }
 }

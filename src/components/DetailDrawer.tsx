@@ -5,16 +5,24 @@ import {
   AlertTriangle,
   AtSign,
   Check,
+  ChevronDown,
   Clock,
   ExternalLink,
   GitBranch,
   GitMerge,
   Loader2,
+  Search,
   X,
 } from "lucide-react";
 import { api } from "../services/bridge";
 import { useCollieStore } from "../stores/useCollieStore";
-import type { IssueItem, MergeRequestItem, NoteItem } from "../types/collie";
+import type {
+  IssueItem,
+  MergeRequestItem,
+  MilestoneInfo,
+  NoteItem,
+  UserRef,
+} from "../types/collie";
 import {
   findPrimaryListForIssue,
   formatDurationSeconds,
@@ -142,6 +150,7 @@ export function DetailDrawer() {
   const logSpentTime = useCollieStore((s) => s.logSpentTime);
   const mergeMergeRequest = useCollieStore((s) => s.mergeMergeRequest);
   const moveIssue = useCollieStore((s) => s.moveIssue);
+  const updateIssueMeta = useCollieStore((s) => s.updateIssueMeta);
   const markTodoDone = useCollieStore((s) => s.markTodoDone);
   const incrementNoteCount = useCollieStore((s) => s.incrementNoteCount);
   const showToast = useCollieStore((s) => s.showToast);
@@ -170,6 +179,11 @@ export function DetailDrawer() {
   const [targetError, setTargetError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const [dismissingMention, setDismissingMention] = useState(false);
+  const [assigneePickerOpen, setAssigneePickerOpen] = useState(false);
+  const [assigneeQuery, setAssigneeQuery] = useState("");
+  const [updatingMeta, setUpdatingMeta] = useState(false);
+  const assigneePickerRef = useRef<HTMLDivElement>(null);
+  const assigneeSearchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const mq = window.matchMedia("(min-width: 1360px)");
@@ -239,6 +253,28 @@ export function DetailDrawer() {
     }
   };
 
+  useEffect(() => {
+    const onOutside = (e: MouseEvent) => {
+      if (
+        assigneePickerRef.current &&
+        !assigneePickerRef.current.contains(e.target as Node)
+      ) {
+        setAssigneePickerOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onOutside);
+    return () => document.removeEventListener("mousedown", onOutside);
+  }, []);
+
+  useEffect(() => {
+    if (!assigneePickerOpen) {
+      setAssigneeQuery("");
+      return;
+    }
+    const t = setTimeout(() => assigneeSearchRef.current?.focus(), 20);
+    return () => clearTimeout(t);
+  }, [assigneePickerOpen]);
+
   const project = useMemo(
     () =>
       selectedItem
@@ -284,6 +320,40 @@ export function DetailDrawer() {
     const bid = activeBoardIds[selectedItem.projectId] ?? snapshot.activeBoardId;
     return snapshot.boards.find((b) => b.id === bid) ?? snapshot.boards[0] ?? null;
   }, [snapshot, selectedItem, activeBoardIds]);
+
+  const availableMembers: UserRef[] = useMemo(() => {
+    const map = new Map<number, UserRef>();
+    for (const m of snapshot?.members ?? []) {
+      map.set(m.id, m);
+    }
+    for (const a of issue?.assignees ?? []) {
+      if (!map.has(a.id)) map.set(a.id, a);
+    }
+    return Array.from(map.values()).sort((a, b) =>
+      a.name.localeCompare(b.name)
+    );
+  }, [snapshot?.members, issue?.assignees]);
+
+  const filteredAssigneeMembers = useMemo(() => {
+    const q = assigneeQuery.trim().toLowerCase();
+    if (!q) return availableMembers;
+    return availableMembers.filter(
+      (m) =>
+        m.name.toLowerCase().includes(q) ||
+        m.username.toLowerCase().includes(q)
+    );
+  }, [availableMembers, assigneeQuery]);
+
+  const availableMilestones: MilestoneInfo[] = useMemo(() => {
+    const list = [...(snapshot?.milestones ?? [])];
+    if (
+      issue?.milestone &&
+      !list.some((m) => m.id === issue.milestone!.id)
+    ) {
+      list.unshift(issue.milestone);
+    }
+    return list;
+  }, [snapshot?.milestones, issue?.milestone]);
 
   const currentBoardList = useMemo(() => {
     if (!issue || !activeBoard) return null;
@@ -355,6 +425,7 @@ export function DetailDrawer() {
     setConfirmMergeOpen(false);
     setRemoveSourceBranch(false);
     setSquashMerge(false);
+    setAssigneePickerOpen(false);
 
     const loader =
       selectedItem.kind === "issue"
@@ -475,6 +546,62 @@ export function DetailDrawer() {
       );
     } finally {
       setSubmittingReply(false);
+    }
+  };
+
+  const handleToggleAssignee = async (memberId: number) => {
+    if (!issue || updatingMeta || offline) return;
+    const currentIds = issue.assignees.map((a) => a.id);
+    const nextIds = currentIds.includes(memberId)
+      ? currentIds.filter((id) => id !== memberId)
+      : [...currentIds, memberId];
+    setUpdatingMeta(true);
+    try {
+      const updated = await updateIssueMeta({
+        projectId: issue.projectId,
+        issueIid: issue.iid,
+        assigneeIds: nextIds,
+      });
+      if (updated && !snapshotIssue) {
+        setFetchedIssue(updated);
+      }
+    } finally {
+      setUpdatingMeta(false);
+    }
+  };
+
+  const handleClearAssignees = async () => {
+    if (!issue || updatingMeta || offline) return;
+    setUpdatingMeta(true);
+    try {
+      const updated = await updateIssueMeta({
+        projectId: issue.projectId,
+        issueIid: issue.iid,
+        assigneeIds: [],
+      });
+      if (updated && !snapshotIssue) {
+        setFetchedIssue(updated);
+      }
+      setAssigneePickerOpen(false);
+    } finally {
+      setUpdatingMeta(false);
+    }
+  };
+
+  const handleChangeMilestone = async (milestoneId: number) => {
+    if (!issue || updatingMeta || offline) return;
+    setUpdatingMeta(true);
+    try {
+      const updated = await updateIssueMeta({
+        projectId: issue.projectId,
+        issueIid: issue.iid,
+        milestoneId,
+      });
+      if (updated && !snapshotIssue) {
+        setFetchedIssue(updated);
+      }
+    } finally {
+      setUpdatingMeta(false);
     }
   };
 
@@ -678,12 +805,152 @@ export function DetailDrawer() {
               )}
 
               <div
-                className="grid grid-cols-2 gap-3 text-[13px]"
+                className="space-y-2.5 text-[13px]"
                 style={{ color: "var(--collie-text-secondary)" }}
               >
-                <div className="flex items-center gap-2 min-w-0">
-                  <span style={{ color: "var(--collie-text-muted)" }}>指派</span>
-                  {target.assignees.length > 0 ? (
+                {/* Assignees (editable searchable picker for Issue when project members exist) */}
+                <div className="flex items-center justify-between gap-3">
+                  <span
+                    className="shrink-0"
+                    style={{ color: "var(--collie-text-muted)" }}
+                  >
+                    指派
+                  </span>
+
+                  {issue && availableMembers.length > 0 && !offline ? (
+                    <div className="relative" ref={assigneePickerRef}>
+                      <button
+                        type="button"
+                        disabled={updatingMeta}
+                        onClick={() => setAssigneePickerOpen((v) => !v)}
+                        className="glass-input h-8 px-2.5 rounded-lg text-[13px] inline-flex items-center gap-1.5 max-w-[260px] hover:border-[var(--collie-accent)]/50 transition-colors"
+                      >
+                        {issue.assignees.length > 0 ? (
+                          <span className="inline-flex items-center gap-1.5 min-w-0">
+                            <UserAvatar user={issue.assignees[0]} size="xs" />
+                            <span
+                              className="truncate"
+                              style={{ color: "var(--collie-text-primary)" }}
+                            >
+                              {issue.assignees.map((a) => a.name).join("、")}
+                            </span>
+                          </span>
+                        ) : (
+                          <span style={{ color: "var(--collie-text-muted)" }}>
+                            未指派
+                          </span>
+                        )}
+                        <ChevronDown
+                          className="w-3.5 h-3.5 shrink-0 opacity-60"
+                          strokeWidth={1.6}
+                        />
+                      </button>
+
+                      {assigneePickerOpen && (
+                        <div className="glass-popover absolute right-0 top-9 w-64 rounded-xl overflow-hidden z-40 flex flex-col">
+                          <div
+                            className="px-2.5 h-9 flex items-center gap-2 border-b shrink-0"
+                            style={{ borderColor: "var(--collie-border)" }}
+                          >
+                            <Search
+                              className="w-3.5 h-3.5 shrink-0"
+                              strokeWidth={1.6}
+                              style={{ color: "var(--collie-text-muted)" }}
+                            />
+                            <input
+                              ref={assigneeSearchRef}
+                              type="text"
+                              value={assigneeQuery}
+                              onChange={(e) => setAssigneeQuery(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Escape") {
+                                  e.stopPropagation();
+                                  setAssigneePickerOpen(false);
+                                }
+                              }}
+                              placeholder="搜索成员姓名或用户名"
+                              className="flex-1 bg-transparent text-[12.5px] focus:outline-none"
+                              style={{ color: "var(--collie-text-primary)" }}
+                            />
+                            {assigneeQuery && (
+                              <button
+                                type="button"
+                                onClick={() => setAssigneeQuery("")}
+                                className="collie-ghost w-5 h-5 rounded flex items-center justify-center"
+                                aria-label="清空"
+                              >
+                                <X className="w-3 h-3" strokeWidth={1.6} />
+                              </button>
+                            )}
+                          </div>
+
+                          <div className="max-h-56 overflow-y-auto collie-scroll p-1.5 space-y-0.5">
+                            {issue.assignees.length > 0 && !assigneeQuery.trim() && (
+                              <button
+                                type="button"
+                                disabled={updatingMeta}
+                                onClick={() => void handleClearAssignees()}
+                                className="w-full px-2.5 py-1.5 rounded-lg text-left text-[12.5px] transition-colors hover:bg-[var(--collie-glass-subtle)]"
+                                style={{ color: "var(--collie-text-muted)" }}
+                              >
+                                取消全部指派
+                              </button>
+                            )}
+
+                            {filteredAssigneeMembers.length === 0 ? (
+                              <div
+                                className="py-5 text-center text-[12.5px]"
+                                style={{ color: "var(--collie-text-muted)" }}
+                              >
+                                未找到匹配成员
+                              </div>
+                            ) : (
+                              filteredAssigneeMembers.map((member) => {
+                                const assigned = issue.assignees.some(
+                                  (a) => a.id === member.id
+                                );
+                                return (
+                                  <button
+                                    key={member.id}
+                                    type="button"
+                                    disabled={updatingMeta}
+                                    onClick={() =>
+                                      void handleToggleAssignee(member.id)
+                                    }
+                                    className="w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-[13px] transition-colors hover:bg-[var(--collie-glass-subtle)]"
+                                    style={{
+                                      background: assigned
+                                        ? "var(--collie-accent-soft)"
+                                        : "transparent",
+                                      color: assigned
+                                        ? "var(--collie-accent-text)"
+                                        : "var(--collie-text-primary)",
+                                    }}
+                                  >
+                                    <span className="inline-flex items-center gap-2 min-w-0">
+                                      <UserAvatar user={member} size="xs" />
+                                      <span className="truncate font-medium">
+                                        {member.name}
+                                      </span>
+                                      <span className="collie-mono-meta truncate">
+                                        @{member.username}
+                                      </span>
+                                    </span>
+                                    {assigned && (
+                                      <Check
+                                        className="w-3.5 h-3.5 shrink-0"
+                                        strokeWidth={1.6}
+                                      />
+                                    )}
+                                  </button>
+                                );
+                              })
+                            )}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ) : target.assignees.length > 0 ? (
                     <span className="inline-flex items-center gap-1.5 truncate">
                       <UserAvatar user={target.assignees[0]} size="xs" />
                       <span className="truncate">
@@ -691,21 +958,48 @@ export function DetailDrawer() {
                       </span>
                     </span>
                   ) : (
-                    <span style={{ color: "var(--collie-text-muted)" }}>未指派</span>
+                    <span style={{ color: "var(--collie-text-muted)" }}>
+                      未指派
+                    </span>
                   )}
                 </div>
 
+                {/* Milestone (editable selector for Issue when project snapshot exists) */}
                 {issue && (
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span style={{ color: "var(--collie-text-muted)" }}>迭代</span>
-                    <span className="truncate">
-                      {issue.milestone?.title ?? "无"}
+                  <div className="flex items-center justify-between gap-3">
+                    <span
+                      className="shrink-0"
+                      style={{ color: "var(--collie-text-muted)" }}
+                    >
+                      迭代
                     </span>
+                    {snapshot && !offline ? (
+                      <select
+                        value={issue.milestone?.id ?? 0}
+                        disabled={updatingMeta}
+                        onChange={(e) =>
+                          void handleChangeMilestone(Number(e.target.value))
+                        }
+                        className="glass-input h-8 px-2.5 rounded-lg text-[13px] max-w-[260px]"
+                      >
+                        <option value={0}>无迭代</option>
+                        {availableMilestones.map((ms) => (
+                          <option key={ms.id} value={ms.id}>
+                            {ms.title}
+                            {ms.dueDate ? ` · ${ms.dueDate}` : ""}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <span className="truncate">
+                        {issue.milestone?.title ?? "无"}
+                      </span>
+                    )}
                   </div>
                 )}
 
                 {mr && (
-                  <div className="col-span-2 flex items-center gap-2 collie-mono-meta">
+                  <div className="flex items-center gap-2 collie-mono-meta">
                     <GitBranch className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
                     <span className="truncate">
                       {mr.sourceBranch} → {mr.targetBranch}

@@ -2,7 +2,8 @@ use crate::ai_runner;
 use crate::models::{
     AccountStatus, BoardInfo, BoardList, IssueItem, LabelInfo, MergeRequestItem, MilestoneInfo,
     NoteItem, OverviewSnapshot, ProjectConfig, ProjectRole, ProjectSnapshot, ProviderKind,
-    SourceAccount, TimeStats, TimeSuggestion, TodoItem, UserRef, WeeklyMaterialItem,
+    SourceAccount, TimeStats, TimeSuggestion, TodoItem, UpdateIssueMetaRequest, UserRef,
+    WeeklyMaterialItem,
 };
 use crate::providers::{apply_mutation_to_issue, compute_column_move_mutation};
 use crate::time_tracker;
@@ -1139,6 +1140,42 @@ impl DemoStore {
         Ok(issue.clone())
     }
 
+    pub fn update_issue_meta(&mut self, req: &UpdateIssueMetaRequest) -> Result<IssueItem> {
+        let snap = self
+            .snapshots
+            .get_mut(&req.project_id)
+            .ok_or_else(|| anyhow!("Demo 项目不存在: {}", req.project_id))?;
+        let members = snap.members.clone();
+        let milestones = snap.milestones.clone();
+        let issue = snap
+            .issues
+            .iter_mut()
+            .find(|i| i.iid == req.issue_iid)
+            .ok_or_else(|| anyhow!("Demo Issue #{} 不存在", req.issue_iid))?;
+
+        if let Some(aids) = &req.assignee_ids {
+            issue.assignees = aids
+                .iter()
+                .filter_map(|aid| {
+                    members
+                        .iter()
+                        .find(|u| u.id == *aid)
+                        .or_else(|| issue.assignees.iter().find(|u| u.id == *aid))
+                        .cloned()
+                })
+                .collect();
+        }
+        if let Some(mid) = req.milestone_id {
+            if mid == 0 {
+                issue.milestone = None;
+            } else {
+                issue.milestone = milestones.iter().find(|m| m.id == mid).cloned();
+            }
+        }
+        issue.updated_at = Utc::now().to_rfc3339();
+        Ok(issue.clone())
+    }
+
     pub fn get_issue_notes(&self, project_id: &str, issue_iid: u64) -> Vec<NoteItem> {
         self.issue_notes
             .get(&(project_id.to_string(), issue_iid))
@@ -1368,6 +1405,27 @@ mod tests {
         assert!(moved.labels.iter().any(|l| l.name == "验收中"));
         assert!(!moved.labels.iter().any(|l| l.name == "进行中"));
         assert!(moved.labels.iter().any(|l| l.name == "bug"));
+
+        // Update assignees & milestone directly
+        let reassigned = demo
+            .update_issue_meta(&UpdateIssueMetaRequest {
+                project_id: DEMO_PROJECT_BIDMIND.to_string(),
+                issue_iid: 142,
+                assignee_ids: Some(vec![102, 103]),
+                milestone_id: Some(250),
+            })
+            .unwrap();
+        assert_eq!(reassigned.assignees.len(), 2);
+        assert_eq!(reassigned.milestone.as_ref().map(|m| m.id), Some(250));
+        let cleared_ms = demo
+            .update_issue_meta(&UpdateIssueMetaRequest {
+                project_id: DEMO_PROJECT_BIDMIND.to_string(),
+                issue_iid: 142,
+                assignee_ids: None,
+                milestone_id: Some(0),
+            })
+            .unwrap();
+        assert!(cleared_ms.milestone.is_none());
 
         // Add spent time
         let timed = demo.add_spent_time(DEMO_PROJECT_BIDMIND, 142, "1h 30m").unwrap();

@@ -14,7 +14,7 @@ use models::{
     AccountStatus, AppSettings, IssueItem, MergeMergeRequestRequest, MergeRequestItem,
     MoveIssueColumnRequest, NoteItem, OverviewSnapshot, ProjectConfig, ProjectRole,
     ProjectSnapshot, ProviderKind, RemoteProjectOption, SourceAccount, TimeSuggestion,
-    WeeklyMaterialItem, WeeklyReportRequest, WeeklyReportResult,
+    UpdateIssueMetaRequest, WeeklyMaterialItem, WeeklyReportRequest, WeeklyReportResult,
 };
 use providers::gitlab;
 use reqwest::Client;
@@ -707,6 +707,69 @@ async fn move_issue_column(
 }
 
 #[tauri::command]
+async fn update_issue_meta(
+    state: State<'_, AppState>,
+    req: UpdateIssueMetaRequest,
+) -> Result<IssueItem, String> {
+    if state.is_demo_context(Some(&req.project_id))? {
+        let mut demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
+        return demo.update_issue_meta(&req).map_err(err_str);
+    }
+
+    let (project, account, token) = state.resolve_project_and_account(&req.project_id)?;
+    let (snapshot_labels, todo_id) = {
+        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+        let labels = db
+            .get_project_snapshot(&req.project_id)
+            .ok()
+            .flatten()
+            .map(|s| s.labels)
+            .unwrap_or_default();
+        let tid = db
+            .get_overview()
+            .ok()
+            .flatten()
+            .and_then(|ov| {
+                ov.todos
+                    .into_iter()
+                    .find(|t| {
+                        t.account_id == account.id
+                            && t.remote_project_id == project.remote_project_id
+                            && t.target_type == "Issue"
+                            && t.target_iid == req.issue_iid
+                    })
+                    .map(|t| t.id)
+            });
+        (labels, tid)
+    };
+
+    let client = state.http_client_for_account(&account)?;
+    let updated = gitlab::update_issue_meta(
+        &client,
+        &account,
+        &token,
+        &project,
+        &req,
+        &snapshot_labels,
+        todo_id,
+    )
+    .await
+    .map_err(err_str)?;
+
+    {
+        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+        if let Ok(Some(mut snap)) = db.get_project_snapshot(&req.project_id) {
+            if let Some(slot) = snap.issues.iter_mut().find(|i| i.iid == updated.iid) {
+                *slot = updated.clone();
+                let _ = db.save_project_snapshot(&snap);
+            }
+        }
+    }
+
+    Ok(updated)
+}
+
+#[tauri::command]
 async fn get_issue_detail(
     state: State<'_, AppState>,
     project_id: String,
@@ -1284,6 +1347,7 @@ pub fn run() {
             get_cached_project_snapshot,
             sync_project,
             move_issue_column,
+            update_issue_meta,
             get_issue_detail,
             get_mr_detail,
             get_issue_notes,

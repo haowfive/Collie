@@ -225,6 +225,13 @@ export interface MergeMergeRequestInput {
   shouldRemoveSourceBranch?: boolean;
 }
 
+export interface UpdateIssueMetaInput {
+  projectId: string;
+  issueIid: number;
+  assigneeIds?: number[] | null;
+  milestoneId?: number | null;
+}
+
 export interface TimeSuggestion {
   projectId: string;
   issueIid: number;

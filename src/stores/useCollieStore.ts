@@ -9,6 +9,7 @@ import type {
   ProjectSnapshot,
   TimeSuggestion,
   TodoItem,
+  UpdateIssueMetaInput,
 } from "../types/collie";
 import {
   applyOptimisticMove,
@@ -106,6 +107,7 @@ export interface CollieState {
     fromListId: string,
     toListId: string
   ) => Promise<void>;
+  updateIssueMeta: (input: UpdateIssueMetaInput) => Promise<IssueItem | null>;
   logSpentTime: (
     projectId: string,
     issueIid: number,
@@ -490,6 +492,24 @@ export const useCollieStore = create<CollieState>((set, get) => ({
         };
       });
       get().showToast(`写回列状态失败：${formatError(err)}`, "error");
+    }
+  },
+
+  updateIssueMeta: async (input) => {
+    try {
+      const updated = await api.updateIssueMeta(input);
+      get().updateIssueInSnapshot(input.projectId, updated);
+      const label =
+        input.assigneeIds != null && input.milestoneId != null
+          ? "已更新指派人与迭代"
+          : input.assigneeIds != null
+            ? "已更新指派人"
+            : "已更新 Milestone";
+      get().showToast(label, "success");
+      return updated;
+    } catch (err) {
+      get().showToast(`更新失败：${formatError(err)}`, "error");
+      return null;
     }
   },
 
