@@ -301,9 +301,25 @@
   animation: collie-mode-enter 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+@keyframes collie-lightbox-enter {
+  0% {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.collie-lightbox-enter {
+  animation: collie-lightbox-enter 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .collie-animate-wag,
-  .collie-mode-enter {
+  .collie-mode-enter,
+  .collie-lightbox-enter {
     animation: none;
   }
 }
@@ -412,6 +428,12 @@
   border-radius: 10px;
   border: 1px solid var(--collie-border);
   margin: 10px 0;
+  cursor: zoom-in;
+  transition: opacity 140ms ease;
+}
+
+.collie-markdown img:hover {
+  opacity: 0.92;
 }
 
 .collie-markdown hr {

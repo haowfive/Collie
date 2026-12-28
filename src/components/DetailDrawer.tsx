@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -24,16 +25,38 @@ import type {
   UserRef,
 } from "../types/collie";
 import {
+  buildSpentDuration,
   findPrimaryListForIssue,
   formatDurationSeconds,
   formatRelativeTime,
   getEffectiveMrReviewLabels,
   getVisibleBoardLists,
+  type TimeUnit,
 } from "../utils/boardHelpers";
 import { LabelChip, UserAvatar } from "./CollieMark";
 
 const imageCache = new Map<string, string>();
 const QUICK_DURATIONS = ["30m", "1h", "2h", "4h"];
+const TIME_UNIT_OPTIONS: Array<{
+  value: TimeUnit;
+  label: string;
+  hint: string;
+}> = [
+  { value: "m", label: "分钟", hint: "m" },
+  { value: "h", label: "小时", hint: "h" },
+  { value: "d", label: "天", hint: "d · 8h" },
+];
+type DetailMenu = "assignee" | "milestone" | "boardList" | "timeUnit";
+
+function getBoardListDotColor(
+  listType: "backlog" | "label" | "milestone" | "assignee" | "closed",
+  color?: string | null
+): string {
+  if (color) return color;
+  if (listType === "closed") return "#16a34a";
+  if (listType === "backlog") return "#94a3b8";
+  return "#4f46e5";
+}
 const DRAWER_WIDTH_STORAGE_KEY = "collie.detailDrawerWidth";
 const DEFAULT_DRAWER_WIDTH = 480;
 const MIN_DRAWER_WIDTH = 360;
@@ -72,10 +95,12 @@ function ProxiedImage({
   projectId,
   src,
   alt,
+  onPreview,
 }: {
   projectId: string;
   src?: string;
   alt?: string;
+  onPreview?: (preview: { src: string; alt: string }) => void;
 }) {
   const [resolvedSrc, setResolvedSrc] = useState<string | null>(() => {
     if (!src) return null;
@@ -136,7 +161,20 @@ function ProxiedImage({
     );
   }
 
-  return <img src={resolvedSrc} alt={alt || ""} loading="lazy" />;
+  return (
+    <img
+      src={resolvedSrc}
+      alt={alt || ""}
+      loading="lazy"
+      title="点击放大查看"
+      onClick={(e) => {
+        if (!onPreview) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onPreview({ src: resolvedSrc, alt: alt || "" });
+      }}
+    />
+  );
 }
 
 export function DetailDrawer() {
@@ -169,6 +207,7 @@ export function DetailDrawer() {
   const [submittingReply, setSubmittingReply] = useState(false);
   const [loggingDuration, setLoggingDuration] = useState<string | null>(null);
   const [customDuration, setCustomDuration] = useState("");
+  const [timeUnit, setTimeUnit] = useState<TimeUnit>("h");
   const [confirmMergeOpen, setConfirmMergeOpen] = useState(false);
   const [removeSourceBranch, setRemoveSourceBranch] = useState(false);
   const [squashMerge, setSquashMerge] = useState(false);
@@ -179,11 +218,18 @@ export function DetailDrawer() {
   const [targetError, setTargetError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
   const [dismissingMention, setDismissingMention] = useState(false);
-  const [assigneePickerOpen, setAssigneePickerOpen] = useState(false);
+  const [openMenu, setOpenMenu] = useState<DetailMenu | null>(null);
   const [assigneeQuery, setAssigneeQuery] = useState("");
   const [updatingMeta, setUpdatingMeta] = useState(false);
+  const [previewImage, setPreviewImage] = useState<{
+    src: string;
+    alt: string;
+  } | null>(null);
   const assigneePickerRef = useRef<HTMLDivElement>(null);
   const assigneeSearchRef = useRef<HTMLInputElement>(null);
+  const milestonePickerRef = useRef<HTMLDivElement>(null);
+  const boardListPickerRef = useRef<HTMLDivElement>(null);
+  const timeUnitPickerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const mq = window.matchMedia("(min-width: 1360px)");
@@ -255,25 +301,61 @@ export function DetailDrawer() {
 
   useEffect(() => {
     const onOutside = (e: MouseEvent) => {
+      const targetNode = e.target as Node;
       if (
+        openMenu === "assignee" &&
         assigneePickerRef.current &&
-        !assigneePickerRef.current.contains(e.target as Node)
+        !assigneePickerRef.current.contains(targetNode)
       ) {
-        setAssigneePickerOpen(false);
+        setOpenMenu(null);
+      } else if (
+        openMenu === "milestone" &&
+        milestonePickerRef.current &&
+        !milestonePickerRef.current.contains(targetNode)
+      ) {
+        setOpenMenu(null);
+      } else if (
+        openMenu === "boardList" &&
+        boardListPickerRef.current &&
+        !boardListPickerRef.current.contains(targetNode)
+      ) {
+        setOpenMenu(null);
+      } else if (
+        openMenu === "timeUnit" &&
+        timeUnitPickerRef.current &&
+        !timeUnitPickerRef.current.contains(targetNode)
+      ) {
+        setOpenMenu(null);
       }
     };
     document.addEventListener("mousedown", onOutside);
     return () => document.removeEventListener("mousedown", onOutside);
-  }, []);
+  }, [openMenu]);
 
   useEffect(() => {
-    if (!assigneePickerOpen) {
+    if (openMenu !== "assignee") {
       setAssigneeQuery("");
       return;
     }
     const t = setTimeout(() => assigneeSearchRef.current?.focus(), 20);
     return () => clearTimeout(t);
-  }, [assigneePickerOpen]);
+  }, [openMenu]);
+
+  useEffect(() => {
+    if (!previewImage && !openMenu) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (previewImage) {
+          setPreviewImage(null);
+        } else if (openMenu) {
+          setOpenMenu(null);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [previewImage, openMenu]);
 
   const project = useMemo(
     () =>
@@ -425,7 +507,8 @@ export function DetailDrawer() {
     setConfirmMergeOpen(false);
     setRemoveSourceBranch(false);
     setSquashMerge(false);
-    setAssigneePickerOpen(false);
+    setOpenMenu(null);
+    setPreviewImage(null);
 
     const loader =
       selectedItem.kind === "issue"
@@ -477,7 +560,12 @@ export function DetailDrawer() {
   const offline = Boolean(snapshot?.offline);
   const markdownComponents = {
     img: ({ src, alt }: { src?: string; alt?: string }) => (
-      <ProxiedImage projectId={selectedItem.projectId} src={src} alt={alt} />
+      <ProxiedImage
+        projectId={selectedItem.projectId}
+        src={src}
+        alt={alt}
+        onPreview={setPreviewImage}
+      />
     ),
     a: ({
       href,
@@ -564,7 +652,7 @@ export function DetailDrawer() {
         if (!snapshotIssue) {
           setFetchedIssue(updated);
         }
-        setAssigneePickerOpen(false);
+        setOpenMenu(null);
       }
     } finally {
       setUpdatingMeta(false);
@@ -583,7 +671,7 @@ export function DetailDrawer() {
       if (updated && !snapshotIssue) {
         setFetchedIssue(updated);
       }
-      setAssigneePickerOpen(false);
+      setOpenMenu(null);
     } finally {
       setUpdatingMeta(false);
     }
@@ -591,6 +679,7 @@ export function DetailDrawer() {
 
   const handleChangeMilestone = async (milestoneId: number) => {
     if (!issue || updatingMeta || offline) return;
+    setOpenMenu(null);
     setUpdatingMeta(true);
     try {
       const updated = await updateIssueMeta({
@@ -605,6 +694,10 @@ export function DetailDrawer() {
       setUpdatingMeta(false);
     }
   };
+
+  const parsedCustomDuration = buildSpentDuration(customDuration, timeUnit);
+  const selectedTimeUnitOption =
+    TIME_UNIT_OPTIONS.find((u) => u.value === timeUnit) ?? TIME_UNIT_OPTIONS[1];
 
   const handleQuickLogTime = async (dur: string, clearCustom = false) => {
     const clean = dur.trim();
@@ -712,16 +805,17 @@ export function DetailDrawer() {
           </h2>
         </div>
 
-        <div className="flex items-center gap-0.5 shrink-0">
+        <div className="flex items-center gap-1 shrink-0">
           {displayWebUrl && (
             <button
               type="button"
               onClick={() => void api.openExternalUrl(displayWebUrl)}
-              className="collie-ghost w-8 h-8 rounded-lg flex items-center justify-center"
+              className="collie-ghost h-8 px-2.5 rounded-lg text-[13px] inline-flex items-center gap-1"
               title="在浏览器打开原文"
               aria-label="在浏览器打开原文"
             >
-              <ExternalLink className="w-4 h-4" strokeWidth={1.6} />
+              <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.6} />
+              <span>原文</span>
             </button>
           )}
           <button
@@ -823,16 +917,19 @@ export function DetailDrawer() {
                       <button
                         type="button"
                         disabled={updatingMeta}
-                        onClick={() => setAssigneePickerOpen((v) => !v)}
-                        className="glass-input h-8 px-2.5 rounded-lg text-[13px] inline-flex items-center gap-1.5 max-w-[260px] hover:border-[var(--collie-accent)]/50 transition-colors"
+                        onClick={() =>
+                          setOpenMenu((v) =>
+                            v === "assignee" ? null : "assignee"
+                          )
+                        }
+                        className="collie-ghost h-8 px-2.5 rounded-lg text-[13.5px] font-medium inline-flex items-center gap-1.5 max-w-[260px]"
+                        style={{ color: "var(--collie-text-primary)" }}
+                        aria-label="选择指派人"
                       >
                         {issue.assignees.length > 0 ? (
                           <span className="inline-flex items-center gap-1.5 min-w-0">
                             <UserAvatar user={issue.assignees[0]} size="xs" />
-                            <span
-                              className="truncate"
-                              style={{ color: "var(--collie-text-primary)" }}
-                            >
+                            <span className="truncate">
                               {issue.assignees.map((a) => a.name).join("、")}
                             </span>
                           </span>
@@ -842,13 +939,17 @@ export function DetailDrawer() {
                           </span>
                         )}
                         <ChevronDown
-                          className="w-3.5 h-3.5 shrink-0 opacity-60"
+                          className="w-4 h-4 shrink-0"
                           strokeWidth={1.6}
+                          style={{ color: "var(--collie-text-muted)" }}
                         />
                       </button>
 
-                      {assigneePickerOpen && (
-                        <div className="glass-popover absolute right-0 top-9 w-64 rounded-xl overflow-hidden z-40 flex flex-col">
+                      {openMenu === "assignee" && (
+                        <div
+                          data-collie-menu-open="true"
+                          className="glass-popover absolute right-0 top-10 w-64 rounded-xl overflow-hidden z-40 flex flex-col"
+                        >
                           <div
                             className="px-2.5 h-9 flex items-center gap-2 border-b shrink-0"
                             style={{ borderColor: "var(--collie-border)" }}
@@ -866,7 +967,7 @@ export function DetailDrawer() {
                               onKeyDown={(e) => {
                                 if (e.key === "Escape") {
                                   e.stopPropagation();
-                                  setAssigneePickerOpen(false);
+                                  setOpenMenu(null);
                                 }
                               }}
                               placeholder="搜索成员姓名或用户名"
@@ -887,15 +988,21 @@ export function DetailDrawer() {
 
                           <div className="max-h-56 overflow-y-auto collie-scroll p-1.5 space-y-0.5">
                             {issue.assignees.length > 0 && !assigneeQuery.trim() && (
-                              <button
-                                type="button"
-                                disabled={updatingMeta}
-                                onClick={() => void handleClearAssignees()}
-                                className="w-full px-2.5 py-1.5 rounded-lg text-left text-[12.5px] transition-colors hover:bg-[var(--collie-glass-subtle)]"
-                                style={{ color: "var(--collie-text-muted)" }}
-                              >
-                                取消全部指派
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={updatingMeta}
+                                  onClick={() => void handleClearAssignees()}
+                                  className="w-full px-3 py-2 rounded-lg text-left text-[13px] transition-colors hover:bg-[var(--collie-glass-subtle)]"
+                                  style={{ color: "var(--collie-text-muted)" }}
+                                >
+                                  取消指派
+                                </button>
+                                <div
+                                  className="my-1 border-t"
+                                  style={{ borderColor: "var(--collie-border)" }}
+                                />
+                              </>
                             )}
 
                             {filteredAssigneeMembers.length === 0 ? (
@@ -918,7 +1025,7 @@ export function DetailDrawer() {
                                     onClick={() =>
                                       void handleToggleAssignee(member.id)
                                     }
-                                    className="w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-[13px] transition-colors hover:bg-[var(--collie-glass-subtle)]"
+                                    className="w-full px-3 py-2 rounded-lg flex items-center justify-between gap-2 text-[13.5px] transition-colors hover:bg-[var(--collie-glass-subtle)]"
                                     style={{
                                       background: assigned
                                         ? "var(--collie-accent-soft)"
@@ -939,8 +1046,9 @@ export function DetailDrawer() {
                                     </span>
                                     {assigned && (
                                       <Check
-                                        className="w-3.5 h-3.5 shrink-0"
+                                        className="w-4 h-4 shrink-0"
                                         strokeWidth={1.6}
+                                        style={{ color: "var(--collie-accent)" }}
                                       />
                                     )}
                                   </button>
@@ -965,7 +1073,7 @@ export function DetailDrawer() {
                   )}
                 </div>
 
-                {/* Milestone (editable selector for Issue when project snapshot exists) */}
+                {/* Milestone (editable popover dropdown matching MilestoneBar & TopBar) */}
                 {issue && (
                   <div className="flex items-center justify-between gap-3">
                     <span
@@ -975,22 +1083,131 @@ export function DetailDrawer() {
                       迭代
                     </span>
                     {snapshot && !offline ? (
-                      <select
-                        value={issue.milestone?.id ?? 0}
-                        disabled={updatingMeta}
-                        onChange={(e) =>
-                          void handleChangeMilestone(Number(e.target.value))
-                        }
-                        className="glass-input h-8 px-2.5 rounded-lg text-[13px] max-w-[260px]"
-                      >
-                        <option value={0}>无迭代</option>
-                        {availableMilestones.map((ms) => (
-                          <option key={ms.id} value={ms.id}>
-                            {ms.title}
-                            {ms.dueDate ? ` · ${ms.dueDate}` : ""}
-                          </option>
-                        ))}
-                      </select>
+                      <div className="relative" ref={milestonePickerRef}>
+                        <button
+                          type="button"
+                          disabled={updatingMeta}
+                          onClick={() =>
+                            setOpenMenu((v) =>
+                              v === "milestone" ? null : "milestone"
+                            )
+                          }
+                          className="collie-ghost h-8 px-2.5 rounded-lg text-[13.5px] font-medium inline-flex items-center gap-1.5 max-w-[260px]"
+                          style={{
+                            color: issue.milestone
+                              ? "var(--collie-text-primary)"
+                              : "var(--collie-text-muted)",
+                          }}
+                          aria-label="选择迭代"
+                        >
+                          <span className="truncate">
+                            {issue.milestone ? issue.milestone.title : "无迭代"}
+                          </span>
+                          {issue.milestone?.dueDate && (
+                            <span className="collie-mono-meta shrink-0">
+                              {issue.milestone.dueDate.slice(5)}
+                            </span>
+                          )}
+                          <ChevronDown
+                            className="w-4 h-4 shrink-0"
+                            strokeWidth={1.6}
+                            style={{ color: "var(--collie-text-muted)" }}
+                          />
+                        </button>
+
+                        {openMenu === "milestone" && (
+                          <div
+                            data-collie-menu-open="true"
+                            className="glass-popover absolute right-0 top-10 w-68 rounded-xl p-1.5 z-40"
+                          >
+                            <button
+                              type="button"
+                              disabled={updatingMeta}
+                              onClick={() => void handleChangeMilestone(0)}
+                              className="w-full px-3 py-2 rounded-lg flex items-center justify-between text-left text-[13.5px] transition-colors hover:bg-[var(--collie-glass-subtle)]"
+                              style={{
+                                background: !issue.milestone
+                                  ? "var(--collie-accent-soft)"
+                                  : "transparent",
+                                color: !issue.milestone
+                                  ? "var(--collie-accent-text)"
+                                  : "var(--collie-text-primary)",
+                              }}
+                            >
+                              <span className="font-medium">无迭代</span>
+                              {!issue.milestone && (
+                                <Check
+                                  className="w-4 h-4 shrink-0"
+                                  strokeWidth={1.6}
+                                  style={{ color: "var(--collie-accent)" }}
+                                />
+                              )}
+                            </button>
+
+                            {availableMilestones.length > 0 && (
+                              <div
+                                className="my-1.5 border-t"
+                                style={{ borderColor: "var(--collie-border)" }}
+                              />
+                            )}
+
+                            <div className="max-h-60 overflow-y-auto collie-scroll space-y-0.5">
+                              {availableMilestones.map((ms) => {
+                                const isSelected = issue.milestone?.id === ms.id;
+                                return (
+                                  <button
+                                    key={ms.id}
+                                    type="button"
+                                    disabled={updatingMeta}
+                                    onClick={() =>
+                                      void handleChangeMilestone(ms.id)
+                                    }
+                                    className="w-full px-3 py-2 rounded-lg flex items-center justify-between gap-2 text-left transition-colors hover:bg-[var(--collie-glass-subtle)]"
+                                    style={{
+                                      background: isSelected
+                                        ? "var(--collie-accent-soft)"
+                                        : "transparent",
+                                    }}
+                                  >
+                                    <div className="min-w-0">
+                                      <div
+                                        className="truncate text-[13.5px] font-medium"
+                                        style={{
+                                          color: isSelected
+                                            ? "var(--collie-accent-text)"
+                                            : "var(--collie-text-primary)",
+                                        }}
+                                      >
+                                        {ms.title}
+                                      </div>
+                                      {ms.dueDate && (
+                                        <div className="collie-mono-meta mt-0.5">
+                                          截止 {ms.dueDate}
+                                        </div>
+                                      )}
+                                    </div>
+                                    {isSelected && (
+                                      <Check
+                                        className="w-4 h-4 shrink-0"
+                                        strokeWidth={1.6}
+                                        style={{ color: "var(--collie-accent)" }}
+                                      />
+                                    )}
+                                  </button>
+                                );
+                              })}
+                              {availableMilestones.length === 0 && (
+                                <div
+                                  className="px-3 py-4 text-[13px] text-center"
+                                  style={{ color: "var(--collie-text-muted)" }}
+                                >
+                                  暂无活跃迭代
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        )}
+                      </div>
                     ) : (
                       <span className="truncate">
                         {issue.milestone?.title ?? "无"}
@@ -1021,27 +1238,104 @@ export function DetailDrawer() {
               {issue && activeBoard && !offline && (
                 <div className="flex items-center justify-between gap-2 text-[13px]">
                   <span style={{ color: "var(--collie-text-muted)" }}>看板列</span>
-                  <select
-                    value={currentBoardList?.id ?? ""}
-                    onChange={(e) => {
-                      if (currentBoardList && e.target.value) {
-                        void moveIssue(
-                          issue.projectId,
-                          issue.iid,
-                          activeBoard.id,
-                          currentBoardList.id,
-                          e.target.value
-                        );
+                  <div className="relative" ref={boardListPickerRef}>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setOpenMenu((v) =>
+                          v === "boardList" ? null : "boardList"
+                        )
                       }
-                    }}
-                    className="glass-input h-8 px-2.5 rounded-lg text-[13px]"
-                  >
-                    {getVisibleBoardLists(activeBoard).map((list) => (
-                      <option key={list.id} value={list.id}>
-                        {list.title}
-                      </option>
-                    ))}
-                  </select>
+                      className="collie-ghost h-8 px-2.5 rounded-lg text-[13.5px] font-medium inline-flex items-center gap-1.5 max-w-[260px]"
+                      style={{ color: "var(--collie-text-primary)" }}
+                      aria-label="选择看板列"
+                    >
+                      {currentBoardList && (
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{
+                            background: getBoardListDotColor(
+                              currentBoardList.listType,
+                              currentBoardList.color
+                            ),
+                          }}
+                        />
+                      )}
+                      <span className="truncate">
+                        {currentBoardList?.title ?? "选择看板列"}
+                      </span>
+                      <ChevronDown
+                        className="w-4 h-4 shrink-0"
+                        strokeWidth={1.6}
+                        style={{ color: "var(--collie-text-muted)" }}
+                      />
+                    </button>
+
+                    {openMenu === "boardList" && (
+                      <div
+                        data-collie-menu-open="true"
+                        className="glass-popover absolute right-0 top-10 w-56 rounded-xl p-1.5 z-40"
+                      >
+                        <div className="max-h-64 overflow-y-auto collie-scroll space-y-0.5">
+                          {getVisibleBoardLists(activeBoard).map((list) => {
+                            const isSelected = currentBoardList?.id === list.id;
+                            return (
+                              <button
+                                key={list.id}
+                                type="button"
+                                onClick={() => {
+                                  setOpenMenu(null);
+                                  if (
+                                    currentBoardList &&
+                                    list.id !== currentBoardList.id
+                                  ) {
+                                    void moveIssue(
+                                      issue.projectId,
+                                      issue.iid,
+                                      activeBoard.id,
+                                      currentBoardList.id,
+                                      list.id
+                                    );
+                                  }
+                                }}
+                                className="w-full px-3 py-2 rounded-lg flex items-center justify-between gap-2 text-left text-[13.5px] transition-colors hover:bg-[var(--collie-glass-subtle)]"
+                                style={{
+                                  background: isSelected
+                                    ? "var(--collie-accent-soft)"
+                                    : "transparent",
+                                  color: isSelected
+                                    ? "var(--collie-accent-text)"
+                                    : "var(--collie-text-primary)",
+                                }}
+                              >
+                                <span className="inline-flex items-center gap-2 min-w-0">
+                                  <span
+                                    className="w-2 h-2 rounded-full shrink-0"
+                                    style={{
+                                      background: getBoardListDotColor(
+                                        list.listType,
+                                        list.color
+                                      ),
+                                    }}
+                                  />
+                                  <span className="truncate font-medium">
+                                    {list.title}
+                                  </span>
+                                </span>
+                                {isSelected && (
+                                  <Check
+                                    className="w-4 h-4 shrink-0"
+                                    strokeWidth={1.6}
+                                    style={{ color: "var(--collie-accent)" }}
+                                  />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -1089,32 +1383,102 @@ export function DetailDrawer() {
                   <div className="flex items-center gap-2">
                     <input
                       type="text"
+                      inputMode="decimal"
                       value={customDuration}
                       disabled={offline || loggingDuration !== null}
                       onChange={(e) => setCustomDuration(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter") {
+                        if (e.key === "Enter" && parsedCustomDuration) {
                           e.preventDefault();
-                          void handleQuickLogTime(customDuration, true);
+                          void handleQuickLogTime(parsedCustomDuration, true);
                         }
                       }}
-                      placeholder="自定义工时（如 3h、1h 30m、1d）"
-                      className="glass-input flex-1 h-8 px-2.5 rounded-lg text-[12.5px] font-mono"
+                      placeholder="输入时长（如 1.5、30）"
+                      className="glass-input flex-1 h-8 px-2.5 rounded-lg text-[13px] font-mono tabular-nums"
                     />
+                    <div className="relative shrink-0" ref={timeUnitPickerRef}>
+                      <button
+                        type="button"
+                        disabled={offline || loggingDuration !== null}
+                        onClick={() =>
+                          setOpenMenu((v) =>
+                            v === "timeUnit" ? null : "timeUnit"
+                          )
+                        }
+                        className="collie-ghost h-8 px-2.5 rounded-lg text-[13.5px] font-medium inline-flex items-center gap-1.5"
+                        style={{ color: "var(--collie-text-primary)" }}
+                        aria-label="选择工时单位"
+                      >
+                        <span>{selectedTimeUnitOption.label}</span>
+                        <ChevronDown
+                          className="w-4 h-4 shrink-0"
+                          strokeWidth={1.6}
+                          style={{ color: "var(--collie-text-muted)" }}
+                        />
+                      </button>
+
+                      {openMenu === "timeUnit" && (
+                        <div
+                          data-collie-menu-open="true"
+                          className="glass-popover absolute right-0 top-10 w-36 rounded-xl p-1.5 z-40 space-y-0.5"
+                        >
+                          {TIME_UNIT_OPTIONS.map((opt) => {
+                            const isSelected = timeUnit === opt.value;
+                            return (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                onClick={() => {
+                                  setTimeUnit(opt.value);
+                                  setOpenMenu(null);
+                                }}
+                                className="w-full px-3 py-2 rounded-lg flex items-center justify-between gap-2 text-left text-[13.5px] transition-colors hover:bg-[var(--collie-glass-subtle)]"
+                                style={{
+                                  background: isSelected
+                                    ? "var(--collie-accent-soft)"
+                                    : "transparent",
+                                  color: isSelected
+                                    ? "var(--collie-accent-text)"
+                                    : "var(--collie-text-primary)",
+                                }}
+                              >
+                                <span className="inline-flex items-baseline gap-1.5">
+                                  <span className="font-medium">
+                                    {opt.label}
+                                  </span>
+                                  <span className="collie-mono-meta">
+                                    {opt.hint}
+                                  </span>
+                                </span>
+                                {isSelected && (
+                                  <Check
+                                    className="w-4 h-4 shrink-0"
+                                    strokeWidth={1.6}
+                                    style={{ color: "var(--collie-accent)" }}
+                                  />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
                     <button
                       type="button"
                       disabled={
                         offline ||
-                        !customDuration.trim() ||
+                        !parsedCustomDuration ||
                         loggingDuration !== null
                       }
-                      onClick={() =>
-                        void handleQuickLogTime(customDuration, true)
-                      }
+                      onClick={() => {
+                        if (parsedCustomDuration) {
+                          void handleQuickLogTime(parsedCustomDuration, true);
+                        }
+                      }}
                       className="glass-pill h-8 px-3 rounded-lg text-[12.5px] font-medium shrink-0 disabled:opacity-45"
                     >
                       {loggingDuration !== null &&
-                      loggingDuration === customDuration.trim()
+                      loggingDuration === parsedCustomDuration
                         ? "记录中"
                         : "记录"}
                     </button>
@@ -1361,7 +1725,7 @@ export function DetailDrawer() {
       </div>
 
       {/* Bottom Reply Footer */}
-      {(target || displayWebUrl || hasPendingMention) && (
+      {(target || hasPendingMention) && (
         <div
           className="px-6 py-4 border-t space-y-3 shrink-0"
           style={{
@@ -1397,16 +1761,6 @@ export function DetailDrawer() {
                   {dismissingMention ? "处理中" : "消除 @我"}
                 </button>
               )}
-              {displayWebUrl && (
-                <button
-                  type="button"
-                  onClick={() => void api.openExternalUrl(displayWebUrl)}
-                  className="collie-ghost h-8 px-2.5 rounded-lg text-[13px] inline-flex items-center gap-1"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.6} />
-                  原文
-                </button>
-              )}
             </div>
 
             <button
@@ -1424,19 +1778,72 @@ export function DetailDrawer() {
     </aside>
   );
 
+  const imageLightbox =
+    previewImage && typeof document !== "undefined"
+      ? createPortal(
+          <div
+            data-collie-lightbox="true"
+            role="dialog"
+            aria-modal="true"
+            aria-label={previewImage.alt || "图片预览"}
+            onClick={() => setPreviewImage(null)}
+            className="fixed inset-0 z-[90] flex flex-col items-center justify-center gap-3 p-8 cursor-zoom-out"
+            style={{ background: "rgba(10, 12, 16, 0.84)" }}
+          >
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                setPreviewImage(null);
+              }}
+              className="fixed top-5 right-5 w-9 h-9 rounded-full flex items-center justify-center text-white transition-colors cursor-pointer"
+              style={{ background: "rgba(255, 255, 255, 0.14)" }}
+              title="关闭 (Esc)"
+              aria-label="关闭图片预览"
+            >
+              <X className="w-4 h-4" strokeWidth={1.8} />
+            </button>
+            <img
+              src={previewImage.src}
+              alt={previewImage.alt}
+              onClick={(e) => e.stopPropagation()}
+              className="collie-lightbox-enter max-w-[92vw] max-h-[86vh] w-auto h-auto object-contain rounded-xl shadow-2xl cursor-default select-none"
+            />
+            {previewImage.alt && (
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="max-w-[80vw] truncate px-3 py-1 rounded-full text-[12.5px] text-white/85 cursor-default"
+                style={{ background: "rgba(0, 0, 0, 0.45)" }}
+              >
+                {previewImage.alt}
+              </div>
+            )}
+          </div>,
+          document.body
+        )
+      : null;
+
   if (isDocked) {
-    return drawerContent;
+    return (
+      <>
+        {drawerContent}
+        {imageLightbox}
+      </>
+    );
   }
 
   return (
-    <div
-      className="fixed inset-0 z-40 flex justify-end"
-      style={{ background: "var(--collie-backdrop)" }}
-      onClick={closeDetail}
-    >
-      <div className="h-full" onClick={(e) => e.stopPropagation()}>
-        {drawerContent}
+    <>
+      <div
+        className="fixed inset-0 z-40 flex justify-end"
+        style={{ background: "var(--collie-backdrop)" }}
+        onClick={closeDetail}
+      >
+        <div className="h-full" onClick={(e) => e.stopPropagation()}>
+          {drawerContent}
+        </div>
       </div>
-    </div>
+      {imageLightbox}
+    </>
   );
 }

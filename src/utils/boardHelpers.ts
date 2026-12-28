@@ -476,6 +476,54 @@ export function isMissingTimeReminderForUser(
   return includeBacklog ? true : isMissingActualTime(issue);
 }
 
+export type TimeUnit = "m" | "h" | "d";
+
+export function buildSpentDuration(
+  rawInput: string,
+  unit: TimeUnit
+): string | null {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return null;
+
+  // If the user already included explicit GitLab duration units (e.g. "1h 30m", "45m"), pass through.
+  if (/[dhms]/i.test(trimmed)) {
+    return trimmed;
+  }
+
+  const num = Number(trimmed);
+  if (!Number.isFinite(num) || num <= 0) {
+    return null;
+  }
+
+  if (unit === "m") {
+    const mins = Math.round(num);
+    return mins > 0 ? `${mins}m` : null;
+  }
+
+  if (unit === "h") {
+    const totalMins = Math.round(num * 60);
+    if (totalMins <= 0) return null;
+    const hours = Math.floor(totalMins / 60);
+    const mins = totalMins % 60;
+    if (hours > 0 && mins > 0) return `${hours}h ${mins}m`;
+    if (hours > 0) return `${hours}h`;
+    return `${mins}m`;
+  }
+
+  // GitLab workday = 8h
+  const totalMins = Math.round(num * 8 * 60);
+  if (totalMins <= 0) return null;
+  const days = Math.floor(totalMins / 480);
+  const remAfterDays = totalMins % 480;
+  const hours = Math.floor(remAfterDays / 60);
+  const mins = remAfterDays % 60;
+  const parts: string[] = [];
+  if (days > 0) parts.push(`${days}d`);
+  if (hours > 0) parts.push(`${hours}h`);
+  if (mins > 0) parts.push(`${mins}m`);
+  return parts.length > 0 ? parts.join(" ") : null;
+}
+
 export function formatLocalDate(date: Date): string {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, "0");

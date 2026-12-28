@@ -75,6 +75,13 @@ export function App() {
         return;
       }
       if (e.key === "Escape") {
+        if (
+          document.querySelector(
+            "[data-collie-lightbox], [data-collie-menu-open]"
+          )
+        ) {
+          return;
+        }
         e.preventDefault();
         closeTopOverlayOrHide();
       }

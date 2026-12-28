@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { BoardInfo, IssueItem, LabelInfo } from "../types/collie";
 import {
   applyOptimisticMove,
+  buildSpentDuration,
   classifyIssuesIntoLists,
   computeDefaultWeeklyRange,
   computeMilestoneProgress,
@@ -264,6 +265,21 @@ describe("isMissingActualTime & reminder target detection", () => {
     expect(isMissingTimeReminderForUser(otherActive, 99, "wuhao", true)).toBe(
       false
     );
+  });
+
+  it("formats numeric spent time input with selected unit into GitLab durations", () => {
+    expect(buildSpentDuration("30", "m")).toBe("30m");
+    expect(buildSpentDuration("2", "h")).toBe("2h");
+    expect(buildSpentDuration("1.5", "h")).toBe("1h 30m");
+    expect(buildSpentDuration("0.5", "h")).toBe("30m");
+    expect(buildSpentDuration("1", "d")).toBe("1d");
+    expect(buildSpentDuration("0.5", "d")).toBe("4h");
+    expect(buildSpentDuration("1.5", "d")).toBe("1d 4h");
+    expect(buildSpentDuration("1h 20m", "h")).toBe("1h 20m");
+    expect(buildSpentDuration("", "h")).toBeNull();
+    expect(buildSpentDuration("0", "h")).toBeNull();
+    expect(buildSpentDuration("-2", "h")).toBeNull();
+    expect(buildSpentDuration("abc", "h")).toBeNull();
   });
 
   it("recognizes review/done/closed columns for missing-time drag reminder", () => {
