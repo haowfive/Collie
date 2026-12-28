@@ -148,13 +148,15 @@ export const collieApi = {
     projectIds: string[],
     startDate: string,
     endDate: string,
-    perspective: "personal" | "manager"
+    perspective: "personal" | "manager",
+    statusFilters?: Record<string, string[]>
   ) =>
     call<WeeklyMaterialItem[]>("collect_weekly_materials", {
       projectIds,
       startDate,
       endDate,
       perspective,
+      statusFilters: statusFilters ?? null,
     }),
   generateWeeklyReport: (req: WeeklyReportRequest) =>
     call<WeeklyReportResult>("generate_weekly_report", { req }),

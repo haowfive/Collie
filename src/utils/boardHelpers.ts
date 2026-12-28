@@ -43,6 +43,98 @@ export interface DateRange {
 export type WeeklyPreset = "last_7_days" | "this_week" | "last_week" | "last_14_days";
 
 export const UNASSIGNED_MEMBER_ID = -1;
+export const WEEKLY_CLOSED_STATUS_KEY = "__closed__";
+
+export interface WeeklyStatusOption {
+  key: string;
+  label: string;
+  color: string;
+  isDone: boolean;
+  isPlanning: boolean;
+}
+
+export function getProjectWeeklyStatusOptions(
+  project: ProjectConfig,
+  snapshot: ProjectSnapshot | null | undefined
+): WeeklyStatusOption[] {
+  const options: WeeklyStatusOption[] = [];
+  const seen = new Set<string>();
+
+  const boards = snapshot?.boards ?? [];
+  const preferredBoardId =
+    project.defaultBoardId ?? snapshot?.activeBoardId ?? boards[0]?.id ?? null;
+  const activeBoard =
+    boards.find((b) => b.id === preferredBoardId) ?? boards[0] ?? null;
+
+  if (activeBoard) {
+    const completedIds = resolveCompletedListIds(activeBoard, project.doneLabels);
+    const labelLists = [...activeBoard.lists]
+      .filter((l) => l.listType === "label" && Boolean(l.labelName))
+      .sort((a, b) => a.position - b.position);
+
+    for (const list of labelLists) {
+      const name = list.labelName!.trim();
+      const norm = name.toLowerCase();
+      if (!name || seen.has(norm)) continue;
+      seen.add(norm);
+      const isDone = completedIds.has(list.id);
+      const isPlanning =
+        !isDone && matchesAnyKeyword(name, PLANNING_KEYWORDS);
+      options.push({
+        key: name,
+        label: list.title || name,
+        color: list.color || "#64748b",
+        isDone,
+        isPlanning,
+      });
+    }
+  } else if (snapshot?.labels?.length) {
+    const customDone = (project.doneLabels ?? [])
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    for (const lbl of snapshot.labels) {
+      const name = lbl.name.trim();
+      const norm = name.toLowerCase();
+      if (!name || seen.has(norm)) continue;
+      seen.add(norm);
+      const isDone =
+        customDone.length > 0
+          ? customDone.includes(norm)
+          : matchesAnyKeyword(name, DONE_KEYWORDS);
+      const isPlanning = !isDone && matchesAnyKeyword(name, PLANNING_KEYWORDS);
+      options.push({
+        key: name,
+        label: name,
+        color: lbl.color || "#64748b",
+        isDone,
+        isPlanning,
+      });
+    }
+  }
+
+  options.push({
+    key: WEEKLY_CLOSED_STATUS_KEY,
+    label: "Closed",
+    color: "#16a34a",
+    isDone: true,
+    isPlanning: false,
+  });
+
+  return options;
+}
+
+export function getDefaultWeeklyStatusKeys(
+  options: WeeklyStatusOption[],
+  mode: "active_and_done" | "done_only" = "active_and_done"
+): string[] {
+  if (options.length === 0) return [WEEKLY_CLOSED_STATUS_KEY];
+  const picked =
+    mode === "done_only"
+      ? options.filter((o) => o.isDone).map((o) => o.key)
+      : options.filter((o) => !o.isPlanning).map((o) => o.key);
+  if (picked.length > 0) return picked;
+  return [options[options.length - 1].key];
+}
 
 const ACTIVE_OR_DONE_KEYWORDS = [
   "进行中",

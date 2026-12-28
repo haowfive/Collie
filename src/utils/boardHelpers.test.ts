@@ -8,11 +8,14 @@ import {
   computeMilestoneProgress,
   computeWeeklyPresetRange,
   filterTodosByProject,
+  getDefaultWeeklyStatusKeys,
+  getProjectWeeklyStatusOptions,
   isIssueCompleted,
   isMissingActualTime,
   isMissingTimeReminderForUser,
   isTimeReminderTargetList,
   searchIssuesAndMrs,
+  WEEKLY_CLOSED_STATUS_KEY,
 } from "./boardHelpers";
 
 function makeIssue(overrides: Partial<IssueItem> = {}): IssueItem {
@@ -280,6 +283,69 @@ describe("isMissingActualTime & reminder target detection", () => {
     expect(buildSpentDuration("0", "h")).toBeNull();
     expect(buildSpentDuration("-2", "h")).toBeNull();
     expect(buildSpentDuration("abc", "h")).toBeNull();
+  });
+
+  it("derives per-project weekly workflow status options and smart defaults", () => {
+    const project = {
+      id: "proj-1",
+      accountId: "acc-1",
+      remoteProjectId: 146,
+      name: "BidMind",
+      pathWithNamespace: "g/bidmind",
+      webUrl: "http://example/g/bidmind",
+      role: "manager" as const,
+      reviewLabelPrefix: "review::",
+      reviewLabels: [],
+      doneLabels: ["rc-ready"],
+      enabled: true,
+    };
+    const snapshot = {
+      projectId: "proj-1",
+      syncedAt: "2026-12-28T00:00:00Z",
+      offline: false,
+      activeBoardId: 1,
+      boards: [
+        {
+          id: 1,
+          name: "Dev",
+          hideBacklogList: false,
+          hideClosedList: false,
+          lists: [
+            { id: "b", listType: "backlog" as const, position: 0, title: "Open" },
+            { id: "p", listType: "label" as const, position: 1, title: "排期中", labelName: "排期中", color: "#94a3b8" },
+            { id: "d", listType: "label" as const, position: 2, title: "Doing", labelName: "Doing", color: "#3b82f6" },
+            { id: "r", listType: "label" as const, position: 3, title: "rc-ready", labelName: "rc-ready", color: "#f59e0b" },
+            { id: "a", listType: "label" as const, position: 4, title: "已验收", labelName: "已验收", color: "#22c55e" },
+            { id: "c", listType: "closed" as const, position: 99, title: "Closed" },
+          ],
+        },
+      ],
+      issues: [],
+      mergeRequests: [],
+      milestones: [],
+      members: [],
+      labels: [],
+    };
+
+    const opts = getProjectWeeklyStatusOptions(project, snapshot);
+    expect(opts.map((o) => o.key)).toEqual([
+      "排期中",
+      "Doing",
+      "rc-ready",
+      "已验收",
+      WEEKLY_CLOSED_STATUS_KEY,
+    ]);
+    expect(getDefaultWeeklyStatusKeys(opts, "active_and_done")).toEqual([
+      "Doing",
+      "rc-ready",
+      "已验收",
+      WEEKLY_CLOSED_STATUS_KEY,
+    ]);
+    expect(getDefaultWeeklyStatusKeys(opts, "done_only")).toEqual([
+      "rc-ready",
+      "已验收",
+      WEEKLY_CLOSED_STATUS_KEY,
+    ]);
   });
 
   it("recognizes review/done/closed columns for missing-time drag reminder", () => {

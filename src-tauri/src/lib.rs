@@ -1279,6 +1279,7 @@ async fn collect_weekly_materials(
     start_date: String,
     end_date: String,
     perspective: String,
+    status_filters: Option<HashMap<String, Vec<String>>>,
 ) -> Result<Vec<WeeklyMaterialItem>, String> {
     if state.is_demo_context(project_ids.first().map(String::as_str))? {
         let demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
@@ -1287,6 +1288,7 @@ async fn collect_weekly_materials(
             &start_date,
             &end_date,
             &perspective,
+            status_filters.as_ref(),
         ));
     }
 
@@ -1347,6 +1349,11 @@ async fn collect_weekly_materials(
                 .unwrap_or_default(),
         };
 
+        let allowed_statuses = status_filters
+            .as_ref()
+            .and_then(|m| m.get(&project.id))
+            .map(|v| v.as_slice());
+
         let items = ai_runner::filter_weekly_materials(
             &issues,
             &mrs,
@@ -1356,6 +1363,8 @@ async fn collect_weekly_materials(
             account.user_id,
             account.username.as_deref(),
             active_board.as_ref(),
+            &project.done_labels,
+            allowed_statuses,
         );
         all_items.extend(items);
     }

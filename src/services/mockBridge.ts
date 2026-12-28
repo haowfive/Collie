@@ -1080,18 +1080,32 @@ export const mockBridge = {
     projectIds: string[],
     _startDate: string,
     _endDate: string,
-    perspective: "personal" | "manager"
+    perspective: "personal" | "manager",
+    statusFilters?: Record<string, string[]>
   ): Promise<WeeklyMaterialItem[]> {
     const items: WeeklyMaterialItem[] = [];
     for (const pid of projectIds) {
       const snap = mockSnapshots[pid];
       if (!snap) continue;
+      const allowed = statusFilters?.[pid];
       for (const issue of snap.issues) {
         if (
           perspective === "personal" &&
           !issue.assignees.some((a) => a.id === USER_ME.id)
         ) {
           continue;
+        }
+        if (allowed) {
+          if (allowed.length === 0) continue;
+          const lowerAllowed = allowed.map((s) => s.toLowerCase());
+          const matches =
+            issue.state === "closed"
+              ? lowerAllowed.includes("__closed__") ||
+                lowerAllowed.includes("closed")
+              : issue.labels.some((l) =>
+                  lowerAllowed.includes(l.name.toLowerCase())
+                );
+          if (!matches) continue;
         }
         items.push({
           key: `issue:${pid}:${issue.iid}`,
@@ -1104,7 +1118,9 @@ export const mockBridge = {
             issue.state === "closed"
               ? "已关闭"
               : issue.labels[0]?.name ?? "进行中",
+          isCompleted: issue.state === "closed",
           timeSpentHuman: issue.timeStats.humanTotalTimeSpent ?? null,
+          timeSpentSeconds: issue.timeStats.totalTimeSpent,
           updatedAt: issue.updatedAt,
           webUrl: issue.webUrl,
           selected: true,

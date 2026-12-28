@@ -61,6 +61,7 @@ export interface WeeklyReportConfig {
   lookbackDays: number;
   templates: WeeklyTemplate[];
   lastProjectIds: string[];
+  projectStatusFilters?: Record<string, string[]>;
 }
 
 export interface AppSettings {
@@ -263,6 +264,7 @@ export interface WeeklyMaterialItem {
   iid: number;
   title: string;
   statusTag: string;
+  isCompleted?: boolean;
   timeSpentHuman?: string | null;
   timeSpentSeconds?: number;
   updatedAt: string;
@@ -282,4 +284,5 @@ export interface WeeklyReportRequest {
 export interface WeeklyReportResult {
   mode: "ai" | "codex" | "local";
   content: string;
+  fallbackNotice?: string | null;
 }

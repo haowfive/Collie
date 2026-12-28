@@ -1357,6 +1357,7 @@ impl DemoStore {
         start_date: &str,
         end_date: &str,
         perspective: &str,
+        status_filters: Option<&std::collections::HashMap<String, Vec<String>>>,
     ) -> Vec<WeeklyMaterialItem> {
         let mut all_items = Vec::new();
         for (pid, snap) in &self.snapshots {
@@ -1367,6 +1368,15 @@ impl DemoStore {
                 .active_board_id
                 .and_then(|bid| snap.boards.iter().find(|b| b.id == bid))
                 .or_else(|| snap.boards.first());
+            let done_labels = self
+                .projects
+                .iter()
+                .find(|p| &p.id == pid)
+                .map(|p| p.done_labels.as_slice())
+                .unwrap_or(&[]);
+            let allowed = status_filters
+                .and_then(|m| m.get(pid))
+                .map(|v| v.as_slice());
             all_items.extend(ai_runner::filter_weekly_materials(
                 &snap.issues,
                 &snap.merge_requests,
@@ -1376,6 +1386,8 @@ impl DemoStore {
                 Some(101),
                 Some("ahao"),
                 active_board,
+                done_labels,
+                allowed,
             ));
         }
         all_items.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
@@ -1490,6 +1502,7 @@ mod tests {
             "2026-12-20",
             "2026-12-27",
             "personal",
+            None,
         );
         assert!(!materials.is_empty());
     }

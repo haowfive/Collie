@@ -50,11 +50,6 @@ fn issue_belongs_to_user(
                 .unwrap_or(false)
     };
     issue.assignees.iter().any(|u| match_user(u.id, &u.username))
-        || issue
-            .author
-            .as_ref()
-            .map(|u| match_user(u.id, &u.username))
-            .unwrap_or(false)
 }
 
 fn mr_belongs_to_user(
@@ -76,7 +71,6 @@ fn mr_belongs_to_user(
         .map(|u| match_user(u.id, &u.username))
         .unwrap_or(false)
         || mr.assignees.iter().any(|u| match_user(u.id, &u.username))
-        || mr.reviewers.iter().any(|u| match_user(u.id, &u.username))
 }
 
 fn infer_issue_status_tag(issue: &IssueItem, board: Option<&BoardInfo>) -> String {
@@ -143,6 +137,98 @@ fn infer_mr_status_tag(mr: &MergeRequestItem) -> String {
     }
 }
 
+pub const WEEKLY_CLOSED_STATUS_KEY: &str = "__closed__";
+
+fn is_issue_completed_on_board(
+    issue: &IssueItem,
+    board: Option<&BoardInfo>,
+    done_labels: &[String],
+) -> bool {
+    if issue.state == "closed" {
+        return true;
+    }
+
+    let normalized_done: Vec<String> = done_labels
+        .iter()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+
+    if let Some(board) = board {
+        let mut label_lists: Vec<&crate::models::BoardList> = board
+            .lists
+            .iter()
+            .filter(|l| l.list_type == "label" && l.label_name.is_some())
+            .collect();
+        label_lists.sort_by_key(|l| l.position);
+
+        if !normalized_done.is_empty() {
+            if let Some(threshold_idx) = label_lists.iter().position(|l| {
+                let lname = l
+                    .label_name
+                    .as_deref()
+                    .unwrap_or("")
+                    .trim()
+                    .to_ascii_lowercase();
+                let title = l.title.trim().to_ascii_lowercase();
+                normalized_done.iter().any(|d| d == &lname || d == &title)
+            }) {
+                for list in &label_lists[threshold_idx..] {
+                    if let Some(lbl_name) = list.label_name.as_deref() {
+                        if issue
+                            .labels
+                            .iter()
+                            .any(|il| il.name.eq_ignore_ascii_case(lbl_name))
+                        {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }
+        }
+    }
+
+    if !normalized_done.is_empty() {
+        return issue.labels.iter().any(|il| {
+            let name = il.name.trim().to_ascii_lowercase();
+            normalized_done.iter().any(|d| d == &name)
+        });
+    }
+
+    issue
+        .labels
+        .iter()
+        .any(|l| is_done_status_tag(&l.name))
+}
+
+fn issue_matches_status_filter(issue: &IssueItem, allowed_statuses: &[String]) -> bool {
+    if allowed_statuses.is_empty() {
+        return false;
+    }
+    if issue.state == "closed" {
+        return allowed_statuses.iter().any(|s| {
+            let clean = s.trim();
+            clean.eq_ignore_ascii_case(WEEKLY_CLOSED_STATUS_KEY)
+                || clean.eq_ignore_ascii_case("closed")
+        });
+    }
+    allowed_statuses.iter().any(|s| {
+        let clean = s.trim();
+        if clean.is_empty()
+            || clean.eq_ignore_ascii_case(WEEKLY_CLOSED_STATUS_KEY)
+            || clean.eq_ignore_ascii_case("closed")
+        {
+            return false;
+        }
+        issue
+            .labels
+            .iter()
+            .any(|l| l.name.trim().eq_ignore_ascii_case(clean))
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn filter_weekly_materials(
     issues: &[IssueItem],
     mrs: &[MergeRequestItem],
@@ -152,6 +238,8 @@ pub fn filter_weekly_materials(
     user_id: Option<u64>,
     username: Option<&str>,
     board: Option<&BoardInfo>,
+    done_labels: &[String],
+    allowed_statuses: Option<&[String]>,
 ) -> Vec<WeeklyMaterialItem> {
     let is_personal = perspective != "manager";
     let mut items = Vec::new();
@@ -160,13 +248,19 @@ pub fn filter_weekly_materials(
         if is_personal && !issue_belongs_to_user(issue, user_id, username) {
             continue;
         }
+        if let Some(allowed) = allowed_statuses {
+            if !issue_matches_status_filter(issue, allowed) {
+                continue;
+            }
+        }
+        let is_completed = is_issue_completed_on_board(issue, board, done_labels);
         let touched = in_date_range(&issue.updated_at, start_date, end_date)
             || issue
                 .closed_at
                 .as_deref()
                 .map(|c| in_date_range(c, start_date, end_date))
                 .unwrap_or(false);
-        let active_open_personal = is_personal && issue.state == "opened";
+        let active_open_personal = is_personal && issue.state == "opened" && !is_completed;
         if !touched && !active_open_personal {
             continue;
         }
@@ -194,6 +288,7 @@ pub fn filter_weekly_materials(
             iid: issue.iid,
             title: issue.title.clone(),
             status_tag,
+            is_completed,
             time_spent_human,
             time_spent_seconds: issue.time_stats.total_time_spent,
             updated_at: issue.updated_at.clone(),
@@ -223,6 +318,7 @@ pub fn filter_weekly_materials(
             iid: mr.iid,
             title: mr.title.clone(),
             status_tag: infer_mr_status_tag(mr),
+            is_completed: mr.state == "merged" || mr.state == "closed",
             time_spent_human: None,
             time_spent_seconds: 0,
             updated_at: mr.updated_at.clone(),
@@ -295,19 +391,25 @@ pub fn compose_weekly_prompt(req: &WeeklyReportRequest) -> String {
         .iter()
         .map(|item| {
             let prefix = if item.kind == "mr" { "!" } else { "#" };
+            let stage = if item.is_completed || is_done_status_tag(&item.status_tag) {
+                "归属：本周完成"
+            } else {
+                "归属：进行中"
+            };
             let time_part = item
                 .time_spent_human
                 .as_deref()
                 .map(|t| format!("，耗时 {t}"))
                 .unwrap_or_default();
             format!(
-                "- [{}][{}] {}{} {}（状态：{}{time_part}） {}",
+                "- [{}][{}] {}{} {}（状态：{}，{}{time_part}） {}",
                 item.project_name,
                 item.kind.to_uppercase(),
                 prefix,
                 item.iid,
                 item.title,
                 item.status_tag,
+                stage,
                 item.web_url
             )
         })
@@ -379,7 +481,7 @@ pub fn render_local_weekly_markdown(req: &WeeklyReportRequest) -> String {
 
         for item in &selected {
             let prefix = if item.kind == "mr" { "!" } else { "#" };
-            if item.kind == "mr" || is_done_status_tag(&item.status_tag) {
+            if item.kind == "mr" || item.is_completed || is_done_status_tag(&item.status_tag) {
                 done_by_project
                     .entry(item.project_name.as_str())
                     .or_default()
@@ -474,7 +576,7 @@ pub fn render_local_weekly_markdown(req: &WeeklyReportRequest) -> String {
                 "- **[{}]** !{} {}（{}）",
                 item.project_name, item.iid, item.title, item.status_tag
             ));
-        } else if is_done_status_tag(&item.status_tag) {
+        } else if item.is_completed || is_done_status_tag(&item.status_tag) {
             done_lines.push(format!(
                 "- **[{}]** #{} {}（{}）{time_str}",
                 item.project_name, item.iid, item.title, item.status_tag
@@ -998,11 +1100,20 @@ pub async fn run_codex_exec(
     timeout_secs: u64,
 ) -> Result<String> {
     let codex_bin = find_codex_binary()?;
+    run_codex_exec_with_bin(&codex_bin, prompt, model, timeout_secs).await
+}
+
+async fn run_codex_exec_with_bin(
+    codex_bin: &Path,
+    prompt: &str,
+    model: Option<&str>,
+    timeout_secs: u64,
+) -> Result<String> {
     let prompt_dir = collie_home_dir()?.join("prompts");
     fs::create_dir_all(&prompt_dir)?;
     let out_path = prompt_dir.join(format!("codex-out-{}.txt", uuid::Uuid::new_v4()));
 
-    let mut cmd = tokio::process::Command::new(&codex_bin);
+    let mut cmd = tokio::process::Command::new(codex_bin);
     cmd.env("PATH", augmented_path_env())
         .arg("exec")
         .arg("--skip-git-repo-check")
@@ -1107,21 +1218,42 @@ pub async fn generate_weekly_report(
     generic_api_key: Option<&str>,
     req: &WeeklyReportRequest,
 ) -> Result<WeeklyReportResult> {
+    let codex_bin = if settings.ai.provider.eq_ignore_ascii_case("codex") {
+        find_codex_binary().ok()
+    } else {
+        None
+    };
+    generate_weekly_report_with_codex_bin(client, settings, generic_api_key, req, codex_bin).await
+}
+
+async fn generate_weekly_report_with_codex_bin(
+    client: &Client,
+    settings: &AppSettings,
+    generic_api_key: Option<&str>,
+    req: &WeeklyReportRequest,
+    codex_bin: Option<PathBuf>,
+) -> Result<WeeklyReportResult> {
     let prompt = compose_weekly_prompt(req);
+    let mut codex_missing_fallback = false;
 
     if settings.ai.provider.eq_ignore_ascii_case("codex") {
-        let model = settings.ai.codex_model.trim();
-        if model.is_empty() {
-            bail!("请先在「设置 → AI 与周报」中拉取并选择 Codex 模型");
+        if let Some(bin) = codex_bin {
+            let model = settings.ai.codex_model.trim();
+            if model.is_empty() {
+                bail!("请先在「设置 → AI 与周报」中拉取并选择 Codex 模型");
+            }
+            let content = run_codex_exec_with_bin(&bin, &prompt, Some(model), 180).await?;
+            return Ok(WeeklyReportResult {
+                mode: "codex".to_string(),
+                content,
+                fallback_notice: None,
+            });
         }
-        let content = run_codex_exec(&prompt, Some(model), 180).await?;
-        return Ok(WeeklyReportResult {
-            mode: "codex".to_string(),
-            content,
-        });
+        codex_missing_fallback = true;
     }
 
     let base_url = settings.ai.generic_base_url.trim();
+    let generic_model = settings.ai.generic_model.trim();
     let cli_cmd = settings
         .ai
         .generic_cli_command
@@ -1129,9 +1261,14 @@ pub async fn generate_weekly_report(
         .map(str::trim)
         .filter(|s| !s.is_empty());
 
-    if !base_url.is_empty() {
-        let model = settings.ai.generic_model.trim();
-        if model.is_empty() {
+    let can_use_openai = if codex_missing_fallback {
+        !base_url.is_empty() && !generic_model.is_empty()
+    } else {
+        !base_url.is_empty()
+    };
+
+    if can_use_openai {
+        if generic_model.is_empty() {
             bail!("请先在「设置 → AI 与周报」中拉取并选择模型");
         }
         let url = build_chat_completions_url(base_url)?;
@@ -1147,7 +1284,7 @@ pub async fn generate_weekly_report(
         ]);
 
         let payload = serde_json::json!({
-            "model": model,
+            "model": generic_model,
             "messages": messages,
             "temperature": 0.3
         });
@@ -1158,7 +1295,7 @@ pub async fn generate_weekly_report(
                 let err_text = format!("{first_err:#}").to_ascii_lowercase();
                 if err_text.contains("temperature") {
                     let fallback_payload = serde_json::json!({
-                        "model": model,
+                        "model": generic_model,
                         "messages": messages
                     });
                     send_chat_completion(client, &url, generic_api_key, fallback_payload).await?
@@ -1172,6 +1309,11 @@ pub async fn generate_weekly_report(
         return Ok(WeeklyReportResult {
             mode: "ai".to_string(),
             content,
+            fallback_notice: if codex_missing_fallback {
+                Some("未找到本机 codex CLI，已自动回退至 OpenAI 兼容接口生成".to_string())
+            } else {
+                None
+            },
         });
     }
 
@@ -1195,12 +1337,22 @@ pub async fn generate_weekly_report(
         return Ok(WeeklyReportResult {
             mode: "ai".to_string(),
             content,
+            fallback_notice: if codex_missing_fallback {
+                Some("未找到本机 codex CLI，已自动回退至自定义 CLI 生成".to_string())
+            } else {
+                None
+            },
         });
     }
 
     Ok(WeeklyReportResult {
         mode: "local".to_string(),
         content: render_local_weekly_markdown(req),
+        fallback_notice: if codex_missing_fallback {
+            Some("未找到本机 codex CLI，已自动回退至本地模板整理".to_string())
+        } else {
+            None
+        },
     })
 }
 
@@ -1399,6 +1551,7 @@ model = "should-not-override"
                 iid: 62,
                 title: "新增报价依据列，支持多样本追溯".to_string(),
                 status_tag: "rc-ready".to_string(),
+                is_completed: true,
                 time_spent_human: Some("4d".to_string()),
                 time_spent_seconds: 4 * 8 * 3600,
                 updated_at: "2026-12-26T08:00:00Z".to_string(),
@@ -1418,5 +1571,214 @@ model = "should-not-override"
         assert!(local.contains("其他：\n协同基金申请签报准备"));
         assert!(local.contains("## 进行中"));
         assert!(local.contains("## 下周计划"));
+    }
+
+    #[tokio::test]
+    async fn falls_back_to_local_when_codex_binary_is_missing() {
+        let mut settings = AppSettings::default();
+        settings.ai.provider = "codex".to_string();
+        settings.ai.codex_model = "shenggongsi/DeepSeek-V4.1-Flash-1214".to_string();
+        let req = WeeklyReportRequest {
+            start_date: "2026-12-21".to_string(),
+            end_date: "2026-12-27".to_string(),
+            perspective: "personal".to_string(),
+            template_content: crate::models::DEFAULT_PERSONAL_WEEKLY_TEMPLATE.to_string(),
+            items: vec![WeeklyMaterialItem {
+                key: "issue:p1:62".to_string(),
+                kind: "issue".to_string(),
+                project_id: "p1".to_string(),
+                project_name: "BidMind".to_string(),
+                iid: 62,
+                title: "新增报价依据列".to_string(),
+                status_tag: "rc-ready".to_string(),
+                is_completed: true,
+                time_spent_human: Some("8h".to_string()),
+                time_spent_seconds: 8 * 3600,
+                updated_at: "2026-12-26T08:00:00Z".to_string(),
+                web_url: "http://10.52.3.188/g/bidmind/-/issues/62".to_string(),
+                selected: true,
+            }],
+            extra_notes: "协同基金申请签报准备".to_string(),
+        };
+        let client = Client::new();
+        let res = generate_weekly_report_with_codex_bin(&client, &settings, None, &req, None)
+            .await
+            .unwrap();
+        assert_eq!(res.mode, "local");
+        assert!(res
+            .fallback_notice
+            .as_deref()
+            .unwrap_or("")
+            .contains("未找到本机 codex CLI"));
+        assert!(res.content.contains("BidMind【1人日】"));
+    }
+
+    #[test]
+    fn filters_weekly_materials_strictly_by_selected_workflow_labels_and_threshold() {
+        let board = BoardInfo {
+            id: 1,
+            name: "Dev".to_string(),
+            hide_backlog_list: false,
+            hide_closed_list: false,
+            lists: vec![
+                BoardList {
+                    id: "l1".to_string(),
+                    list_type: "label".to_string(),
+                    position: 1,
+                    title: "Doing".to_string(),
+                    color: None,
+                    label_name: Some("Doing".to_string()),
+                    milestone_id: None,
+                    assignee_id: None,
+                },
+                BoardList {
+                    id: "l2".to_string(),
+                    list_type: "label".to_string(),
+                    position: 2,
+                    title: "rc-ready".to_string(),
+                    color: None,
+                    label_name: Some("rc-ready".to_string()),
+                    milestone_id: None,
+                    assignee_id: None,
+                },
+                BoardList {
+                    id: "l3".to_string(),
+                    list_type: "label".to_string(),
+                    position: 3,
+                    title: "已验收".to_string(),
+                    color: None,
+                    label_name: Some("已验收".to_string()),
+                    milestone_id: None,
+                    assignee_id: None,
+                },
+            ],
+        };
+        let make = |iid: u64, state: &str, label: Option<&str>| IssueItem {
+            id: iid,
+            iid,
+            project_id: "p1".to_string(),
+            remote_project_id: 146,
+            project_name: "BidMind".to_string(),
+            title: format!("Issue {iid}"),
+            description: String::new(),
+            state: state.to_string(),
+            labels: label
+                .map(|n| {
+                    vec![LabelInfo {
+                        name: n.to_string(),
+                        color: "#3b82f6".to_string(),
+                        text_color: None,
+                    }]
+                })
+                .unwrap_or_default(),
+            assignees: vec![],
+            author: None,
+            milestone: None,
+            time_stats: TimeStats::default(),
+            user_notes_count: 0,
+            merge_requests_count: 0,
+            web_url: String::new(),
+            created_at: "2026-12-20T08:00:00Z".to_string(),
+            updated_at: "2026-12-25T08:00:00Z".to_string(),
+            closed_at: None,
+            has_mention_for_me: false,
+            todo_id: None,
+        };
+
+        let issues = vec![
+            make(1, "opened", None),             // Backlog (no workflow label)
+            make(2, "opened", Some("Doing")),    // Active
+            make(3, "opened", Some("rc-ready")), // Threshold done
+            make(4, "opened", Some("已验收")),   // After threshold -> done
+            make(5, "closed", None),             // Closed
+        ];
+        let done_labels = vec!["rc-ready".to_string()];
+        let allowed = vec![
+            "rc-ready".to_string(),
+            "已验收".to_string(),
+            WEEKLY_CLOSED_STATUS_KEY.to_string(),
+        ];
+
+        let items = filter_weekly_materials(
+            &issues,
+            &[],
+            "2026-12-21",
+            "2026-12-27",
+            "manager",
+            None,
+            None,
+            Some(&board),
+            &done_labels,
+            Some(&allowed),
+        );
+        let iids: Vec<u64> = items.iter().map(|i| i.iid).collect();
+        assert_eq!(iids, vec![3, 4, 5]);
+        assert!(items.iter().all(|i| i.is_completed));
+    }
+
+    #[test]
+    fn personal_weekly_report_only_includes_issues_assigned_to_user_not_merely_authored() {
+        let me = crate::models::UserRef {
+            id: 99,
+            name: "吴豪".to_string(),
+            username: "wuhao".to_string(),
+            avatar_url: None,
+        };
+        let teammate = crate::models::UserRef {
+            id: 100,
+            name: "同事".to_string(),
+            username: "alice".to_string(),
+            avatar_url: None,
+        };
+
+        let mut authored_delegated = IssueItem {
+            id: 1,
+            iid: 10,
+            project_id: "p1".to_string(),
+            remote_project_id: 146,
+            project_name: "BidMind".to_string(),
+            title: "我创建但指派给别人的任务".to_string(),
+            description: String::new(),
+            state: "opened".to_string(),
+            labels: vec![LabelInfo {
+                name: "Doing".to_string(),
+                color: "#3b82f6".to_string(),
+                text_color: None,
+            }],
+            assignees: vec![teammate],
+            author: Some(me.clone()),
+            milestone: None,
+            time_stats: TimeStats::default(),
+            user_notes_count: 0,
+            merge_requests_count: 0,
+            web_url: String::new(),
+            created_at: "2026-12-20T08:00:00Z".to_string(),
+            updated_at: "2026-12-25T08:00:00Z".to_string(),
+            closed_at: None,
+            has_mention_for_me: false,
+            todo_id: None,
+        };
+        let mut assigned_to_me = authored_delegated.clone();
+        assigned_to_me.id = 2;
+        assigned_to_me.iid = 11;
+        assigned_to_me.title = "指派给我的任务".to_string();
+        assigned_to_me.assignees = vec![me];
+        authored_delegated.labels[0].name = "Doing".to_string();
+
+        let allowed = vec!["Doing".to_string()];
+        let items = filter_weekly_materials(
+            &[authored_delegated, assigned_to_me],
+            &[],
+            "2026-12-21",
+            "2026-12-27",
+            "personal",
+            Some(99),
+            Some("wuhao"),
+            None,
+            &[],
+            Some(&allowed),
+        );
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].iid, 11);
     }
 }

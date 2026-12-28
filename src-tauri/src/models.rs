@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -132,6 +133,8 @@ pub struct WeeklyReportConfig {
     pub templates: Vec<WeeklyTemplate>,
     #[serde(default)]
     pub last_project_ids: Vec<String>,
+    #[serde(default)]
+    pub project_status_filters: HashMap<String, Vec<String>>,
 }
 
 fn default_weekly_mode() -> String {
@@ -163,6 +166,7 @@ impl Default for WeeklyReportConfig {
                 },
             ],
             last_project_ids: vec![],
+            project_status_filters: HashMap::new(),
         }
     }
 }
@@ -445,6 +449,8 @@ pub struct WeeklyMaterialItem {
     pub iid: u64,
     pub title: String,
     pub status_tag: String,
+    #[serde(default)]
+    pub is_completed: bool,
     pub time_spent_human: Option<String>,
     #[serde(default)]
     pub time_spent_seconds: i64,
@@ -467,6 +473,8 @@ pub struct WeeklyReportRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WeeklyReportResult {
-    pub mode: String, // "ai" | "local"
+    pub mode: String, // "ai" | "codex" | "local"
     pub content: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_notice: Option<String>,
 }

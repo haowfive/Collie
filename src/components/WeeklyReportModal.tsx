@@ -17,7 +17,10 @@ import type {
 import {
   computeDefaultWeeklyRange,
   computeWeeklyPresetRange,
+  getDefaultWeeklyStatusKeys,
+  getProjectWeeklyStatusOptions,
   type WeeklyPreset,
+  type WeeklyStatusOption,
 } from "../utils/boardHelpers";
 
 const PRESETS: Array<{ id: WeeklyPreset; label: string }> = [
@@ -30,6 +33,7 @@ const PRESETS: Array<{ id: WeeklyPreset; label: string }> = [
 export function WeeklyReportModal() {
   const showWeeklyReport = useCollieStore((s) => s.showWeeklyReport);
   const settings = useCollieStore((s) => s.settings);
+  const snapshots = useCollieStore((s) => s.snapshots);
   const setShowWeeklyReport = useCollieStore((s) => s.setShowWeeklyReport);
   const setShowSettings = useCollieStore((s) => s.setShowSettings);
   const saveSettings = useCollieStore((s) => s.saveSettings);
@@ -40,9 +44,20 @@ export function WeeklyReportModal() {
     [settings]
   );
 
+  const projectStatusOptionsMap = useMemo(() => {
+    const map: Record<string, WeeklyStatusOption[]> = {};
+    for (const proj of enabledProjects) {
+      map[proj.id] = getProjectWeeklyStatusOptions(proj, snapshots[proj.id]);
+    }
+    return map;
+  }, [enabledProjects, snapshots]);
+
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [selectedProjectIds, setSelectedProjectIds] = useState<string[]>([]);
+  const [projectStatusFilters, setProjectStatusFilters] = useState<
+    Record<string, string[]>
+  >({});
   const [perspective, setPerspective] = useState<"personal" | "manager">(
     "personal"
   );
@@ -75,6 +90,21 @@ export function WeeklyReportModal() {
       );
       setSelectedProjectIds(remembered.length > 0 ? remembered : enabledIds);
 
+      const savedFilters = settings.weeklyReport.projectStatusFilters ?? {};
+      const nextFilters: Record<string, string[]> = {};
+      for (const proj of enabledProjects) {
+        const opts = getProjectWeeklyStatusOptions(proj, snapshots[proj.id]);
+        const validKeys = new Set(opts.map((o) => o.key));
+        const restored = (savedFilters[proj.id] ?? []).filter((k) =>
+          validKeys.has(k)
+        );
+        nextFilters[proj.id] =
+          restored.length > 0
+            ? restored
+            : getDefaultWeeklyStatusKeys(opts, "active_and_done");
+      }
+      setProjectStatusFilters(nextFilters);
+
       const firstTpl = settings.weeklyReport.templates[0];
       if (firstTpl) {
         setTemplateId(firstTpl.id);
@@ -87,7 +117,7 @@ export function WeeklyReportModal() {
       wasOpenRef.current = false;
       setTemplateMenuOpen(false);
     }
-  }, [showWeeklyReport, settings, enabledProjects]);
+  }, [showWeeklyReport, settings, enabledProjects, snapshots]);
 
   useEffect(() => {
     if (!templateMenuOpen) return;
@@ -113,6 +143,19 @@ export function WeeklyReportModal() {
     };
   }, [templateMenuOpen]);
 
+  const activeStatusFilters = useMemo(() => {
+    const out: Record<string, string[]> = {};
+    for (const pid of selectedProjectIds) {
+      const opts = projectStatusOptionsMap[pid] ?? [];
+      const cur = projectStatusFilters[pid];
+      out[pid] =
+        cur && cur.length > 0
+          ? cur
+          : getDefaultWeeklyStatusKeys(opts, "active_and_done");
+    }
+    return out;
+  }, [selectedProjectIds, projectStatusFilters, projectStatusOptionsMap]);
+
   useEffect(() => {
     if (
       !showWeeklyReport ||
@@ -126,7 +169,13 @@ export function WeeklyReportModal() {
     let cancelled = false;
     setLoadingMaterials(true);
     api
-      .collectWeeklyMaterials(selectedProjectIds, startDate, endDate, perspective)
+      .collectWeeklyMaterials(
+        selectedProjectIds,
+        startDate,
+        endDate,
+        perspective,
+        activeStatusFilters
+      )
       .then((items) => {
         if (!cancelled) setMaterials(items);
       })
@@ -139,7 +188,14 @@ export function WeeklyReportModal() {
     return () => {
       cancelled = true;
     };
-  }, [showWeeklyReport, selectedProjectIds, startDate, endDate, perspective]);
+  }, [
+    showWeeklyReport,
+    selectedProjectIds,
+    startDate,
+    endDate,
+    perspective,
+    activeStatusFilters,
+  ]);
 
   if (!showWeeklyReport || !settings) return null;
 
@@ -151,6 +207,34 @@ export function WeeklyReportModal() {
     setSelectedProjectIds((prev) =>
       prev.includes(pid) ? prev.filter((id) => id !== pid) : [...prev, pid]
     );
+  };
+
+  const toggleProjectStatus = (pid: string, statusKey: string) => {
+    const opts = projectStatusOptionsMap[pid] ?? [];
+    const current =
+      projectStatusFilters[pid] && projectStatusFilters[pid].length > 0
+        ? projectStatusFilters[pid]
+        : getDefaultWeeklyStatusKeys(opts, "active_and_done");
+    const isSelected = current.includes(statusKey);
+    if (isSelected && current.length <= 1) {
+      showToast("每个项目至少保留一个流程标签", "info");
+      return;
+    }
+    const next = isSelected
+      ? current.filter((k) => k !== statusKey)
+      : [...current, statusKey];
+    setProjectStatusFilters((prev) => ({ ...prev, [pid]: next }));
+  };
+
+  const applyProjectStatusPreset = (
+    pid: string,
+    mode: "done_only" | "active_and_done"
+  ) => {
+    const opts = projectStatusOptionsMap[pid] ?? [];
+    setProjectStatusFilters((prev) => ({
+      ...prev,
+      [pid]: getDefaultWeeklyStatusKeys(opts, mode),
+    }));
   };
 
   const toggleMaterial = (key: string) => {
@@ -175,6 +259,10 @@ export function WeeklyReportModal() {
           weeklyReport: {
             ...settings.weeklyReport,
             lastProjectIds: selectedProjectIds,
+            projectStatusFilters: {
+              ...(settings.weeklyReport.projectStatusFilters ?? {}),
+              ...projectStatusFilters,
+            },
           },
         },
         false
@@ -190,14 +278,18 @@ export function WeeklyReportModal() {
       });
       setResult(res);
       setEditableContent(res.content);
-      showToast(
-        res.mode === "codex"
-          ? "Codex 周报草稿已生成"
-          : res.mode === "ai"
-            ? "AI 周报草稿已生成"
-            : "本地周报草稿已整理完成",
-        "success"
-      );
+      if (res.fallbackNotice) {
+        showToast(res.fallbackNotice, "info");
+      } else {
+        showToast(
+          res.mode === "codex"
+            ? "Codex 周报草稿已生成"
+            : res.mode === "ai"
+              ? "AI 周报草稿已生成"
+              : "本地周报草稿已整理完成",
+          "success"
+        );
+      }
     } catch (err) {
       showToast(
         `生成周报失败：${err instanceof Error ? err.message : String(err)}`,
@@ -325,7 +417,7 @@ export function WeeklyReportModal() {
                           : "var(--collie-text-secondary)",
                     }}
                   >
-                    个人
+                    仅指派给我
                   </button>
                   <button
                     type="button"
@@ -342,7 +434,7 @@ export function WeeklyReportModal() {
                           : "var(--collie-text-secondary)",
                     }}
                   >
-                    项目视角
+                    项目全员
                   </button>
                 </div>
               </div>
@@ -370,6 +462,156 @@ export function WeeklyReportModal() {
                   );
                 })}
               </div>
+
+              {selectedProjectIds.length > 0 && (
+                <div
+                  className="rounded-xl p-3 space-y-2.5"
+                  style={{ background: "var(--collie-glass-subtle)" }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className="text-[12px] font-medium"
+                      style={{ color: "var(--collie-text-secondary)" }}
+                    >
+                      流程标签筛选（按项目，至少选 1 个）
+                    </span>
+                    <span
+                      className="text-[11.5px]"
+                      style={{ color: "var(--collie-text-muted)" }}
+                    >
+                      {perspective === "personal"
+                        ? "仅拉取指派给我的 Issue"
+                        : "拉取项目全员 Issue"}
+                    </span>
+                  </div>
+
+                  <div
+                    className="divide-y space-y-2.5"
+                    style={{ borderColor: "var(--collie-border)" }}
+                  >
+                    {enabledProjects
+                      .filter((p) => selectedProjectIds.includes(p.id))
+                      .map((proj, idx) => {
+                        const opts = projectStatusOptionsMap[proj.id] ?? [];
+                        const activeKeys = activeStatusFilters[proj.id] ?? [];
+                        const doneOnlyKeys = getDefaultWeeklyStatusKeys(
+                          opts,
+                          "done_only"
+                        );
+                        const activeAndDoneKeys = getDefaultWeeklyStatusKeys(
+                          opts,
+                          "active_and_done"
+                        );
+                        const isDoneOnly =
+                          activeKeys.length === doneOnlyKeys.length &&
+                          doneOnlyKeys.every((k) => activeKeys.includes(k));
+                        const isActiveAndDone =
+                          activeKeys.length === activeAndDoneKeys.length &&
+                          activeAndDoneKeys.every((k) => activeKeys.includes(k));
+
+                        return (
+                          <div
+                            key={proj.id}
+                            className={`space-y-1.5 ${idx > 0 ? "pt-2.5" : ""}`}
+                            style={{ borderColor: "var(--collie-border)" }}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[12.5px] font-medium truncate">
+                                {proj.name}
+                              </span>
+                              <div className="flex items-center gap-2 shrink-0 text-[11.5px]">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    applyProjectStatusPreset(
+                                      proj.id,
+                                      "done_only"
+                                    )
+                                  }
+                                  className="hover:underline transition-colors"
+                                  style={{
+                                    color: isDoneOnly
+                                      ? "var(--collie-accent-text)"
+                                      : "var(--collie-text-muted)",
+                                    fontWeight: isDoneOnly ? 600 : 400,
+                                  }}
+                                >
+                                  仅完成
+                                </button>
+                                <span style={{ color: "var(--collie-border-strong)" }}>
+                                  ·
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    applyProjectStatusPreset(
+                                      proj.id,
+                                      "active_and_done"
+                                    )
+                                  }
+                                  className="hover:underline transition-colors"
+                                  style={{
+                                    color: isActiveAndDone
+                                      ? "var(--collie-accent-text)"
+                                      : "var(--collie-text-muted)",
+                                    fontWeight: isActiveAndDone ? 600 : 400,
+                                  }}
+                                >
+                                  含进行中
+                                </button>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap gap-1.5">
+                              {opts.map((opt) => {
+                                const selected = activeKeys.includes(opt.key);
+                                return (
+                                  <button
+                                    key={opt.key}
+                                    type="button"
+                                    onClick={() =>
+                                      toggleProjectStatus(proj.id, opt.key)
+                                    }
+                                    className="h-7 px-2 rounded-lg text-[12px] font-medium inline-flex items-center gap-1.5 border transition-colors"
+                                    style={{
+                                      background: selected
+                                        ? opt.isDone
+                                          ? "var(--collie-success-soft)"
+                                          : "var(--collie-accent-soft)"
+                                        : "var(--collie-glass-strong)",
+                                      borderColor: selected
+                                        ? opt.isDone
+                                          ? "var(--collie-success)"
+                                          : "var(--collie-accent)"
+                                        : "var(--collie-border-strong)",
+                                      color: selected
+                                        ? opt.isDone
+                                          ? "var(--collie-success)"
+                                          : "var(--collie-accent-text)"
+                                        : "var(--collie-text-muted)",
+                                    }}
+                                  >
+                                    <span
+                                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                                      style={{ backgroundColor: opt.color }}
+                                    />
+                                    <span>{opt.label}</span>
+                                    {selected && (
+                                      <Check
+                                        className="w-3 h-3 shrink-0"
+                                        strokeWidth={2}
+                                      />
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      })}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Materials Checklist */}
@@ -651,6 +893,18 @@ export function WeeklyReportModal() {
                 )}
               </div>
             </div>
+
+            {result?.fallbackNotice && (
+              <div
+                className="rounded-xl px-3.5 py-2 text-[12.5px] leading-[1.45]"
+                style={{
+                  background: "var(--collie-warning-soft)",
+                  color: "var(--collie-warning)",
+                }}
+              >
+                {result.fallbackNotice}
+              </div>
+            )}
 
             {!editableContent ? (
               <div
