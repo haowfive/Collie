@@ -7,6 +7,7 @@ import {
   formatRelativeTime,
   getEffectiveMrReviewLabels,
   isIssueAssignedToUser,
+  isIssueCompleted,
   isMissingActualTime,
   isMrRelevantToUser,
 } from "../utils/boardHelpers";
@@ -69,6 +70,7 @@ export function OverviewPage() {
         .filter(
           (i) =>
             i.state === "opened" &&
+            !isIssueCompleted(i, board, proj.doneLabels) &&
             isIssueAssignedToUser(i, acc?.userId, acc?.username)
         )
         .map((issue) => {

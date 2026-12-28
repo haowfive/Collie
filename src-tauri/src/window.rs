@@ -297,6 +297,73 @@ pub fn hide_main_window(app: &AppHandle) {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn apply_macos_window_frame(
+    window: &WebviewWindow,
+    mode: &str,
+    anchor_x_physical: Option<f64>,
+    animated: bool,
+) -> bool {
+    use objc2_app_kit::{NSAnimationContext, NSScreen, NSWindow};
+    use objc2_foundation::{MainThreadMarker, NSPoint, NSRect, NSSize};
+
+    let win_clone = window.clone();
+    let mode_owned = mode.to_string();
+    window
+        .run_on_main_thread(move || {
+            let Ok(ptr) = win_clone.ns_window() else {
+                return;
+            };
+            // SAFETY: running on the macOS main thread with a live NSWindow owned by Tauri.
+            let Some(mtm) = MainThreadMarker::new() else {
+                return;
+            };
+            let ns_window: &NSWindow = unsafe { &*(ptr as *const NSWindow) };
+            let screen = ns_window
+                .screen()
+                .or_else(|| NSScreen::mainScreen(mtm));
+            let Some(screen) = screen else {
+                return;
+            };
+            let vis = screen.visibleFrame();
+            let scale = ns_window.backingScaleFactor().max(1.0);
+
+            let (w, h, x, y) = if mode_owned == "compact" {
+                let w = COMPACT_WIDTH;
+                let h = COMPACT_HEIGHT;
+                let min_x = vis.origin.x + EDGE_MARGIN_LOGICAL;
+                let max_x = (vis.origin.x + vis.size.width - w - EDGE_MARGIN_LOGICAL).max(min_x);
+                let x = if let Some(ax_phys) = anchor_x_physical {
+                    let ax_pt = ax_phys / scale;
+                    (ax_pt - w / 2.0).clamp(min_x, max_x)
+                } else {
+                    max_x
+                };
+                let y = vis.origin.y + vis.size.height - h - 6.0;
+                (w, h, x, y)
+            } else {
+                let w = EXPANDED_WIDTH.min((vis.size.width - 24.0).max(640.0));
+                let h = EXPANDED_HEIGHT.min((vis.size.height - 24.0).max(480.0));
+                let x = vis.origin.x + ((vis.size.width - w) / 2.0).max(0.0);
+                let y = vis.origin.y + ((vis.size.height - h) / 2.0).max(12.0);
+                (w, h, x, y)
+            };
+
+            let target = NSRect::new(NSPoint::new(x, y), NSSize::new(w, h));
+            if animated {
+                NSAnimationContext::beginGrouping();
+                let ctx = NSAnimationContext::currentContext();
+                ctx.setDuration(0.22);
+                ctx.setAllowsImplicitAnimation(true);
+                ns_window.setFrame_display_animate(target, true, true);
+                NSAnimationContext::endGrouping();
+            } else {
+                ns_window.setFrame_display_animate(target, true, false);
+            }
+        })
+        .is_ok()
+}
+
 pub fn set_window_mode(app: &AppHandle, state: &AppState, mode: &str) -> Result<String> {
     let normalized = if mode == "expanded" {
         "expanded"
@@ -310,21 +377,37 @@ pub fn set_window_mode(app: &AppHandle, state: &AppState, mode: &str) -> Result<
     }
 
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
-        let (w, h) = if normalized == "expanded" {
-            (EXPANDED_WIDTH, EXPANDED_HEIGHT)
-        } else {
-            (COMPACT_WIDTH, COMPACT_HEIGHT)
-        };
+        let was_visible = window.is_visible().unwrap_or(false);
         if normalized == "compact" || prev_mode != normalized {
             state.pinned.store(false, Ordering::Relaxed);
         }
         let pinned = state.pinned.load(Ordering::Relaxed);
-        let _ = window.set_size(Size::Logical(LogicalSize::new(w, h)));
         apply_window_chrome(&window, normalized, pinned);
-        if normalized == "compact" || prev_mode != normalized {
-            position_for_current_mode(app, &window);
+
+        let anchor_x = state.tray_anchor_x.lock().ok().and_then(|g| *g);
+        let should_animate = was_visible && prev_mode != normalized;
+
+        #[cfg(target_os = "macos")]
+        let handled = apply_macos_window_frame(&window, normalized, anchor_x, should_animate);
+        #[cfg(not(target_os = "macos"))]
+        let handled = {
+            let _ = (anchor_x, should_animate);
+            false
+        };
+
+        if !handled {
+            let (w, h) = if normalized == "expanded" {
+                (EXPANDED_WIDTH, EXPANDED_HEIGHT)
+            } else {
+                (COMPACT_WIDTH, COMPACT_HEIGHT)
+            };
+            let _ = window.set_size(Size::Logical(LogicalSize::new(w, h)));
+            if normalized == "compact" || prev_mode != normalized {
+                position_for_current_mode(app, &window);
+            }
         }
-        if window.is_visible().unwrap_or(false) {
+
+        if was_visible {
             let _ = window.set_focus();
         }
     }

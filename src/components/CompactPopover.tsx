@@ -20,6 +20,7 @@ import {
   filterTodosByProject,
   formatRelativeTime,
   isIssueAssignedToUser,
+  isIssueCompleted,
   isMissingActualTime,
   isMrRelevantToUser,
 } from "../utils/boardHelpers";
@@ -218,8 +219,12 @@ export function CompactPopover() {
     return enabledProjects.map((proj) => {
       const snap = snapshots[proj.id];
       const acc = accountsById.get(proj.accountId);
+      const board =
+        snap?.boards.find((b) => b.id === snap.activeBoardId) ??
+        snap?.boards[0] ??
+        null;
       const items = (snap?.issues ?? [])
-        .filter((i) => i.state === "opened")
+        .filter((i) => i.state === "opened" && !isIssueCompleted(i, board, proj.doneLabels))
         .filter((i) =>
           scopeFilter === "mine"
             ? isIssueAssignedToUser(i, acc?.userId, acc?.username)

@@ -26,6 +26,7 @@ type SettingsTab = "accounts" | "ai" | "general";
 export function SettingsModal() {
   const showSettings = useCollieStore((s) => s.showSettings);
   const settings = useCollieStore((s) => s.settings);
+  const snapshots = useCollieStore((s) => s.snapshots);
   const setShowSettings = useCollieStore((s) => s.setShowSettings);
   const saveSettings = useCollieStore((s) => s.saveSettings);
   const reloadSettingsOnly = useCollieStore((s) => s.reloadSettingsOnly);
@@ -273,6 +274,7 @@ export function SettingsModal() {
         "review::changes-requested",
         "review::approved",
       ],
+      doneLabels: [],
       enabled: true,
     };
     setDraft((prev) =>
@@ -829,6 +831,61 @@ export function SettingsModal() {
                               }
                             />
                           </label>
+
+                          <div className="space-y-1.5 col-span-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <span style={{ color: "var(--collie-text-secondary)" }}>
+                                完成判定标签（到哪些列算完成）
+                              </span>
+                              {(proj.doneLabels?.length ?? 0) > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateProject(proj.id, { doneLabels: [] })
+                                  }
+                                  className="text-[11.5px] hover:underline"
+                                  style={{ color: "var(--collie-text-muted)" }}
+                                >
+                                  恢复默认
+                                </button>
+                              )}
+                            </div>
+
+                            <DoneLabelsEditor
+                              doneLabels={proj.doneLabels ?? []}
+                              boardLabelColumns={
+                                snapshots[proj.id]?.boards
+                                  .flatMap((b) => b.lists)
+                                  .filter(
+                                    (l) =>
+                                      l.listType === "label" &&
+                                      Boolean(l.labelName)
+                                  )
+                                  .reduce<Array<{ name: string; color: string }>>(
+                                    (acc, l) => {
+                                      const name = l.labelName!;
+                                      if (!acc.some((x) => x.name === name)) {
+                                        acc.push({
+                                          name,
+                                          color: l.color || "#64748b",
+                                        });
+                                      }
+                                      return acc;
+                                    },
+                                    []
+                                  ) ?? []
+                              }
+                              onChange={(next) =>
+                                updateProject(proj.id, { doneLabels: next })
+                              }
+                            />
+                            <p
+                              className="text-[11.5px] leading-[1.45]"
+                              style={{ color: "var(--collie-text-muted)" }}
+                            >
+                              留空默认将「已完成 / Done / 已验收 / Closed」视为完成；总览会自动隐藏已完成 Issue，Milestone 进度按此统计。
+                            </p>
+                          </div>
                         </div>
                       </div>
                     ))}
@@ -1227,5 +1284,88 @@ function ReviewLabelsInput({
       placeholder="review::pending, review::approved"
       className="glass-input w-full h-9 px-2.5 rounded-lg text-[13px] font-mono"
     />
+  );
+}
+
+function DoneLabelsEditor({
+  doneLabels,
+  boardLabelColumns,
+  onChange,
+}: {
+  doneLabels: string[];
+  boardLabelColumns: Array<{ name: string; color: string }>;
+  onChange: (next: string[]) => void;
+}) {
+  const [text, setText] = useState(() => doneLabels.join(", "));
+
+  useEffect(() => {
+    setText(doneLabels.join(", "));
+  }, [doneLabels.join(",")]);
+
+  const toggleColumn = (colName: string) => {
+    const exists = doneLabels.some(
+      (l) => l.trim().toLowerCase() === colName.trim().toLowerCase()
+    );
+    const next = exists
+      ? doneLabels.filter(
+          (l) => l.trim().toLowerCase() !== colName.trim().toLowerCase()
+        )
+      : [...doneLabels, colName];
+    onChange(next);
+  };
+
+  return (
+    <div className="space-y-2">
+      {boardLabelColumns.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
+          {boardLabelColumns.map((col) => {
+            const active = doneLabels.some(
+              (l) => l.trim().toLowerCase() === col.name.trim().toLowerCase()
+            );
+            return (
+              <button
+                key={col.name}
+                type="button"
+                onClick={() => toggleColumn(col.name)}
+                className="h-7 px-2.5 rounded-lg text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors border"
+                style={{
+                  background: active
+                    ? "var(--collie-accent-soft)"
+                    : "var(--collie-glass-strong)",
+                  borderColor: active
+                    ? "var(--collie-accent)"
+                    : "var(--collie-border-strong)",
+                  color: active
+                    ? "var(--collie-accent-text)"
+                    : "var(--collie-text-secondary)",
+                }}
+              >
+                <span
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{ backgroundColor: col.color }}
+                />
+                <span>{col.name}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+      <input
+        type="text"
+        value={text}
+        onChange={(e) => {
+          const raw = e.target.value;
+          setText(raw);
+          onChange(
+            raw
+              .split(/[,，]/)
+              .map((s) => s.trim())
+              .filter(Boolean)
+          );
+        }}
+        placeholder="留空用默认，或点击上方列标签 / 手动输入（逗号分隔，如 Done, 已验收）"
+        className="glass-input w-full h-9 px-2.5 rounded-lg text-[12.5px] font-mono"
+      />
+    </div>
   );
 }

@@ -25,6 +25,7 @@ export interface ProjectConfig {
   defaultBoardId?: number | null;
   reviewLabelPrefix: string;
   reviewLabels: string[];
+  doneLabels?: string[];
   enabled: boolean;
 }
 

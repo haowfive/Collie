@@ -24,14 +24,20 @@ export function MilestoneBar({ project, snapshot, board }: MilestoneBarProps) {
   const setMilestoneFilter = useCollieStore((s) => s.setMilestoneFilter);
   const setMemberFilter = useCollieStore((s) => s.setMemberFilter);
 
+  const [milestoneMenuOpen, setMilestoneMenuOpen] = useState(false);
   const [memberPickerOpen, setMemberPickerOpen] = useState(false);
   const [memberQuery, setMemberQuery] = useState("");
+  const milestoneMenuRef = useRef<HTMLDivElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const onOutside = (e: MouseEvent) => {
-      if (pickerRef.current && !pickerRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (milestoneMenuRef.current && !milestoneMenuRef.current.contains(target)) {
+        setMilestoneMenuOpen(false);
+      }
+      if (pickerRef.current && !pickerRef.current.contains(target)) {
         setMemberPickerOpen(false);
       }
     };
@@ -69,8 +75,21 @@ export function MilestoneBar({ project, snapshot, board }: MilestoneBarProps) {
       }
       return true;
     });
-    return computeMilestoneProgress(board, scopedIssues, milestoneFilter);
-  }, [board, snapshot.issues, milestoneFilter, memberFilter, scopeFilter, account]);
+    return computeMilestoneProgress(
+      board,
+      scopedIssues,
+      milestoneFilter,
+      project.doneLabels
+    );
+  }, [
+    board,
+    snapshot.issues,
+    milestoneFilter,
+    memberFilter,
+    scopeFilter,
+    account,
+    project.doneLabels,
+  ]);
 
   const scopedTotalCount = useMemo(() => {
     if (milestoneFilter === null) return snapshot.issues.length;
@@ -128,6 +147,11 @@ export function MilestoneBar({ project, snapshot, board }: MilestoneBarProps) {
     return "未指派".includes(q) || "unassigned".includes(q);
   }, [memberQuery]);
 
+  const selectedMilestone = useMemo(
+    () => snapshot.milestones.find((ms) => ms.id === milestoneFilter) ?? null,
+    [snapshot.milestones, milestoneFilter]
+  );
+
   return (
     <div
       className="px-6 py-4 border-b flex flex-wrap items-center gap-6 shrink-0 relative z-20"
@@ -136,30 +160,124 @@ export function MilestoneBar({ project, snapshot, board }: MilestoneBarProps) {
         background: "var(--collie-shell-bg)",
       }}
     >
-      {/* Milestone Selector */}
-      <div className="flex items-center gap-2 shrink-0">
-        <Flag
-          className="w-4 h-4 shrink-0"
-          strokeWidth={1.6}
-          style={{ color: "var(--collie-text-muted)" }}
-        />
-        <select
-          value={milestoneFilter ?? ""}
-          onChange={(e) =>
-            setMilestoneFilter(e.target.value ? Number(e.target.value) : null)
-          }
-          className="collie-ghost h-8 px-2 rounded-lg text-[13.5px] font-medium max-w-[200px] cursor-pointer"
+      {/* Milestone Selector (matches TopBar project dropdown style) */}
+      <div className="relative shrink-0" ref={milestoneMenuRef}>
+        <button
+          type="button"
+          onClick={() => setMilestoneMenuOpen((v) => !v)}
+          className="collie-ghost h-9 px-2.5 rounded-lg flex items-center gap-2 text-[14px] font-semibold max-w-[260px]"
           style={{ color: "var(--collie-text-primary)" }}
           aria-label="选择 Milestone"
         >
-          <option value="">全部 Milestone</option>
-          {snapshot.milestones.map((ms) => (
-            <option key={ms.id} value={ms.id}>
-              {ms.title}
-              {ms.dueDate ? ` · ${ms.dueDate}` : ""}
-            </option>
-          ))}
-        </select>
+          <Flag
+            className="w-4 h-4 shrink-0"
+            strokeWidth={1.6}
+            style={{ color: "var(--collie-text-muted)" }}
+          />
+          <span className="truncate">
+            {selectedMilestone ? selectedMilestone.title : "全部 Milestone"}
+          </span>
+          {selectedMilestone?.dueDate && (
+            <span className="collie-mono-meta shrink-0">
+              {selectedMilestone.dueDate.slice(5)}
+            </span>
+          )}
+          <ChevronDown
+            className="w-4 h-4 shrink-0"
+            strokeWidth={1.6}
+            style={{ color: "var(--collie-text-muted)" }}
+          />
+        </button>
+
+        {milestoneMenuOpen && (
+          <div className="glass-popover absolute left-0 top-11 w-72 rounded-xl p-1.5 z-50">
+            <button
+              type="button"
+              onClick={() => {
+                setMilestoneFilter(null);
+                setMilestoneMenuOpen(false);
+              }}
+              className="w-full px-3 py-2 rounded-lg flex items-center justify-between text-left text-[13.5px] transition-colors"
+              style={{
+                background:
+                  milestoneFilter === null
+                    ? "var(--collie-accent-soft)"
+                    : "transparent",
+                color:
+                  milestoneFilter === null
+                    ? "var(--collie-accent-text)"
+                    : "var(--collie-text-primary)",
+              }}
+            >
+              <span className="font-medium">全部 Milestone</span>
+              {milestoneFilter === null && (
+                <Check className="w-4 h-4" strokeWidth={1.6} />
+              )}
+            </button>
+
+            {snapshot.milestones.length > 0 && (
+              <div
+                className="my-1.5 border-t"
+                style={{ borderColor: "var(--collie-border)" }}
+              />
+            )}
+
+            <div className="max-h-64 overflow-y-auto collie-scroll space-y-0.5">
+              {snapshot.milestones.map((ms) => {
+                const isSelected = milestoneFilter === ms.id;
+                return (
+                  <button
+                    key={ms.id}
+                    type="button"
+                    onClick={() => {
+                      setMilestoneFilter(ms.id);
+                      setMilestoneMenuOpen(false);
+                    }}
+                    className="w-full px-3 py-2 rounded-lg flex items-center justify-between gap-2 text-left transition-colors hover:bg-[var(--collie-glass-subtle)]"
+                    style={{
+                      background: isSelected
+                        ? "var(--collie-accent-soft)"
+                        : "transparent",
+                    }}
+                  >
+                    <div className="min-w-0">
+                      <div
+                        className="truncate text-[13.5px] font-medium"
+                        style={{
+                          color: isSelected
+                            ? "var(--collie-accent-text)"
+                            : "var(--collie-text-primary)",
+                        }}
+                      >
+                        {ms.title}
+                      </div>
+                      {ms.dueDate && (
+                        <div className="collie-mono-meta mt-0.5">
+                          截止 {ms.dueDate}
+                        </div>
+                      )}
+                    </div>
+                    {isSelected && (
+                      <Check
+                        className="w-4 h-4 shrink-0"
+                        strokeWidth={1.6}
+                        style={{ color: "var(--collie-accent)" }}
+                      />
+                    )}
+                  </button>
+                );
+              })}
+              {snapshot.milestones.length === 0 && (
+                <div
+                  className="px-3 py-4 text-[13px] text-center"
+                  style={{ color: "var(--collie-text-muted)" }}
+                >
+                  暂无活跃 Milestone
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* 20px Tabular Completion + Clean 6px Segmented Bar */}

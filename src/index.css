@@ -288,8 +288,24 @@
   animation: collie-tail-wag 660ms cubic-bezier(0.37, 0, 0.63, 1);
 }
 
+@keyframes collie-mode-enter {
+  0% {
+    opacity: 0;
+    transform: translateY(4px) scale(0.992);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.collie-mode-enter {
+  animation: collie-mode-enter 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 @media (prefers-reduced-motion: reduce) {
-  .collie-animate-wag {
+  .collie-animate-wag,
+  .collie-mode-enter {
     animation: none;
   }
 }

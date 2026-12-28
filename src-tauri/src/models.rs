@@ -51,6 +51,8 @@ pub struct ProjectConfig {
     pub review_label_prefix: String,
     #[serde(default)]
     pub review_labels: Vec<String>,
+    #[serde(default)]
+    pub done_labels: Vec<String>,
     #[serde(default = "default_true")]
     pub enabled: bool,
 }

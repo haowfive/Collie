@@ -82,6 +82,7 @@ const PLANNING_KEYWORDS = [
 const DONE_KEYWORDS = [
   "已完成",
   "完成",
+  "已验收",
   "已关闭",
   "done",
   "completed",
@@ -245,12 +246,58 @@ export function findPrimaryListForIssue(
   return orderedLists.find((l) => l.listType === "backlog") ?? null;
 }
 
-export function isListCompleted(list: BoardList): boolean {
+function matchesConfiguredDoneLabels(
+  value: string,
+  doneLabels?: string[]
+): boolean {
+  if (!doneLabels || doneLabels.length === 0) return false;
+  const target = value.trim().toLowerCase();
+  if (!target) return false;
+  return doneLabels.some((lbl) => lbl.trim().toLowerCase() === target);
+}
+
+export function isListCompleted(
+  list: BoardList,
+  doneLabels?: string[]
+): boolean {
   if (list.listType === "closed") return true;
+  const configured = (doneLabels ?? []).filter((l) => l.trim().length > 0);
+  if (configured.length > 0) {
+    if (list.labelName && matchesConfiguredDoneLabels(list.labelName, configured)) {
+      return true;
+    }
+    return matchesConfiguredDoneLabels(list.title, configured);
+  }
   if (list.labelName && matchesAnyKeyword(list.labelName, DONE_KEYWORDS)) {
     return true;
   }
   return matchesAnyKeyword(list.title, DONE_KEYWORDS);
+}
+
+export function isIssueCompleted(
+  issue: IssueItem,
+  board?: BoardInfo | null,
+  doneLabels?: string[]
+): boolean {
+  if (issue.state === "closed") return true;
+  const configured = (doneLabels ?? []).filter((l) => l.trim().length > 0);
+  if (configured.length > 0) {
+    if (issue.labels.some((l) => matchesConfiguredDoneLabels(l.name, configured))) {
+      return true;
+    }
+    if (board) {
+      const primary = findPrimaryListForIssue(board, issue);
+      if (primary && isListCompleted(primary, configured)) return true;
+    }
+    return false;
+  }
+  if (board) {
+    const primary = findPrimaryListForIssue(board, issue);
+    if (primary) {
+      return isListCompleted(primary);
+    }
+  }
+  return issue.labels.some((l) => matchesAnyKeyword(l.name, DONE_KEYWORDS));
 }
 
 export function isTimeReminderTargetList(list: BoardList): boolean {
@@ -285,7 +332,8 @@ export function findInProgressList(board: BoardInfo): BoardList | null {
 export function computeMilestoneProgress(
   board: BoardInfo,
   issues: IssueItem[],
-  milestoneId: number | null
+  milestoneId: number | null,
+  doneLabels?: string[]
 ): MilestoneProgressSummary {
   const scoped =
     milestoneId === null
@@ -303,7 +351,7 @@ export function computeMilestoneProgress(
     const primaryList = findPrimaryListForIssue(board, issue);
     if (primaryList) {
       counts.set(primaryList.id, (counts.get(primaryList.id) ?? 0) + 1);
-      if (issue.state === "closed" || isListCompleted(primaryList)) {
+      if (issue.state === "closed" || isListCompleted(primaryList, doneLabels)) {
         completed += 1;
       }
     } else if (issue.state === "closed") {

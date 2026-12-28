@@ -82,6 +82,7 @@ impl DemoStore {
                 "review::changes-requested".to_string(),
                 "review::approved".to_string(),
             ],
+            done_labels: vec![],
             enabled: true,
         };
 
@@ -96,6 +97,7 @@ impl DemoStore {
             default_board_id: Some(2001),
             review_label_prefix: "review::".to_string(),
             review_labels: vec![],
+            done_labels: vec![],
             enabled: true,
         };
 

@@ -1112,6 +1112,9 @@ export const mockBridge = {
     };
   },
 
+  async getWindowMode(): Promise<"compact" | "expanded"> {
+    return "expanded";
+  },
   async setWindowMode(
     mode: "compact" | "expanded"
   ): Promise<"compact" | "expanded"> {

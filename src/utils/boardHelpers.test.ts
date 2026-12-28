@@ -7,6 +7,7 @@ import {
   computeMilestoneProgress,
   computeWeeklyPresetRange,
   filterTodosByProject,
+  isIssueCompleted,
   isMissingActualTime,
   isTimeReminderTargetList,
   searchIssuesAndMrs,
@@ -165,6 +166,26 @@ describe("computeMilestoneProgress", () => {
       percentage: 0,
       segments: [],
     });
+  });
+
+  it("respects custom per-project doneLabels for milestone progress and completed issue detection", () => {
+    const ms1 = { id: 10, iid: 1, title: "v1.4", state: "active" };
+    const issues = [
+      makeIssue({ iid: 1, milestone: ms1, labels: [{ name: "进行中", color: "#3b82f6" }] }),
+      makeIssue({ iid: 2, milestone: ms1, labels: [{ name: "验收中", color: "#f59e0b" }] }),
+      makeIssue({ iid: 3, milestone: ms1, labels: [{ name: "已完成", color: "#10b981" }] }),
+      makeIssue({ iid: 4, milestone: ms1, state: "closed" }),
+    ];
+
+    // When custom doneLabels includes 验收中 + 已完成, 3 of 4 issues count as completed (75%).
+    const summary = computeMilestoneProgress(board, issues, 10, ["验收中", "已完成"]);
+    expect(summary.completed).toBe(3);
+    expect(summary.percentage).toBe(75);
+
+    expect(isIssueCompleted(issues[0], board, ["验收中", "已完成"])).toBe(false);
+    expect(isIssueCompleted(issues[1], board, ["验收中", "已完成"])).toBe(true);
+    expect(isIssueCompleted(issues[2], board, ["验收中", "已完成"])).toBe(true);
+    expect(isIssueCompleted(issues[3], board, ["验收中", "已完成"])).toBe(true);
   });
 });
 

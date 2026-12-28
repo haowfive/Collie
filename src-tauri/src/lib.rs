@@ -169,6 +169,7 @@ impl AppState {
                 default_board_id: None,
                 review_label_prefix: "review::".to_string(),
                 review_labels: vec![],
+                done_labels: vec![],
                 enabled: false,
             };
             return Ok((synthetic, account, token));
@@ -1325,6 +1326,16 @@ async fn generate_weekly_report(
 }
 
 #[tauri::command]
+fn get_window_mode(state: State<'_, AppState>) -> Result<String, String> {
+    let mode = state
+        .window_mode
+        .lock()
+        .map(|g| g.clone())
+        .unwrap_or_else(|_| "compact".to_string());
+    Ok(mode)
+}
+
+#[tauri::command]
 fn set_window_mode(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -1412,6 +1423,7 @@ pub fn run() {
             add_spent_time,
             collect_weekly_materials,
             generate_weekly_report,
+            get_window_mode,
             set_window_mode,
             set_window_pinned,
             hide_main_window,

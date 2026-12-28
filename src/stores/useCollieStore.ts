@@ -181,18 +181,25 @@ export const useCollieStore = create<CollieState>((set, get) => ({
 
   bootstrap: async () => {
     try {
-      const settings = await api.getSettings();
+      const [settings, runtimeMode] = await Promise.all([
+        api.getSettings(),
+        api.getWindowMode().catch(() => null),
+      ]);
       const boardIds: Record<string, number> = {};
       for (const p of settings.projects) {
         if (p.defaultBoardId != null) {
           boardIds[p.id] = p.defaultBoardId;
         }
       }
-      set({
+      set((state) => ({
         settings,
         activeBoardIds: boardIds,
+        windowMode:
+          runtimeMode === "expanded" || runtimeMode === "compact"
+            ? runtimeMode
+            : state.windowMode,
         initialized: true,
-      });
+      }));
 
       const enabledProjects = settings.projects.filter((p) => p.enabled);
 

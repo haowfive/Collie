@@ -57,9 +57,13 @@ export function App() {
     }
   }, [settings?.theme]);
 
-  // Keyboard shortcuts: Cmd+K quick search, Cmd+R sync, Escape cascade
+  // Keyboard shortcuts: Cmd+K quick search, Cmd+R sync, block WebView reload (F5 / Shift+Cmd+R / contextmenu), Escape cascade
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "F5") {
+        e.preventDefault();
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setShowQuickSearch(true);
@@ -75,8 +79,23 @@ export function App() {
         closeTopOverlayOrHide();
       }
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    const onContextMenu = (e: MouseEvent) => {
+      const el = e.target as HTMLElement | null;
+      const isEditable = Boolean(
+        el?.closest("input, textarea, [contenteditable='true']")
+      );
+      const hasSelection = Boolean(window.getSelection()?.toString().trim());
+      // Suppress WKWebView's native Reload menu outside text fields / selections.
+      if (!isEditable && !hasSelection) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, { capture: true });
+    window.addEventListener("contextmenu", onContextMenu);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, { capture: true });
+      window.removeEventListener("contextmenu", onContextMenu);
+    };
   }, [syncActive, setShowQuickSearch, closeTopOverlayOrHide]);
 
   // Focus & visibility-driven silent sync + Tauri tray events (zero polling timers)
@@ -144,67 +163,72 @@ export function App() {
           : undefined
       }
     >
-      {windowMode === "compact" ? (
-        <CompactPopover />
-      ) : (
-        <>
-          <TopBar />
+      <div
+        key={windowMode}
+        className="flex-1 min-h-0 flex flex-col overflow-hidden collie-mode-enter"
+      >
+        {windowMode === "compact" ? (
+          <CompactPopover />
+        ) : (
+          <>
+            <TopBar />
 
-          <div className="flex-1 min-h-0 flex overflow-hidden">
-            <main className="flex-1 min-w-0 flex flex-col overflow-hidden">
-              {!initialized ? (
-                <div
-                  className="flex-1 flex items-center justify-center gap-2 text-[13.5px]"
-                  style={{ color: "var(--collie-text-muted)" }}
-                >
-                  <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.6} />
-                  正在加载 Collie
-                </div>
-              ) : activeView === "overview" || !activeProject ? (
-                <OverviewPage />
-              ) : !activeSnapshot ? (
-                <div
-                  className="flex-1 flex items-center justify-center gap-2 text-[13.5px]"
-                  style={{ color: "var(--collie-text-muted)" }}
-                >
-                  <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.6} />
-                  正在同步「{activeProject.name}」
-                </div>
-              ) : (
-                <>
-                  {activeTab === "board" && (
-                    <MilestoneBar
-                      project={activeProject}
-                      snapshot={activeSnapshot}
-                      board={activeBoard}
-                    />
-                  )}
-                  <div className="flex-1 min-h-0 overflow-hidden">
-                    {activeTab === "mrs" ? (
-                      <MrList project={activeProject} snapshot={activeSnapshot} />
-                    ) : activeBoard ? (
-                      <IssueBoard
+            <div className="flex-1 min-h-0 flex overflow-hidden">
+              <main className="flex-1 min-w-0 flex flex-col overflow-hidden">
+                {!initialized ? (
+                  <div
+                    className="flex-1 flex items-center justify-center gap-2 text-[13.5px]"
+                    style={{ color: "var(--collie-text-muted)" }}
+                  >
+                    <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.6} />
+                    正在加载 Collie
+                  </div>
+                ) : activeView === "overview" || !activeProject ? (
+                  <OverviewPage />
+                ) : !activeSnapshot ? (
+                  <div
+                    className="flex-1 flex items-center justify-center gap-2 text-[13.5px]"
+                    style={{ color: "var(--collie-text-muted)" }}
+                  >
+                    <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.6} />
+                    正在同步「{activeProject.name}」
+                  </div>
+                ) : (
+                  <>
+                    {activeTab === "board" && (
+                      <MilestoneBar
                         project={activeProject}
                         snapshot={activeSnapshot}
                         board={activeBoard}
                       />
-                    ) : (
-                      <div
-                        className="h-full flex items-center justify-center text-[13.5px]"
-                        style={{ color: "var(--collie-text-muted)" }}
-                      >
-                        暂无可用 Issue 看板
-                      </div>
                     )}
-                  </div>
-                </>
-              )}
-            </main>
+                    <div className="flex-1 min-h-0 overflow-hidden">
+                      {activeTab === "mrs" ? (
+                        <MrList project={activeProject} snapshot={activeSnapshot} />
+                      ) : activeBoard ? (
+                        <IssueBoard
+                          project={activeProject}
+                          snapshot={activeSnapshot}
+                          board={activeBoard}
+                        />
+                      ) : (
+                        <div
+                          className="h-full flex items-center justify-center text-[13.5px]"
+                          style={{ color: "var(--collie-text-muted)" }}
+                        >
+                          暂无可用 Issue 看板
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
+              </main>
 
-            <DetailDrawer />
-          </div>
-        </>
-      )}
+              <DetailDrawer />
+            </div>
+          </>
+        )}
+      </div>
 
       {/* Modals & Floating Notifications */}
       <QuickSearchModal />
