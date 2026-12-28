@@ -88,6 +88,22 @@ export function CollieMark({
   );
 }
 
+function hexLuminance(hexColor: string): number | null {
+  const clean = hexColor.replace("#", "").trim();
+  if (!/^[0-9a-fA-F]{3}$|^[0-9a-fA-F]{6}$/.test(clean)) return null;
+  const full =
+    clean.length === 3
+      ? clean
+          .split("")
+          .map((c) => c + c)
+          .join("")
+      : clean;
+  const r = parseInt(full.slice(0, 2), 16);
+  const g = parseInt(full.slice(2, 4), 16);
+  const b = parseInt(full.slice(4, 6), 16);
+  return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+}
+
 export function LabelChip({
   label,
   compact = false,
@@ -95,16 +111,35 @@ export function LabelChip({
   label: LabelInfo;
   compact?: boolean;
 }) {
-  const dotColor = label.color || "#64748b";
+  const baseColor = label.color?.trim() || "#64748b";
+  const lum = hexLuminance(baseColor);
+  const isVeryLight = lum !== null && lum > 0.72;
+  const isVeryDark = lum !== null && lum < 0.28;
+
+  const dotColor = isVeryLight
+    ? `color-mix(in srgb, ${baseColor} 72%, #92400e)`
+    : baseColor;
+  const background = isVeryLight
+    ? `color-mix(in srgb, ${baseColor} 22%, transparent)`
+    : `color-mix(in srgb, ${baseColor} 13%, transparent)`;
+  const borderColor = isVeryLight
+    ? `color-mix(in srgb, ${baseColor} 48%, transparent)`
+    : `color-mix(in srgb, ${baseColor} 30%, transparent)`;
+  const textColor = isVeryLight
+    ? `color-mix(in srgb, ${baseColor} 36%, var(--collie-text-primary))`
+    : isVeryDark
+      ? `color-mix(in srgb, ${baseColor} 70%, var(--collie-text-primary))`
+      : `color-mix(in srgb, ${baseColor} 80%, var(--collie-text-primary))`;
+
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-md font-medium leading-none truncate max-w-[140px] ${
-        compact ? "px-1.5 py-1 text-[11.5px]" : "px-2 py-1 text-[12px]"
+      className={`inline-flex items-center gap-1.5 rounded-md font-medium leading-none truncate max-w-[160px] ${
+        compact ? "px-2 py-1 text-[11.5px]" : "px-2.5 py-1 text-[12px]"
       }`}
       style={{
-        background: "var(--collie-glass-subtle)",
-        border: "1px solid var(--collie-border)",
-        color: "var(--collie-text-secondary)",
+        background,
+        border: `1px solid ${borderColor}`,
+        color: textColor,
       }}
       title={label.name}
     >

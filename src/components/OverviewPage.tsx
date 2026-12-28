@@ -435,15 +435,46 @@ export function OverviewPage() {
                                 </span>
                               </div>
 
-                              <div className="flex items-center gap-2.5 shrink-0">
+                              <div className="flex items-center gap-2 shrink-0">
+                                {issue.labels
+                                  .filter((l) => l.name !== columnTitle)
+                                  .slice(0, 1)
+                                  .map((lbl) => (
+                                    <LabelChip
+                                      key={lbl.name}
+                                      label={lbl}
+                                      compact
+                                    />
+                                  ))}
                                 {columnTitle && (
-                                  <span className="collie-mono-meta">
-                                    {columnTitle}
+                                  <LabelChip
+                                    label={{
+                                      name: columnTitle,
+                                      color: columnColor || "#64748b",
+                                    }}
+                                    compact
+                                  />
+                                )}
+                                {issue.hasMentionForMe && (
+                                  <span
+                                    className="inline-flex items-center gap-1 px-1.5 py-1 rounded-md text-[11.5px] font-medium leading-none"
+                                    style={{
+                                      background: "var(--collie-danger-soft)",
+                                      color: "var(--collie-danger)",
+                                    }}
+                                  >
+                                    <span
+                                      className="w-1.5 h-1.5 rounded-full"
+                                      style={{
+                                        background: "var(--collie-danger)",
+                                      }}
+                                    />
+                                    @我
                                   </span>
                                 )}
                                 {missingTime && (
                                   <span
-                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11.5px] font-medium leading-none"
+                                    className="inline-flex items-center gap-1 px-1.5 py-1 rounded-md text-[11.5px] font-medium leading-none"
                                     style={{
                                       background: "var(--collie-warning-soft)",
                                       color: "var(--collie-warning)",
