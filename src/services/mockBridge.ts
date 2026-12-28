@@ -1126,24 +1126,6 @@ export const mockBridge = {
           selected: true,
         });
       }
-      for (const mr of snap.mergeRequests) {
-        if (perspective === "personal" && mr.author?.id !== USER_ME.id) {
-          continue;
-        }
-        items.push({
-          key: `mr:${pid}:${mr.iid}`,
-          kind: "mr",
-          projectId: pid,
-          projectName: mr.projectName,
-          iid: mr.iid,
-          title: mr.title,
-          statusTag: mr.reviewLabels[0]?.name ?? mr.state,
-          timeSpentHuman: null,
-          updatedAt: mr.updatedAt,
-          webUrl: mr.webUrl,
-          selected: true,
-        });
-      }
     }
     return items;
   },

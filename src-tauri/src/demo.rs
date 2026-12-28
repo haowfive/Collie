@@ -1379,7 +1379,6 @@ impl DemoStore {
                 .map(|v| v.as_slice());
             all_items.extend(ai_runner::filter_weekly_materials(
                 &snap.issues,
-                &snap.merge_requests,
                 start_date,
                 end_date,
                 perspective,

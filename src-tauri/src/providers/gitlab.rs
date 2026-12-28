@@ -1413,7 +1413,7 @@ pub async fn fetch_weekly_project_items(
     token: &str,
     project: &ProjectConfig,
     start_date: &str,
-) -> Result<(Vec<IssueItem>, Vec<MergeRequestItem>)> {
+) -> Result<Vec<IssueItem>> {
     let pid = project.remote_project_id;
     // Subtract 1 day as UTC timezone safety buffer; local-date filtering runs afterwards.
     let buffered_start = chrono::NaiveDate::parse_from_str(start_date, "%Y-%m-%d")
@@ -1429,31 +1429,17 @@ pub async fn fetch_weekly_project_items(
             "/projects/{pid}/issues?scope=all&updated_after={after}&per_page=100&with_labels_details=true&order_by=updated_at&sort=desc"
         ),
     );
-    let mrs_url = api_url(
-        account,
-        &format!(
-            "/projects/{pid}/merge_requests?scope=all&updated_after={after}&per_page=100&with_labels_details=true&order_by=updated_at&sort=desc"
-        ),
-    );
 
-    let (issues_res, mrs_res) = tokio::join!(
-        get_json::<Vec<RawGitLabIssue>>(client, &issues_url, token),
-        get_json::<Vec<RawGitLabMr>>(client, &mrs_url, token),
-    );
-
+    let issues_res = get_json::<Vec<RawGitLabIssue>>(client, &issues_url, token).await?;
     let empty_labels = HashMap::new();
     let empty_todos = HashMap::new();
 
-    let issues = issues_res?
+    let issues = issues_res
         .into_iter()
         .map(|i| map_issue(i, project, &empty_labels, &empty_todos))
         .collect();
-    let mrs = mrs_res?
-        .into_iter()
-        .map(|m| map_mr(m, project, &empty_labels, &empty_todos))
-        .collect();
 
-    Ok((issues, mrs))
+    Ok(issues)
 }
 
 #[cfg(test)]

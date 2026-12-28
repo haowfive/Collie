@@ -1330,7 +1330,7 @@ async fn collect_weekly_materials(
                 .cloned()
         });
 
-        let (issues, mrs) = match (
+        let issues = match (
             token,
             state.http_client_for_account_with_min_timeout(&account, 5),
         ) {
@@ -1338,15 +1338,11 @@ async fn collect_weekly_materials(
                 match gitlab::fetch_weekly_project_items(&client, &account, &tok, &project, &start_date)
                     .await
                 {
-                    Ok(pair) => pair,
-                    Err(_) => cached_snapshot
-                        .map(|s| (s.issues, s.merge_requests))
-                        .unwrap_or_default(),
+                    Ok(list) => list,
+                    Err(_) => cached_snapshot.map(|s| s.issues).unwrap_or_default(),
                 }
             }
-            _ => cached_snapshot
-                .map(|s| (s.issues, s.merge_requests))
-                .unwrap_or_default(),
+            _ => cached_snapshot.map(|s| s.issues).unwrap_or_default(),
         };
 
         let allowed_statuses = status_filters
@@ -1356,7 +1352,6 @@ async fn collect_weekly_materials(
 
         let items = ai_runner::filter_weekly_materials(
             &issues,
-            &mrs,
             &start_date,
             &end_date,
             &perspective,

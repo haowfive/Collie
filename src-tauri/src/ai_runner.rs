@@ -1,6 +1,6 @@
 use crate::models::{
-    AiConnectionTestResult, AppSettings, BoardInfo, IssueItem, MergeRequestItem,
-    WeeklyMaterialItem, WeeklyReportRequest, WeeklyReportResult,
+    AiConnectionTestResult, AppSettings, BoardInfo, IssueItem, WeeklyMaterialItem,
+    WeeklyReportRequest, WeeklyReportResult,
 };
 use crate::secrets::collie_home_dir;
 use anyhow::{anyhow, bail, Context, Result};
@@ -50,27 +50,6 @@ fn issue_belongs_to_user(
                 .unwrap_or(false)
     };
     issue.assignees.iter().any(|u| match_user(u.id, &u.username))
-}
-
-fn mr_belongs_to_user(
-    mr: &MergeRequestItem,
-    user_id: Option<u64>,
-    username: Option<&str>,
-) -> bool {
-    if user_id.is_none() && username.is_none() {
-        return true;
-    }
-    let match_user = |uid: u64, uname: &str| {
-        user_id.map(|id| id == uid).unwrap_or(false)
-            || username
-                .map(|u| u.eq_ignore_ascii_case(uname))
-                .unwrap_or(false)
-    };
-    mr.author
-        .as_ref()
-        .map(|u| match_user(u.id, &u.username))
-        .unwrap_or(false)
-        || mr.assignees.iter().any(|u| match_user(u.id, &u.username))
 }
 
 fn infer_issue_status_tag(issue: &IssueItem, board: Option<&BoardInfo>) -> String {
@@ -123,18 +102,6 @@ fn infer_issue_status_tag(issue: &IssueItem, board: Option<&BoardInfo>) -> Strin
         }
     }
     "待处理".to_string()
-}
-
-fn infer_mr_status_tag(mr: &MergeRequestItem) -> String {
-    match mr.state.as_str() {
-        "merged" => "已合并".to_string(),
-        "closed" => "已关闭".to_string(),
-        _ => mr
-            .review_labels
-            .first()
-            .map(|l| l.name.clone())
-            .unwrap_or_else(|| "评审中".to_string()),
-    }
 }
 
 pub const WEEKLY_CLOSED_STATUS_KEY: &str = "__closed__";
@@ -231,7 +198,6 @@ fn issue_matches_status_filter(issue: &IssueItem, allowed_statuses: &[String]) -
 #[allow(clippy::too_many_arguments)]
 pub fn filter_weekly_materials(
     issues: &[IssueItem],
-    mrs: &[MergeRequestItem],
     start_date: &str,
     end_date: &str,
     perspective: &str,
@@ -293,36 +259,6 @@ pub fn filter_weekly_materials(
             time_spent_seconds: issue.time_stats.total_time_spent,
             updated_at: issue.updated_at.clone(),
             web_url: issue.web_url.clone(),
-            selected: true,
-        });
-    }
-
-    for mr in mrs {
-        if is_personal && !mr_belongs_to_user(mr, user_id, username) {
-            continue;
-        }
-        let touched = in_date_range(&mr.updated_at, start_date, end_date)
-            || mr
-                .merged_at
-                .as_deref()
-                .map(|m| in_date_range(m, start_date, end_date))
-                .unwrap_or(false);
-        if !touched {
-            continue;
-        }
-        items.push(WeeklyMaterialItem {
-            key: format!("mr:{}:{}", mr.project_id, mr.iid),
-            kind: "mr".to_string(),
-            project_id: mr.project_id.clone(),
-            project_name: mr.project_name.clone(),
-            iid: mr.iid,
-            title: mr.title.clone(),
-            status_tag: infer_mr_status_tag(mr),
-            is_completed: mr.state == "merged" || mr.state == "closed",
-            time_spent_human: None,
-            time_spent_seconds: 0,
-            updated_at: mr.updated_at.clone(),
-            web_url: mr.web_url.clone(),
             selected: true,
         });
     }
@@ -416,7 +352,7 @@ pub fn compose_weekly_prompt(req: &WeeklyReportRequest) -> String {
         .collect();
 
     let materials_block = if material_lines.is_empty() {
-        "（暂无勾选的 Issue/MR 素材，请仅结合补充说明整理）".to_string()
+        "（暂无勾选的 Issue 素材，请仅结合补充说明整理）".to_string()
     } else {
         material_lines.join("\n")
     };
@@ -1701,7 +1637,6 @@ model = "should-not-override"
 
         let items = filter_weekly_materials(
             &issues,
-            &[],
             "2026-12-21",
             "2026-12-27",
             "manager",
@@ -1768,7 +1703,6 @@ model = "should-not-override"
         let allowed = vec!["Doing".to_string()];
         let items = filter_weekly_materials(
             &[authored_delegated, assigned_to_me],
-            &[],
             "2026-12-21",
             "2026-12-27",
             "personal",
