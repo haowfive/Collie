@@ -9,6 +9,7 @@ import {
   filterTodosByProject,
   isIssueCompleted,
   isMissingActualTime,
+  isMissingTimeReminderForUser,
   isTimeReminderTargetList,
   searchIssuesAndMrs,
 } from "./boardHelpers";
@@ -219,6 +220,50 @@ describe("isMissingActualTime & reminder target detection", () => {
       )
     ).toBe(false);
     expect(isMissingActualTime(makeIssue({ labels: [] }))).toBe(false);
+  });
+
+  it("only includes issues assigned to the current user in missing-time reminders", () => {
+    const me = { id: 99, username: "wuhao", name: "吴豪" };
+    const other = { id: 100, username: "alice", name: "Alice" };
+    const myActive = makeIssue({
+      labels: [{ name: "进行中", color: "#3b82f6" }],
+      assignees: [me],
+    });
+    const otherActive = makeIssue({
+      labels: [{ name: "进行中", color: "#3b82f6" }],
+      assignees: [other],
+    });
+    const unassignedActive = makeIssue({
+      labels: [{ name: "进行中", color: "#3b82f6" }],
+      assignees: [],
+    });
+    const myBacklog = makeIssue({
+      labels: [],
+      assignees: [me],
+    });
+
+    // Individual issue cards still flag any missing-time issue regardless of assignee
+    expect(isMissingActualTime(otherActive)).toBe(true);
+    expect(isMissingActualTime(unassignedActive)).toBe(true);
+
+    // Top-bar / modal reminders only include issues assigned to the current user
+    expect(isMissingTimeReminderForUser(myActive, 99, "wuhao")).toBe(true);
+    expect(isMissingTimeReminderForUser(otherActive, 99, "wuhao")).toBe(false);
+    expect(isMissingTimeReminderForUser(unassignedActive, 99, "wuhao")).toBe(
+      false
+    );
+    expect(isMissingTimeReminderForUser(myActive, null, null)).toBe(false);
+
+    // includeBacklog only expands to my own unstarted issues, never others'
+    expect(isMissingTimeReminderForUser(myBacklog, 99, "wuhao", false)).toBe(
+      false
+    );
+    expect(isMissingTimeReminderForUser(myBacklog, 99, "wuhao", true)).toBe(
+      true
+    );
+    expect(isMissingTimeReminderForUser(otherActive, 99, "wuhao", true)).toBe(
+      false
+    );
   });
 
   it("recognizes review/done/closed columns for missing-time drag reminder", () => {

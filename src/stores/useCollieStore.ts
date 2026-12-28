@@ -14,6 +14,7 @@ import type {
 } from "../types/collie";
 import {
   applyOptimisticMove,
+  isMissingTimeReminderForUser,
   isTimeReminderTargetList,
 } from "../utils/boardHelpers";
 
@@ -437,10 +438,16 @@ export const useCollieStore = create<CollieState>((set, get) => ({
       });
       get().updateIssueInSnapshot(projectId, authoritative);
 
+      const currentSettings = get().settings;
+      const proj = currentSettings?.projects.find((p) => p.id === projectId);
+      const acc = proj
+        ? currentSettings?.accounts.find((a) => a.id === proj.accountId)
+        : undefined;
+
       if (
         toList &&
         isTimeReminderTargetList(toList) &&
-        authoritative.timeStats.totalTimeSpent <= 0
+        isMissingTimeReminderForUser(authoritative, acc?.userId, acc?.username, true)
       ) {
         set({
           missingTimeBubble: {

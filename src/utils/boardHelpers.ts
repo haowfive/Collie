@@ -458,6 +458,24 @@ export function isMissingActualTime(issue: IssueItem): boolean {
   return false;
 }
 
+export function isMissingTimeReminderForUser(
+  issue: IssueItem,
+  userId?: number | null,
+  username?: string | null,
+  includeBacklog = false
+): boolean {
+  if (userId == null && !username) {
+    return false;
+  }
+  if (!isIssueAssignedToUser(issue, userId, username)) {
+    return false;
+  }
+  if (issue.timeStats.totalTimeSpent > 0) {
+    return false;
+  }
+  return includeBacklog ? true : isMissingActualTime(issue);
+}
+
 export function formatLocalDate(date: Date): string {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, "0");

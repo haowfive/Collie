@@ -18,8 +18,7 @@ import { useCollieStore } from "../stores/useCollieStore";
 import {
   filterTodosByProject,
   formatRelativeTime,
-  isIssueAssignedToUser,
-  isMissingActualTime,
+  isMissingTimeReminderForUser,
 } from "../utils/boardHelpers";
 import { CollieMark } from "./CollieMark";
 
@@ -126,22 +125,14 @@ export function TopBar() {
       if (!snap) continue;
       const acc = accountsById.get(proj.accountId);
       for (const issue of snap.issues) {
-        if (!isMissingActualTime(issue)) continue;
-        const limitToMine =
-          activeView === "overview"
-            ? proj.role === "participant" || scopeFilter === "mine"
-            : scopeFilter === "mine";
-        if (
-          limitToMine &&
-          !isIssueAssignedToUser(issue, acc?.userId, acc?.username)
-        ) {
+        if (!isMissingTimeReminderForUser(issue, acc?.userId, acc?.username)) {
           continue;
         }
         count += 1;
       }
     }
     return count;
-  }, [activeView, activeProject, enabledProjects, snapshots, settings, scopeFilter]);
+  }, [activeView, activeProject, enabledProjects, snapshots, settings]);
 
   const todos = useMemo(
     () =>
@@ -512,7 +503,7 @@ export function TopBar() {
                 }
               : undefined
           }
-          title="补录工时"
+          title="补录我的工时"
         >
           <Clock className="w-4 h-4" strokeWidth={1.6} />
           <span>工时</span>

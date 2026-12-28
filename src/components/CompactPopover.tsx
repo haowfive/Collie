@@ -22,6 +22,7 @@ import {
   isIssueAssignedToUser,
   isIssueCompleted,
   isMissingActualTime,
+  isMissingTimeReminderForUser,
   isMrRelevantToUser,
 } from "../utils/boardHelpers";
 import { CollieMark, LabelChip } from "./CollieMark";
@@ -162,18 +163,14 @@ export function CompactPopover() {
       if (!snap) continue;
       const acc = accountsById.get(proj.accountId);
       for (const issue of snap.issues) {
-        if (!isMissingActualTime(issue)) continue;
-        if (
-          scopeFilter === "mine" &&
-          !isIssueAssignedToUser(issue, acc?.userId, acc?.username)
-        ) {
+        if (!isMissingTimeReminderForUser(issue, acc?.userId, acc?.username)) {
           continue;
         }
         count += 1;
       }
     }
     return count;
-  }, [targetProjects, snapshots, accountsById, scopeFilter]);
+  }, [targetProjects, snapshots, accountsById]);
 
   const compactLanes = useMemo(() => {
     if (activeProject) {
@@ -507,7 +504,7 @@ export function CompactPopover() {
                   }
                 : undefined
             }
-            title="补录工时"
+            title="补录我的工时"
           >
             <Clock className="w-3.5 h-3.5" strokeWidth={1.6} />
             <span>工时</span>

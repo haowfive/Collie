@@ -3,10 +3,7 @@ import { Clock, X } from "lucide-react";
 import { api } from "../services/bridge";
 import { useCollieStore } from "../stores/useCollieStore";
 import type { IssueItem, TimeSuggestion } from "../types/collie";
-import {
-  isIssueAssignedToUser,
-  isMissingActualTime,
-} from "../utils/boardHelpers";
+import { isMissingTimeReminderForUser } from "../utils/boardHelpers";
 
 const BASE_DURATIONS = ["30m", "1h", "2h", "4h"];
 
@@ -15,7 +12,6 @@ export function MissingTimeModal() {
   const settings = useCollieStore((s) => s.settings);
   const activeView = useCollieStore((s) => s.activeView);
   const activeProjectId = useCollieStore((s) => s.activeProjectId);
-  const scopeFilter = useCollieStore((s) => s.scopeFilter);
   const snapshots = useCollieStore((s) => s.snapshots);
 
   const setShowMissingTime = useCollieStore((s) => s.setShowMissingTime);
@@ -44,17 +40,15 @@ export function MissingTimeModal() {
       const snap = snapshots[proj.id];
       if (!snap) continue;
       const acc = accountsById.get(proj.accountId);
-      const limitToMine =
-        activeView === "overview"
-          ? proj.role === "participant" || scopeFilter === "mine"
-          : scopeFilter === "mine";
 
       for (const issue of snap.issues) {
-        if (issue.timeStats.totalTimeSpent > 0) continue;
-        if (!includeBacklog && !isMissingActualTime(issue)) continue;
         if (
-          limitToMine &&
-          !isIssueAssignedToUser(issue, acc?.userId, acc?.username)
+          !isMissingTimeReminderForUser(
+            issue,
+            acc?.userId,
+            acc?.username,
+            includeBacklog
+          )
         ) {
           continue;
         }
@@ -67,7 +61,6 @@ export function MissingTimeModal() {
     settings,
     activeView,
     activeProjectId,
-    scopeFilter,
     snapshots,
     includeBacklog,
   ]);
@@ -136,7 +129,7 @@ export function MissingTimeModal() {
               style={{ color: "var(--collie-warning)" }}
             />
             <h2 className="text-[16px] font-semibold tracking-[-0.01em]">
-              缺工时 Issue
+              我的缺工时 Issue
             </h2>
             <span className="collie-mono-meta">{missingIssues.length}</span>
           </div>
@@ -171,7 +164,7 @@ export function MissingTimeModal() {
               className="py-16 text-center text-[13.5px]"
               style={{ color: "var(--collie-text-muted)" }}
             >
-              当前范围内已全部填报实际工时
+              指派给你的 Issue 已全部填报实际工时
             </div>
           ) : (
             <div
