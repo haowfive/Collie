@@ -13,8 +13,8 @@ use demo::DemoStore;
 use models::{
     AccountStatus, AiConnectionTestResult, AppSettings, IssueItem, MergeMergeRequestRequest,
     MergeRequestItem, MoveIssueColumnRequest, NoteItem, OverviewSnapshot, ProjectConfig,
-    ProjectRole, ProjectSnapshot, ProviderKind, RemoteProjectOption, SourceAccount,
-    TimeSuggestion, UpdateIssueMetaRequest, WeeklyMaterialItem, WeeklyReportRequest,
+    ProjectRole, ProjectSnapshot, ProviderKind, RemoteProjectOption, ReorderIssueRequest,
+    SourceAccount, TimeSuggestion, UpdateIssueMetaRequest, WeeklyMaterialItem, WeeklyReportRequest,
     WeeklyReportResult,
 };
 use providers::gitlab;
@@ -168,8 +168,11 @@ impl AppState {
                 web_url: account.base_url.clone(),
                 role: ProjectRole::Participant,
                 default_board_id: None,
-                review_label_prefix: "review::".to_string(),
-                review_labels: vec![],
+                review_label_prefix: models::DEFAULT_MR_REVIEW_PREFIX.to_string(),
+                review_labels: models::DEFAULT_MR_REVIEW_LABELS
+                    .iter()
+                    .map(|s| s.to_string())
+                    .collect(),
                 done_labels: vec![],
                 enabled: false,
             };
@@ -758,6 +761,39 @@ async fn move_issue_column(
     }
 
     Ok(updated)
+}
+
+#[tauri::command]
+async fn reorder_issue(
+    state: State<'_, AppState>,
+    req: ReorderIssueRequest,
+) -> Result<(), String> {
+    if state.is_demo_context(Some(&req.project_id))? {
+        let mut demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
+        return demo.reorder_issue(&req).map_err(err_str);
+    }
+
+    let (project, account, token) = state.resolve_project_and_account(&req.project_id)?;
+    let client = state.http_client_for_account(&account)?;
+    gitlab::reorder_issue(&client, &account, &token, &project, &req)
+        .await
+        .map_err(err_str)?;
+
+    {
+        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+        if let Ok(Some(mut snap)) = db.get_project_snapshot(&req.project_id) {
+            if models::reorder_issue_in_vec(
+                &mut snap.issues,
+                req.issue_iid,
+                req.move_after_id,
+                req.move_before_id,
+            ) {
+                let _ = db.save_project_snapshot(&snap);
+            }
+        }
+    }
+
+    Ok(())
 }
 
 #[tauri::command]
@@ -1479,6 +1515,7 @@ pub fn run() {
             get_cached_project_snapshot,
             sync_project,
             move_issue_column,
+            reorder_issue,
             update_issue_meta,
             get_issue_detail,
             get_mr_detail,

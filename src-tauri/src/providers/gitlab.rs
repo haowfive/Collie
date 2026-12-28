@@ -1,7 +1,8 @@
 use crate::models::{
     BoardInfo, BoardList, IssueItem, LabelInfo, MergeMergeRequestRequest, MergeRequestItem,
     MilestoneInfo, MoveIssueColumnRequest, NoteItem, ProjectConfig, ProjectSnapshot,
-    RemoteProjectOption, SourceAccount, TimeStats, TodoItem, UpdateIssueMetaRequest, UserRef,
+    RemoteProjectOption, ReorderIssueRequest, SourceAccount, TimeStats, TodoItem,
+    UpdateIssueMetaRequest, UserRef,
 };
 use crate::providers::{compute_column_move_mutation, IssueColumnMutation};
 use anyhow::{anyhow, Context, Result};
@@ -697,10 +698,16 @@ pub async fn sync_project(
 ) -> Result<ProjectSnapshot> {
     let pid = project.remote_project_id;
     let boards_url = api_url(account, &format!("/projects/{pid}/boards"));
-    let issues_url = api_url(
+    let opened_issues_p1_url = api_url(
         account,
         &format!(
-            "/projects/{pid}/issues?per_page=100&scope=all&with_labels_details=true&order_by=updated_at&sort=desc"
+            "/projects/{pid}/issues?state=opened&per_page=100&page=1&scope=all&with_labels_details=true&order_by=relative_position&sort=asc"
+        ),
+    );
+    let closed_issues_url = api_url(
+        account,
+        &format!(
+            "/projects/{pid}/issues?state=closed&per_page=50&scope=all&with_labels_details=true&order_by=updated_at&sort=desc"
         ),
     );
     let mrs_url = api_url(
@@ -720,22 +727,53 @@ pub async fn sync_project(
     let labels_url = api_url(account, &format!("/projects/{pid}/labels?per_page=100"));
 
     // Fetch in 2-way batches so self-hosted GitLab proxies (Workhorse/Nginx) don't return HTTP 502 under burst load.
-    let (boards_res, issues_res) = tokio::join!(
+    let (boards_res, opened_p1_res) = tokio::join!(
         get_json::<Vec<RawGitLabBoard>>(client, &boards_url, token),
-        get_json::<Vec<RawGitLabIssue>>(client, &issues_url, token),
+        get_json::<Vec<RawGitLabIssue>>(client, &opened_issues_p1_url, token),
     );
-    let (mrs_res, milestones_res) = tokio::join!(
+    let mut raw_issues = opened_p1_res?;
+    if raw_issues.len() == 100 {
+        for page in 2..=3 {
+            let page_url = api_url(
+                account,
+                &format!(
+                    "/projects/{pid}/issues?state=opened&per_page=100&page={page}&scope=all&with_labels_details=true&order_by=relative_position&sort=asc"
+                ),
+            );
+            match get_json::<Vec<RawGitLabIssue>>(client, &page_url, token).await {
+                Ok(mut extra) => {
+                    let full = extra.len() == 100;
+                    raw_issues.append(&mut extra);
+                    if !full {
+                        break;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    }
+
+    let (closed_res, mrs_res) = tokio::join!(
+        get_json::<Vec<RawGitLabIssue>>(client, &closed_issues_url, token),
         get_json::<Vec<RawGitLabMr>>(client, &mrs_url, token),
-        get_json::<Vec<RawGitLabMilestone>>(client, &milestones_url, token),
     );
-    let (members_res, labels_res) = tokio::join!(
-        get_json::<Vec<RawGitLabUser>>(client, &members_all_url, token),
+    let (milestones_res, labels_res) = tokio::join!(
+        get_json::<Vec<RawGitLabMilestone>>(client, &milestones_url, token),
         get_json::<Vec<RawGitLabLabel>>(client, &labels_url, token),
     );
+    let members_res = get_json::<Vec<RawGitLabUser>>(client, &members_all_url, token).await;
 
     // Core endpoints must succeed; auxiliary endpoints degrade cleanly when permissions restrict them.
-    let raw_issues = issues_res?;
     let raw_boards = boards_res?;
+    if let Ok(closed_issues) = closed_res {
+        let mut seen_iids: std::collections::HashSet<u64> =
+            raw_issues.iter().map(|i| i.iid).collect();
+        for issue in closed_issues {
+            if seen_iids.insert(issue.iid) {
+                raw_issues.push(issue);
+            }
+        }
+    }
     let raw_mrs = mrs_res.unwrap_or_default();
     let raw_milestones = milestones_res.unwrap_or_default();
     let raw_labels = labels_res.unwrap_or_default();
@@ -832,6 +870,72 @@ pub fn build_gitlab_issue_update_payload(mutation: &IssueColumnMutation) -> serd
         );
     }
     serde_json::Value::Object(body)
+}
+
+pub fn build_gitlab_issue_reorder_payload(req: &ReorderIssueRequest) -> serde_json::Value {
+    let mut body = serde_json::Map::new();
+    if let Some(after_id) = req.move_after_id {
+        body.insert("move_after_id".to_string(), serde_json::Value::from(after_id));
+    }
+    if let Some(before_id) = req.move_before_id {
+        body.insert(
+            "move_before_id".to_string(),
+            serde_json::Value::from(before_id),
+        );
+    }
+    serde_json::Value::Object(body)
+}
+
+pub async fn reorder_issue(
+    client: &Client,
+    account: &SourceAccount,
+    token: &str,
+    project: &ProjectConfig,
+    req: &ReorderIssueRequest,
+) -> Result<()> {
+    if req.move_after_id.is_none() && req.move_before_id.is_none() {
+        return Ok(());
+    }
+    let payload = build_gitlab_issue_reorder_payload(req);
+    let url = api_url(
+        account,
+        &format!(
+            "/projects/{}/issues/{}/reorder",
+            project.remote_project_id, req.issue_iid
+        ),
+    );
+    let retry_delays_ms = [350_u64, 800_u64];
+    let mut attempt = 0_usize;
+    loop {
+        let resp = match client
+            .put(&url)
+            .header("PRIVATE-TOKEN", token)
+            .json(&payload)
+            .send()
+            .await
+        {
+            Ok(r) => r,
+            Err(err) => {
+                if !err.is_connect() && attempt < retry_delays_ms.len() {
+                    let delay = retry_delays_ms[attempt];
+                    attempt += 1;
+                    tokio::time::sleep(Duration::from_millis(delay)).await;
+                    continue;
+                }
+                return Err(err)
+                    .with_context(|| format!("调整 Issue #{} 排序失败", req.issue_iid));
+            }
+        };
+        let status = resp.status();
+        if matches!(status.as_u16(), 429 | 502 | 503 | 504) && attempt < retry_delays_ms.len() {
+            let delay = retry_delays_ms[attempt];
+            attempt += 1;
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+            continue;
+        }
+        check_response(resp).await?;
+        return Ok(());
+    }
 }
 
 pub async fn move_issue_column(
@@ -1556,5 +1660,28 @@ mod tests {
         let payload = build_gitlab_issue_meta_payload(&req);
         assert_eq!(payload["assignee_ids"], serde_json::json!([99, 102]));
         assert_eq!(payload["milestone_id"], 0);
+    }
+
+    #[test]
+    fn builds_gitlab_reorder_payload_accurately() {
+        let req = ReorderIssueRequest {
+            project_id: "p1".to_string(),
+            issue_iid: 42,
+            move_after_id: Some(2001),
+            move_before_id: Some(2002),
+        };
+        let payload = build_gitlab_issue_reorder_payload(&req);
+        assert_eq!(payload["move_after_id"], 2001);
+        assert_eq!(payload["move_before_id"], 2002);
+
+        let top_only = ReorderIssueRequest {
+            project_id: "p1".to_string(),
+            issue_iid: 42,
+            move_after_id: None,
+            move_before_id: Some(2002),
+        };
+        let top_payload = build_gitlab_issue_reorder_payload(&top_only);
+        assert!(top_payload.get("move_after_id").is_none());
+        assert_eq!(top_payload["move_before_id"], 2002);
     }
 }

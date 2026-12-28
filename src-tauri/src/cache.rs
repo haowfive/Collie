@@ -76,6 +76,22 @@ impl CacheDb {
                         tpl.content = crate::models::DEFAULT_PERSONAL_WEEKLY_TEMPLATE.to_string();
                     }
                 }
+                for proj in &mut settings.projects {
+                    let is_legacy_prefix = proj.review_label_prefix.trim() == "review::";
+                    let is_legacy_labels = proj.review_labels.is_empty()
+                        || proj
+                            .review_labels
+                            .iter()
+                            .all(|l| l.starts_with("review::"));
+                    if is_legacy_prefix && is_legacy_labels {
+                        proj.review_label_prefix =
+                            crate::models::DEFAULT_MR_REVIEW_PREFIX.to_string();
+                        proj.review_labels = crate::models::DEFAULT_MR_REVIEW_LABELS
+                            .iter()
+                            .map(|s| s.to_string())
+                            .collect();
+                    }
+                }
                 Ok(settings)
             }
             None => Ok(AppSettings::default()),
@@ -268,5 +284,62 @@ mod tests {
         assert_eq!(parsed.projects[0].remote_project_id, 122);
         assert_eq!(parsed.ai.generic_model, "gpt-4.1-mini");
         assert_eq!(parsed.weekly_report.templates.len(), 1);
+    }
+
+    #[test]
+    fn get_settings_migrates_legacy_review_labels_and_keeps_custom_ones() {
+        use crate::models::{ProjectConfig, ProjectRole};
+
+        let db = CacheDb::open_in_memory().unwrap();
+
+        let mut settings = AppSettings::default();
+        settings.projects.push(ProjectConfig {
+            id: "legacy".to_string(),
+            account_id: "acc-1".to_string(),
+            remote_project_id: 122,
+            name: "杭州市规划局".to_string(),
+            path_with_namespace: "g/hz".to_string(),
+            web_url: "http://10.52.3.188/g/hz".to_string(),
+            role: ProjectRole::Manager,
+            default_board_id: None,
+            review_label_prefix: "review::".to_string(),
+            review_labels: vec![
+                "review::pending".to_string(),
+                "review::approved".to_string(),
+            ],
+            done_labels: vec![],
+            enabled: true,
+        });
+        settings.projects.push(ProjectConfig {
+            id: "custom".to_string(),
+            account_id: "acc-1".to_string(),
+            remote_project_id: 123,
+            name: "Custom".to_string(),
+            path_with_namespace: "g/custom".to_string(),
+            web_url: "http://10.52.3.188/g/custom".to_string(),
+            role: ProjectRole::Participant,
+            default_board_id: None,
+            review_label_prefix: "qa::".to_string(),
+            review_labels: vec!["qa::ready".to_string()],
+            done_labels: vec![],
+            enabled: true,
+        });
+        db.save_settings(&settings).unwrap();
+
+        let loaded = db.get_settings().unwrap();
+        assert_eq!(loaded.projects[0].review_label_prefix, "ai-review");
+        assert_eq!(loaded.projects[0].review_labels.len(), 7);
+        assert!(loaded.projects[0]
+            .review_labels
+            .contains(&"ai-review::needed".to_string()));
+        assert!(loaded.projects[0]
+            .review_labels
+            .contains(&"ai-review-running".to_string()));
+        assert!(loaded.projects[0]
+            .review_labels
+            .contains(&"ai-review::ready-for-human".to_string()));
+
+        assert_eq!(loaded.projects[1].review_label_prefix, "qa::");
+        assert_eq!(loaded.projects[1].review_labels, vec!["qa::ready"]);
     }
 }

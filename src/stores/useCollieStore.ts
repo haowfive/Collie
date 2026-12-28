@@ -15,6 +15,8 @@ import {
   applyOptimisticMove,
   isMissingTimeReminderForUser,
   isTimeReminderTargetList,
+  reorderIssuesList,
+  type BoardSortMode,
 } from "../utils/boardHelpers";
 
 export type ActiveView = "overview" | "project";
@@ -70,6 +72,7 @@ export interface CollieState {
   scopeFilter: ScopeFilter;
   milestoneFilter: number | null;
   memberFilter: number | null;
+  boardSortMode: BoardSortMode;
   mrReviewFilter: string;
   overview: OverviewSnapshot | null;
   snapshots: Record<string, ProjectSnapshot>;
@@ -95,6 +98,7 @@ export interface CollieState {
   setScopeFilter: (scope: ScopeFilter) => void;
   setMilestoneFilter: (milestoneId: number | null) => void;
   setMemberFilter: (memberId: number | null) => void;
+  setBoardSortMode: (mode: BoardSortMode) => void;
   setMrReviewFilter: (filter: string) => void;
 
   syncOverview: (force?: boolean) => Promise<void>;
@@ -107,7 +111,14 @@ export interface CollieState {
     issueIid: number,
     boardId: number,
     fromListId: string,
-    toListId: string
+    toListId: string,
+    position?: { moveAfterId: number | null; moveBeforeId: number | null }
+  ) => Promise<void>;
+  reorderIssue: (
+    projectId: string,
+    issueIid: number,
+    moveAfterId: number | null,
+    moveBeforeId: number | null
   ) => Promise<void>;
   updateIssueMeta: (input: UpdateIssueMetaInput) => Promise<IssueItem | null>;
   logSpentTime: (
@@ -168,6 +179,7 @@ export const useCollieStore = create<CollieState>((set, get) => ({
   scopeFilter: "all",
   milestoneFilter: null,
   memberFilter: null,
+  boardSortMode: "board",
   mrReviewFilter: "all",
   overview: null,
   snapshots: {},
@@ -317,6 +329,8 @@ export const useCollieStore = create<CollieState>((set, get) => ({
       memberFilter,
       scopeFilter: memberFilter !== null ? "all" : state.scopeFilter,
     })),
+
+  setBoardSortMode: (boardSortMode) => set({ boardSortMode }),
   setMrReviewFilter: (mrReviewFilter) => set({ mrReviewFilter }),
 
   syncOverview: async (force = false) => {
@@ -395,7 +409,14 @@ export const useCollieStore = create<CollieState>((set, get) => ({
     void get().syncActive(false);
   },
 
-  moveIssue: async (projectId, issueIid, boardId, fromListId, toListId) => {
+  moveIssue: async (
+    projectId,
+    issueIid,
+    boardId,
+    fromListId,
+    toListId,
+    position
+  ) => {
     if (fromListId === toListId) return;
     const snapshot = get().snapshots[projectId];
     if (!snapshot) return;
@@ -416,14 +437,26 @@ export const useCollieStore = create<CollieState>((set, get) => ({
     set((state) => {
       const snap = state.snapshots[projectId];
       if (!snap) return state;
+      let nextIssues = snap.issues.map((i) =>
+        i.iid === issueIid ? optimisticIssue : i
+      );
+      if (
+        position &&
+        (position.moveAfterId != null || position.moveBeforeId != null)
+      ) {
+        nextIssues = reorderIssuesList(
+          nextIssues,
+          issueIid,
+          position.moveAfterId,
+          position.moveBeforeId
+        );
+      }
       return {
         snapshots: {
           ...state.snapshots,
           [projectId]: {
             ...snap,
-            issues: snap.issues.map((i) =>
-              i.iid === issueIid ? optimisticIssue : i
-            ),
+            issues: nextIssues,
           },
         },
       };
@@ -438,6 +471,22 @@ export const useCollieStore = create<CollieState>((set, get) => ({
         toListId,
       });
       get().updateIssueInSnapshot(projectId, authoritative);
+
+      if (
+        position &&
+        (position.moveAfterId != null || position.moveBeforeId != null)
+      ) {
+        await api
+          .reorderIssue({
+            projectId,
+            issueIid,
+            moveAfterId: position.moveAfterId,
+            moveBeforeId: position.moveBeforeId,
+          })
+          .catch(() => {
+            // Keep column change succeeded even if server reorder endpoint rejects an older GitLab instance.
+          });
+      }
 
       const currentSettings = get().settings;
       const proj = currentSettings?.projects.find((p) => p.id === projectId);
@@ -508,6 +557,57 @@ export const useCollieStore = create<CollieState>((set, get) => ({
         };
       });
       get().showToast(`写回列状态失败：${formatError(err)}`, "error");
+    }
+  },
+
+  reorderIssue: async (projectId, issueIid, moveAfterId, moveBeforeId) => {
+    if (moveAfterId == null && moveBeforeId == null) return;
+    const snapshot = get().snapshots[projectId];
+    if (!snapshot) return;
+    const previousIssues = snapshot.issues;
+    const nextIssues = reorderIssuesList(
+      previousIssues,
+      issueIid,
+      moveAfterId,
+      moveBeforeId
+    );
+
+    set((state) => {
+      const snap = state.snapshots[projectId];
+      if (!snap) return state;
+      return {
+        snapshots: {
+          ...state.snapshots,
+          [projectId]: {
+            ...snap,
+            issues: nextIssues,
+          },
+        },
+      };
+    });
+
+    try {
+      await api.reorderIssue({
+        projectId,
+        issueIid,
+        moveAfterId,
+        moveBeforeId,
+      });
+    } catch (err) {
+      set((state) => {
+        const snap = state.snapshots[projectId];
+        if (!snap) return state;
+        return {
+          snapshots: {
+            ...state.snapshots,
+            [projectId]: {
+              ...snap,
+              issues: previousIssues,
+            },
+          },
+        };
+      });
+      get().showToast(`调整 Issue 排序失败：${formatError(err)}`, "error");
     }
   },
 

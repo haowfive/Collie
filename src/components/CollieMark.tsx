@@ -107,10 +107,13 @@ function hexLuminance(hexColor: string): number | null {
 export function LabelChip({
   label,
   compact = false,
+  size,
 }: {
   label: LabelInfo;
   compact?: boolean;
+  size?: "xs" | "sm" | "md";
 }) {
+  const resolvedSize = size ?? (compact ? "sm" : "md");
   const baseColor = label.color?.trim() || "#64748b";
   const lum = hexLuminance(baseColor);
   const isVeryLight = lum !== null && lum > 0.72;
@@ -131,11 +134,19 @@ export function LabelChip({
       ? `color-mix(in srgb, ${baseColor} 70%, var(--collie-text-primary))`
       : `color-mix(in srgb, ${baseColor} 80%, var(--collie-text-primary))`;
 
+  const sizeClass =
+    resolvedSize === "xs"
+      ? "gap-1 px-1.5 py-[3px] text-[10.5px] max-w-[136px]"
+      : resolvedSize === "sm"
+        ? "gap-1.5 px-2 py-1 text-[11.5px] max-w-[160px]"
+        : "gap-1.5 px-2.5 py-1 text-[12px] max-w-[160px]";
+
+  const dotClass =
+    resolvedSize === "xs" ? "w-[5px] h-[5px]" : "w-1.5 h-1.5";
+
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-md font-medium leading-none truncate max-w-[160px] ${
-        compact ? "px-2 py-1 text-[11.5px]" : "px-2.5 py-1 text-[12px]"
-      }`}
+      className={`inline-flex items-center rounded-md font-medium leading-none truncate ${sizeClass}`}
       style={{
         background,
         border: `1px solid ${borderColor}`,
@@ -144,7 +155,7 @@ export function LabelChip({
       title={label.name}
     >
       <span
-        className="w-1.5 h-1.5 rounded-full shrink-0"
+        className={`${dotClass} rounded-full shrink-0`}
         style={{ backgroundColor: dotColor }}
       />
       <span className="truncate">{label.name}</span>

@@ -1,13 +1,17 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
   FileDiff,
   GitMerge,
   Loader2,
   MessageSquare,
+  Tag,
   WifiOff,
+  X,
   XCircle,
 } from "lucide-react";
 import { useCollieStore } from "../stores/useCollieStore";
@@ -28,11 +32,25 @@ interface MrListProps {
   snapshot: ProjectSnapshot;
 }
 
+const DEFAULT_REVIEW_LABEL_COLORS: Record<string, string> = {
+  "ai-review::needed": "#1F75CB",
+  "ai-review-running": "#6366F1",
+  "ai-review-retrying": "#F59E0B",
+  "ai-review-paused": "#E11D48",
+  "ai-review::changes-requested": "#D73A4A",
+  "ai-review::needs-human": "#FBCA04",
+  "ai-review::ready-for-human": "#0E8A16",
+};
+
 function isPendingReviewMr(reviewLabels: LabelInfo[]): boolean {
   if (reviewLabels.length === 0) return true;
   return reviewLabels.some((l) => {
     const lower = l.name.toLowerCase();
     return (
+      lower.includes("needed") ||
+      lower.includes("needs-human") ||
+      lower.includes("ready-for-human") ||
+      lower.includes("paused") ||
       lower.includes("pending") ||
       lower.includes("todo") ||
       lower.includes("待审核") ||
@@ -56,6 +74,30 @@ export function MrList({ project, snapshot }: MrListProps) {
   const [removeSourceBranch, setRemoveSourceBranch] = useState(false);
   const [squashMerge, setSquashMerge] = useState(false);
   const [mergingIid, setMergingIid] = useState<number | null>(null);
+  const [labelMenuOpen, setLabelMenuOpen] = useState(false);
+  const labelMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const onOutside = (e: MouseEvent) => {
+      if (
+        labelMenuRef.current &&
+        !labelMenuRef.current.contains(e.target as Node)
+      ) {
+        setLabelMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setLabelMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onOutside);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, []);
 
   const handleConfirmMerge = async (mrIid: number) => {
     if (mergingIid !== null) return;
@@ -109,7 +151,10 @@ export function MrList({ project, snapshot }: MrListProps) {
       const existing = snapshot.labels.find((l) => l.name === configuredName);
       labelMap.set(configuredName, {
         name: configuredName,
-        color: existing?.color ?? "#64748b",
+        color:
+          existing?.color ??
+          DEFAULT_REVIEW_LABEL_COLORS[configuredName] ??
+          "#64748b",
         count: 0,
       });
     }
@@ -195,51 +240,203 @@ export function MrList({ project, snapshot }: MrListProps) {
           </div>
         )}
 
-        {/* Quiet Borderless Filter Tabs */}
+        {/* Quiet Borderless Filter Bar + Review Label Dropdown */}
         <div
-          className="pb-4 border-b flex flex-wrap items-center gap-1.5"
+          className="pb-4 border-b flex flex-wrap items-center justify-between gap-2"
           style={{ borderColor: "var(--collie-border)" }}
         >
-          <FilterTab
-            active={mrReviewFilter === "all"}
-            label="全部"
-            count={filterStats.total}
-            onClick={() => setMrReviewFilter("all")}
-          />
-          {filterStats.labels.map((lbl) => (
+          <div className="flex flex-wrap items-center gap-1.5">
             <FilterTab
-              key={lbl.name}
-              active={mrReviewFilter === `label:${lbl.name}`}
-              label={lbl.name}
-              count={lbl.count}
-              dotColor={lbl.color}
-              onClick={() => setMrReviewFilter(`label:${lbl.name}`)}
+              active={mrReviewFilter === "all"}
+              label="全部"
+              count={filterStats.total}
+              onClick={() => setMrReviewFilter("all")}
             />
-          ))}
-          <span
-            className="h-4 w-px mx-1.5"
-            style={{ background: "var(--collie-border-strong)" }}
-          />
-          <FilterTab
-            active={mrReviewFilter === "pending_review"}
-            label="待审核"
-            count={filterStats.pendingReviewCount}
-            onClick={() => setMrReviewFilter("pending_review")}
-          />
-          <FilterTab
-            active={mrReviewFilter === "conflicts"}
-            label="有冲突"
-            count={filterStats.conflictsCount}
-            tone={filterStats.conflictsCount > 0 ? "danger" : undefined}
-            onClick={() => setMrReviewFilter("conflicts")}
-          />
-          <FilterTab
-            active={mrReviewFilter === "ci_failed"}
-            label="CI 失败"
-            count={filterStats.ciFailedCount}
-            tone={filterStats.ciFailedCount > 0 ? "danger" : undefined}
-            onClick={() => setMrReviewFilter("ci_failed")}
-          />
+            <FilterTab
+              active={mrReviewFilter === "pending_review"}
+              label="待审核"
+              count={filterStats.pendingReviewCount}
+              onClick={() => setMrReviewFilter("pending_review")}
+            />
+            <FilterTab
+              active={mrReviewFilter === "conflicts"}
+              label="有冲突"
+              count={filterStats.conflictsCount}
+              tone={filterStats.conflictsCount > 0 ? "danger" : undefined}
+              onClick={() => setMrReviewFilter("conflicts")}
+            />
+            <FilterTab
+              active={mrReviewFilter === "ci_failed"}
+              label="CI 失败"
+              count={filterStats.ciFailedCount}
+              tone={filterStats.ciFailedCount > 0 ? "danger" : undefined}
+              onClick={() => setMrReviewFilter("ci_failed")}
+            />
+          </div>
+
+          {filterStats.labels.length > 0 && (() => {
+            const selectedLabelName = mrReviewFilter.startsWith("label:")
+              ? mrReviewFilter.slice(6)
+              : null;
+            const selectedLabel = selectedLabelName
+              ? filterStats.labels.find((l) => l.name === selectedLabelName) ??
+                null
+              : null;
+
+            return (
+              <div className="relative shrink-0" ref={labelMenuRef}>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setLabelMenuOpen((v) => !v)}
+                    className="h-8 px-2.5 rounded-lg text-[13px] font-medium inline-flex items-center gap-2 transition-colors hover:bg-[var(--collie-glass-hover)]"
+                    style={{
+                      background: selectedLabel
+                        ? "var(--collie-accent-soft)"
+                        : "var(--collie-glass-subtle)",
+                      color: selectedLabel
+                        ? "var(--collie-accent-text)"
+                        : "var(--collie-text-primary)",
+                    }}
+                    aria-label="按审核标签筛选"
+                  >
+                    {selectedLabel ? (
+                      <>
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: selectedLabel.color }}
+                        />
+                        <span className="max-w-[180px] truncate">
+                          {selectedLabel.name}
+                        </span>
+                        <span
+                          className="collie-mono-meta"
+                          style={{ color: "var(--collie-accent-text)" }}
+                        >
+                          {selectedLabel.count}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <Tag
+                          className="w-3.5 h-3.5 shrink-0"
+                          strokeWidth={1.6}
+                          style={{ color: "var(--collie-text-muted)" }}
+                        />
+                        <span>审核标签</span>
+                        <span className="collie-mono-meta">
+                          {filterStats.labels.length}
+                        </span>
+                      </>
+                    )}
+                    <ChevronDown
+                      className="w-3.5 h-3.5 shrink-0"
+                      strokeWidth={1.6}
+                      style={{ color: "var(--collie-text-muted)" }}
+                    />
+                  </button>
+
+                  {selectedLabel && (
+                    <button
+                      type="button"
+                      onClick={() => setMrReviewFilter("all")}
+                      className="collie-ghost w-7 h-7 rounded-lg flex items-center justify-center"
+                      title="清除标签筛选"
+                      aria-label="清除标签筛选"
+                    >
+                      <X className="w-3.5 h-3.5" strokeWidth={1.6} />
+                    </button>
+                  )}
+                </div>
+
+                {labelMenuOpen && (
+                  <div className="glass-popover absolute right-0 top-10 w-64 rounded-xl p-1.5 z-50">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMrReviewFilter("all");
+                        setLabelMenuOpen(false);
+                      }}
+                      className="w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 text-[13px] transition-colors hover:bg-[var(--collie-glass-subtle)]"
+                      style={{
+                        background:
+                          !selectedLabel
+                            ? "var(--collie-accent-soft)"
+                            : "transparent",
+                        color:
+                          !selectedLabel
+                            ? "var(--collie-accent-text)"
+                            : "var(--collie-text-primary)",
+                      }}
+                    >
+                      <span className="font-medium">全部审核标签</span>
+                      <span className="inline-flex items-center gap-1.5 shrink-0">
+                        <span className="collie-mono-meta">
+                          {filterStats.total}
+                        </span>
+                        {!selectedLabel && (
+                          <Check className="w-3.5 h-3.5" strokeWidth={1.6} />
+                        )}
+                      </span>
+                    </button>
+
+                    <div
+                      className="my-1 border-t"
+                      style={{ borderColor: "var(--collie-border)" }}
+                    />
+
+                    <div className="max-h-72 overflow-y-auto collie-scroll space-y-0.5">
+                      {filterStats.labels.map((lbl) => {
+                        const active = selectedLabelName === lbl.name;
+                        return (
+                          <button
+                            key={lbl.name}
+                            type="button"
+                            onClick={() => {
+                              setMrReviewFilter(
+                                active ? "all" : `label:${lbl.name}`
+                              );
+                              setLabelMenuOpen(false);
+                            }}
+                            className="w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 text-[13px] transition-colors hover:bg-[var(--collie-glass-subtle)]"
+                            style={{
+                              background: active
+                                ? "var(--collie-accent-soft)"
+                                : "transparent",
+                              color: active
+                                ? "var(--collie-accent-text)"
+                                : "var(--collie-text-primary)",
+                            }}
+                          >
+                            <span className="inline-flex items-center gap-2 min-w-0">
+                              <span
+                                className="w-2 h-2 rounded-full shrink-0"
+                                style={{ backgroundColor: lbl.color }}
+                              />
+                              <span className="truncate font-medium">
+                                {lbl.name}
+                              </span>
+                            </span>
+                            <span className="inline-flex items-center gap-1.5 shrink-0">
+                              <span className="collie-mono-meta">
+                                {lbl.count}
+                              </span>
+                              {active && (
+                                <Check
+                                  className="w-3.5 h-3.5"
+                                  strokeWidth={1.6}
+                                />
+                              )}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
 
         {/* Open Hairline-Divided MR Rows */}

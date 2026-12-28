@@ -444,12 +444,15 @@ export function SettingsModal() {
       webUrl: remote.webUrl,
       role: "participant",
       defaultBoardId: null,
-      reviewLabelPrefix: "review::",
+      reviewLabelPrefix: "ai-review",
       reviewLabels: [
-        "review::pending",
-        "review::running",
-        "review::changes-requested",
-        "review::approved",
+        "ai-review::needed",
+        "ai-review-running",
+        "ai-review-retrying",
+        "ai-review-paused",
+        "ai-review::changes-requested",
+        "ai-review::needs-human",
+        "ai-review::ready-for-human",
       ],
       doneLabels: [],
       enabled: true,
@@ -2029,7 +2032,7 @@ function ReviewLabelsInput({
             .filter(Boolean)
         );
       }}
-      placeholder="review::pending, review::approved"
+      placeholder="ai-review::needed, ai-review::ready-for-human, ai-review::changes-requested"
       className="glass-input w-full h-8 px-2.5 rounded-lg text-[12.5px] font-mono"
     />
   );

@@ -15,8 +15,16 @@ import type {
   WeeklyReportRequest,
   WeeklyReportResult,
 } from "../types/collie";
-import type { MoveIssueInput, SaveAccountInput } from "./collieApi";
-import { applyOptimisticMove, formatDurationSeconds } from "../utils/boardHelpers";
+import type {
+  MoveIssueInput,
+  ReorderIssueInput,
+  SaveAccountInput,
+} from "./collieApi";
+import {
+  applyOptimisticMove,
+  formatDurationSeconds,
+  reorderIssuesList,
+} from "../utils/boardHelpers";
 
 const NOW = Date.now();
 const hoursAgo = (h: number) => new Date(NOW - h * 3600_000).toISOString();
@@ -80,12 +88,15 @@ let mockSettings: AppSettings = {
       webUrl: "http://10.52.3.188/energy/carbon-dispatch",
       role: "manager",
       defaultBoardId: 101,
-      reviewLabelPrefix: "review::",
+      reviewLabelPrefix: "ai-review",
       reviewLabels: [
-        "review::pending",
-        "review::running",
-        "review::changes-requested",
-        "review::approved",
+        "ai-review::needed",
+        "ai-review-running",
+        "ai-review-retrying",
+        "ai-review-paused",
+        "ai-review::changes-requested",
+        "ai-review::needs-human",
+        "ai-review::ready-for-human",
       ],
       enabled: true,
     },
@@ -98,8 +109,8 @@ let mockSettings: AppSettings = {
       webUrl: "http://10.52.3.188/iot/edge-gateway",
       role: "participant",
       defaultBoardId: 201,
-      reviewLabelPrefix: "review::",
-      reviewLabels: ["review::pending", "review::approved"],
+      reviewLabelPrefix: "ai-review",
+      reviewLabels: ["ai-review::needed", "ai-review::ready-for-human"],
       enabled: true,
     },
   ],
@@ -455,11 +466,11 @@ const mockSnapshots: Record<string, ProjectSnapshot> = {
         assignees: [USER_JIA],
         reviewers: [USER_ME],
         labels: [
-          { name: "review::pending", color: "#d97706", textColor: "#ffffff" },
+          { name: "ai-review::needed", color: "#1F75CB", textColor: "#ffffff" },
           { name: "算法", color: "#4f46e5", textColor: "#ffffff" },
         ],
         reviewLabels: [
-          { name: "review::pending", color: "#d97706", textColor: "#ffffff" },
+          { name: "ai-review::needed", color: "#1F75CB", textColor: "#ffffff" },
         ],
         pipelineStatus: "success",
         hasConflicts: false,
@@ -488,11 +499,11 @@ const mockSnapshots: Record<string, ProjectSnapshot> = {
         assignees: [USER_ME],
         reviewers: [USER_YAO],
         labels: [
-          { name: "review::approved", color: "#059669", textColor: "#ffffff" },
+          { name: "ai-review::ready-for-human", color: "#0E8A16", textColor: "#ffffff" },
           { name: "bug", color: "#dc2626", textColor: "#ffffff" },
         ],
         reviewLabels: [
-          { name: "review::approved", color: "#059669", textColor: "#ffffff" },
+          { name: "ai-review::ready-for-human", color: "#0E8A16", textColor: "#ffffff" },
         ],
         pipelineStatus: "running",
         hasConflicts: false,
@@ -521,11 +532,11 @@ const mockSnapshots: Record<string, ProjectSnapshot> = {
         assignees: [USER_YAO],
         reviewers: [USER_ME],
         labels: [
-          { name: "review::changes-requested", color: "#dc2626", textColor: "#ffffff" },
+          { name: "ai-review::changes-requested", color: "#D73A4A", textColor: "#ffffff" },
           { name: "前端", color: "#0d9488", textColor: "#ffffff" },
         ],
         reviewLabels: [
-          { name: "review::changes-requested", color: "#dc2626", textColor: "#ffffff" },
+          { name: "ai-review::changes-requested", color: "#D73A4A", textColor: "#ffffff" },
         ],
         pipelineStatus: "failed",
         hasConflicts: true,
@@ -649,8 +660,8 @@ const mockSnapshots: Record<string, ProjectSnapshot> = {
         author: USER_ME,
         assignees: [USER_ME],
         reviewers: [USER_JIA],
-        labels: [{ name: "review::pending", color: "#d97706", textColor: "#ffffff" }],
-        reviewLabels: [{ name: "review::pending", color: "#d97706", textColor: "#ffffff" }],
+        labels: [{ name: "ai-review::needed", color: "#1F75CB", textColor: "#ffffff" }],
+        reviewLabels: [{ name: "ai-review::needed", color: "#1F75CB", textColor: "#ffffff" }],
         pipelineStatus: "success",
         hasConflicts: false,
         draft: false,
@@ -897,6 +908,17 @@ export const mockBridge = {
     );
     snap.issues[idx] = updated;
     return structuredClone(updated);
+  },
+
+  async reorderIssue(input: ReorderIssueInput): Promise<void> {
+    const snap = mockSnapshots[input.projectId];
+    if (!snap) throw new Error("项目快照不存在");
+    snap.issues = reorderIssuesList(
+      snap.issues,
+      input.issueIid,
+      input.moveAfterId ?? null,
+      input.moveBeforeId ?? null
+    );
   },
 
   async updateIssueMeta(input: UpdateIssueMetaInput): Promise<IssueItem> {

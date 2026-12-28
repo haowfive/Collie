@@ -58,8 +58,19 @@ pub struct ProjectConfig {
     pub enabled: bool,
 }
 
+pub const DEFAULT_MR_REVIEW_PREFIX: &str = "ai-review";
+pub const DEFAULT_MR_REVIEW_LABELS: &[&str] = &[
+    "ai-review::needed",
+    "ai-review-running",
+    "ai-review-retrying",
+    "ai-review-paused",
+    "ai-review::changes-requested",
+    "ai-review::needs-human",
+    "ai-review::ready-for-human",
+];
+
 fn default_review_prefix() -> String {
-    "review::".to_string()
+    DEFAULT_MR_REVIEW_PREFIX.to_string()
 }
 fn default_true() -> bool {
     true
@@ -407,6 +418,41 @@ pub struct MoveIssueColumnRequest {
     pub board_id: u64,
     pub from_list_id: String,
     pub to_list_id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ReorderIssueRequest {
+    pub project_id: String,
+    pub issue_iid: u64,
+    pub move_after_id: Option<u64>,
+    pub move_before_id: Option<u64>,
+}
+
+pub fn reorder_issue_in_vec(
+    issues: &mut Vec<IssueItem>,
+    issue_iid: u64,
+    move_after_id: Option<u64>,
+    move_before_id: Option<u64>,
+) -> bool {
+    let Some(pos) = issues.iter().position(|i| i.iid == issue_iid) else {
+        return false;
+    };
+    let item = issues.remove(pos);
+    if let Some(after_id) = move_after_id {
+        if let Some(idx) = issues.iter().position(|i| i.id == after_id) {
+            issues.insert(idx + 1, item);
+            return true;
+        }
+    }
+    if let Some(before_id) = move_before_id {
+        if let Some(idx) = issues.iter().position(|i| i.id == before_id) {
+            issues.insert(idx, item);
+            return true;
+        }
+    }
+    issues.push(item);
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]

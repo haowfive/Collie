@@ -4,13 +4,20 @@ import {
   DragOverlay,
   PointerSensor,
   closestCorners,
-  useDraggable,
   useDroppable,
   useSensor,
   useSensors,
   type DragEndEvent,
+  type DragOverEvent,
   type DragStartEvent,
 } from "@dnd-kit/core";
+import {
+  SortableContext,
+  arrayMove,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 import {
   GitPullRequest,
   MessageSquare,
@@ -29,6 +36,7 @@ import {
   classifyIssuesIntoLists,
   isIssueAssignedToUser,
   isMissingActualTime,
+  sortBoardIssues,
   UNASSIGNED_MEMBER_ID,
   type ClassifiedIssueCard,
 } from "../utils/boardHelpers";
@@ -40,10 +48,21 @@ interface IssueBoardProps {
   board: BoardInfo;
 }
 
-interface DragPayload {
+interface CardDragPayload {
+  type: "card";
   issueIid: number;
+  issueId: number;
   fromListId: string;
   card: ClassifiedIssueCard;
+}
+
+interface ColumnDropPayload {
+  type: "column";
+  listId: string;
+}
+
+function cardSortableId(listId: string, issueIid: number): string {
+  return `card:${listId}:${issueIid}`;
 }
 
 export function IssueBoard({ project, snapshot, board }: IssueBoardProps) {
@@ -51,13 +70,17 @@ export function IssueBoard({ project, snapshot, board }: IssueBoardProps) {
   const scopeFilter = useCollieStore((s) => s.scopeFilter);
   const milestoneFilter = useCollieStore((s) => s.milestoneFilter);
   const memberFilter = useCollieStore((s) => s.memberFilter);
+  const boardSortMode = useCollieStore((s) => s.boardSortMode);
   const selectedItem = useCollieStore((s) => s.selectedItem);
 
   const moveIssue = useCollieStore((s) => s.moveIssue);
+  const reorderIssue = useCollieStore((s) => s.reorderIssue);
   const syncProject = useCollieStore((s) => s.syncProject);
   const openDetail = useCollieStore((s) => s.openDetail);
+  const showToast = useCollieStore((s) => s.showToast);
 
-  const [activeDrag, setActiveDrag] = useState<DragPayload | null>(null);
+  const [activeDrag, setActiveDrag] = useState<CardDragPayload | null>(null);
+  const [overListId, setOverListId] = useState<string | null>(null);
 
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -71,7 +94,7 @@ export function IssueBoard({ project, snapshot, board }: IssueBoardProps) {
   );
 
   const filteredIssues = useMemo(() => {
-    return snapshot.issues.filter((issue) => {
+    const matched = snapshot.issues.filter((issue) => {
       if (
         scopeFilter === "mine" &&
         !isIssueAssignedToUser(issue, account?.userId, account?.username)
@@ -94,12 +117,14 @@ export function IssueBoard({ project, snapshot, board }: IssueBoardProps) {
       }
       return true;
     });
+    return sortBoardIssues(matched, boardSortMode);
   }, [
     snapshot.issues,
     scopeFilter,
     account,
     milestoneFilter,
     memberFilter,
+    boardSortMode,
   ]);
 
   const columns = useMemo(
@@ -108,26 +133,101 @@ export function IssueBoard({ project, snapshot, board }: IssueBoardProps) {
   );
 
   const handleDragStart = (event: DragStartEvent) => {
-    const payload = event.active.data.current as DragPayload | undefined;
-    if (payload) {
+    const payload = event.active.data.current as CardDragPayload | undefined;
+    if (payload?.type === "card") {
       setActiveDrag(payload);
+      setOverListId(payload.fromListId);
     }
   };
 
-  const handleDragEnd = (event: DragEndEvent) => {
-    const payload = event.active.data.current as DragPayload | undefined;
-    const targetListId = event.over?.id ? String(event.over.id) : null;
-    setActiveDrag(null);
+  const handleDragOver = (event: DragOverEvent) => {
+    const overData = event.over?.data.current as
+      | CardDragPayload
+      | ColumnDropPayload
+      | undefined;
+    if (!overData) {
+      setOverListId(null);
+      return;
+    }
+    setOverListId(
+      overData.type === "card" ? overData.fromListId : overData.listId
+    );
+  };
 
-    if (!payload || !targetListId || snapshot.offline) return;
-    if (payload.fromListId === targetListId) return;
+  const handleDragEnd = (event: DragEndEvent) => {
+    const payload = event.active.data.current as CardDragPayload | undefined;
+    const overData = event.over?.data.current as
+      | CardDragPayload
+      | ColumnDropPayload
+      | undefined;
+    setActiveDrag(null);
+    setOverListId(null);
+
+    if (!payload || payload.type !== "card" || !overData || snapshot.offline) {
+      return;
+    }
+
+    const targetListId =
+      overData.type === "card" ? overData.fromListId : overData.listId;
+    if (!targetListId) return;
+
+    // Same-column reordering
+    if (payload.fromListId === targetListId) {
+      if (boardSortMode !== "board") {
+        if (overData.type === "card" && overData.issueIid !== payload.issueIid) {
+          showToast("当前为固定排序，切回「看板顺序」即可拖拽调整位置", "info");
+        }
+        return;
+      }
+      if (overData.type !== "card" || overData.issueIid === payload.issueIid) {
+        return;
+      }
+      const col = columns.find((c) => c.list.id === targetListId);
+      if (!col) return;
+      const oldIndex = col.cards.findIndex(
+        (c) => c.issue.iid === payload.issueIid
+      );
+      const newIndex = col.cards.findIndex(
+        (c) => c.issue.iid === overData.issueIid
+      );
+      if (oldIndex < 0 || newIndex < 0 || oldIndex === newIndex) return;
+
+      const reordered = arrayMove(col.cards, oldIndex, newIndex);
+      const moveAfterId = reordered[newIndex - 1]?.issue.id ?? null;
+      const moveBeforeId = reordered[newIndex + 1]?.issue.id ?? null;
+      void reorderIssue(project.id, payload.issueIid, moveAfterId, moveBeforeId);
+      return;
+    }
+
+    // Cross-column move (+ optional landing position when dropped onto a card in board order)
+    let position:
+      | { moveAfterId: number | null; moveBeforeId: number | null }
+      | undefined;
+    if (boardSortMode === "board" && overData.type === "card") {
+      const targetCol = columns.find((c) => c.list.id === targetListId);
+      if (targetCol) {
+        const targetCards = targetCol.cards.filter(
+          (c) => c.issue.iid !== payload.issueIid
+        );
+        const overIndex = targetCards.findIndex(
+          (c) => c.issue.iid === overData.issueIid
+        );
+        if (overIndex >= 0) {
+          position = {
+            moveAfterId: targetCards[overIndex - 1]?.issue.id ?? null,
+            moveBeforeId: targetCards[overIndex]?.issue.id ?? null,
+          };
+        }
+      }
+    }
 
     void moveIssue(
       project.id,
       payload.issueIid,
       board.id,
       payload.fromListId,
-      targetListId
+      targetListId,
+      position
     );
   };
 
@@ -169,8 +269,12 @@ export function IssueBoard({ project, snapshot, board }: IssueBoardProps) {
         sensors={sensors}
         collisionDetection={closestCorners}
         onDragStart={handleDragStart}
+        onDragOver={handleDragOver}
         onDragEnd={handleDragEnd}
-        onDragCancel={() => setActiveDrag(null)}
+        onDragCancel={() => {
+          setActiveDrag(null);
+          setOverListId(null);
+        }}
       >
         <div className="flex-1 min-h-0 overflow-x-auto overflow-y-hidden collie-scroll p-6">
           <div className="h-full flex items-stretch gap-5 min-w-max">
@@ -180,6 +284,10 @@ export function IssueBoard({ project, snapshot, board }: IssueBoardProps) {
                 list={list}
                 cards={cards}
                 disabled={snapshot.offline}
+                allowReorder={boardSortMode === "board"}
+                isColumnHighlighted={
+                  activeDrag !== null && overListId === list.id
+                }
                 selectedIssueIid={
                   selectedItem?.kind === "issue" &&
                   selectedItem.projectId === project.id
@@ -220,19 +328,33 @@ function BoardColumnView({
   list,
   cards,
   disabled,
+  allowReorder,
+  isColumnHighlighted,
   selectedIssueIid,
   onSelectCard,
 }: {
   list: BoardList;
   cards: ClassifiedIssueCard[];
   disabled: boolean;
+  allowReorder: boolean;
+  isColumnHighlighted: boolean;
   selectedIssueIid: number | null;
   onSelectCard: (issue: IssueItem) => void;
 }) {
   const { isOver, setNodeRef } = useDroppable({
-    id: list.id,
+    id: `col:${list.id}`,
     disabled,
+    data: {
+      type: "column",
+      listId: list.id,
+    } satisfies ColumnDropPayload,
   });
+
+  const highlighted = isOver || isColumnHighlighted;
+  const sortableItems = useMemo(
+    () => cards.map((c) => cardSortableId(list.id, c.issue.iid)),
+    [cards, list.id]
+  );
 
   const listTypeTag =
     list.listType === "milestone"
@@ -246,8 +368,10 @@ function BoardColumnView({
       ref={setNodeRef}
       className="glass-column w-[308px] rounded-2xl p-3.5 flex flex-col max-h-full transition-colors"
       style={{
-        borderColor: isOver ? "var(--collie-accent)" : "transparent",
-        boxShadow: isOver ? "0 0 0 2px var(--collie-accent-soft)" : undefined,
+        borderColor: highlighted ? "var(--collie-accent)" : "transparent",
+        boxShadow: highlighted
+          ? "0 0 0 2px var(--collie-accent-soft)"
+          : undefined,
       }}
     >
       {/* Clean Column Header */}
@@ -267,60 +391,85 @@ function BoardColumnView({
 
       {/* Cards — extra inset padding prevents clipping top/side borders, hover lift & focus ring */}
       <div className="flex-1 min-h-0 overflow-y-auto collie-scroll space-y-2.5 -mx-1 px-1 pt-1.5 pb-2">
-        {cards.length === 0 ? (
-          <div
-            className="py-10 text-center text-[12.5px] rounded-xl border border-dashed"
-            style={{
-              borderColor: "var(--collie-border-strong)",
-              color: "var(--collie-text-muted)",
-            }}
-          >
-            拖入此列
-          </div>
-        ) : (
-          cards.map((card) => (
-            <DraggableIssueCard
-              key={`${list.id}:${card.issue.iid}`}
-              card={card}
-              disabled={disabled}
-              isSelected={selectedIssueIid === card.issue.iid}
-              onSelect={() => onSelectCard(card.issue)}
-            />
-          ))
-        )}
+        <SortableContext
+          items={sortableItems}
+          strategy={verticalListSortingStrategy}
+        >
+          {cards.length === 0 ? (
+            <div
+              className="py-10 text-center text-[12.5px] rounded-xl border border-dashed"
+              style={{
+                borderColor: "var(--collie-border-strong)",
+                color: "var(--collie-text-muted)",
+              }}
+            >
+              拖入此列
+            </div>
+          ) : (
+            cards.map((card) => (
+              <SortableIssueCard
+                key={`${list.id}:${card.issue.iid}`}
+                card={card}
+                disabled={disabled}
+                animateSort={allowReorder}
+                isSelected={selectedIssueIid === card.issue.iid}
+                onSelect={() => onSelectCard(card.issue)}
+              />
+            ))
+          )}
+        </SortableContext>
       </div>
     </div>
   );
 }
 
-function DraggableIssueCard({
+function SortableIssueCard({
   card,
   disabled,
+  animateSort,
   isSelected,
   onSelect,
 }: {
   card: ClassifiedIssueCard;
   disabled: boolean;
+  animateSort: boolean;
   isSelected: boolean;
   onSelect: () => void;
 }) {
-  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
-    id: `card:${card.listId}:${card.issue.iid}`,
+  const {
+    attributes,
+    listeners,
+    setNodeRef,
+    transform,
+    transition,
+    isDragging,
+  } = useSortable({
+    id: cardSortableId(card.listId, card.issue.iid),
     disabled,
     data: {
+      type: "card",
       issueIid: card.issue.iid,
+      issueId: card.issue.id,
       fromListId: card.listId,
       card,
-    } satisfies DragPayload,
+    } satisfies CardDragPayload,
   });
+
+  const style = animateSort
+    ? {
+        transform: CSS.Transform.toString(transform),
+        transition,
+      }
+    : undefined;
 
   return (
     <div
       ref={setNodeRef}
+      style={style}
       {...listeners}
       {...attributes}
       onClick={onSelect}
-      className={isDragging ? "opacity-35" : ""}
+      className={isDragging ? "opacity-30" : ""}
     >
       <IssueCardContent
         issue={card.issue}

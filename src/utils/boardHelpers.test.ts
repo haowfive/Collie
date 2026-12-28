@@ -14,7 +14,11 @@ import {
   isMissingActualTime,
   isMissingTimeReminderForUser,
   isTimeReminderTargetList,
+  reorderIssuesList,
   searchIssuesAndMrs,
+  shouldIncludeOverviewIssue,
+  shouldIncludeOverviewMr,
+  sortBoardIssues,
   WEEKLY_CLOSED_STATUS_KEY,
 } from "./boardHelpers";
 
@@ -588,5 +592,89 @@ describe("searchIssuesAndMrs", () => {
       "demo-bidmind"
     );
     expect(byUnassignedKeyword.map((h) => h.iid)).toEqual([1420]);
+  });
+
+  it("hides unrelated issues and MRs for participant projects in overview even under 'all' scope", () => {
+    const me = { id: 1, name: "Ahao", username: "ahao" };
+    const teammate = { id: 2, name: "Zhang", username: "zhang" };
+
+    const managerProject = {
+      id: "p-mgr",
+      accountId: "a1",
+      remoteProjectId: 101,
+      name: "ManagerRepo",
+      pathWithNamespace: "g/mgr",
+      webUrl: "https://gitlab.example.com/g/mgr",
+      role: "manager" as const,
+      reviewLabelPrefix: "ai-review",
+      reviewLabels: [],
+      doneLabels: [],
+      enabled: true,
+    };
+    const participantProject = {
+      ...managerProject,
+      id: "p-part",
+      remoteProjectId: 102,
+      name: "ParticipantRepo",
+      role: "participant" as const,
+    };
+
+    const myIssue = makeIssue({ iid: 1, assignees: [me] });
+    const otherIssue = makeIssue({ iid: 2, assignees: [teammate] });
+
+    const myMr = {
+      id: 11,
+      iid: 11,
+      projectId: "p-part",
+      remoteProjectId: 102,
+      projectName: "ParticipantRepo",
+      title: "my mr",
+      description: "",
+      state: "opened" as const,
+      sourceBranch: "feat/1",
+      targetBranch: "main",
+      author: me,
+      assignees: [],
+      reviewers: [],
+      labels: [],
+      reviewLabels: [],
+      hasConflicts: false,
+      draft: false,
+      userNotesCount: 0,
+      webUrl: "",
+      createdAt: "",
+      updatedAt: "",
+      hasMentionForMe: false,
+    };
+    const otherMr = { ...myMr, id: 12, iid: 12, author: teammate, assignees: [teammate] };
+
+    // Participant project: never includes unrelated items even under "all"
+    expect(shouldIncludeOverviewIssue(myIssue, participantProject, "all", 1, "ahao")).toBe(true);
+    expect(shouldIncludeOverviewIssue(otherIssue, participantProject, "all", 1, "ahao")).toBe(false);
+    expect(shouldIncludeOverviewMr(myMr, participantProject, "all", 1, "ahao")).toBe(true);
+    expect(shouldIncludeOverviewMr(otherMr, participantProject, "all", 1, "ahao")).toBe(false);
+
+    // Manager project: "mine" restricts to self, "all" includes team items
+    expect(shouldIncludeOverviewIssue(otherIssue, managerProject, "mine", 1, "ahao")).toBe(false);
+    expect(shouldIncludeOverviewIssue(otherIssue, managerProject, "all", 1, "ahao")).toBe(true);
+    expect(shouldIncludeOverviewMr(otherMr, managerProject, "mine", 1, "ahao")).toBe(false);
+    expect(shouldIncludeOverviewMr(otherMr, managerProject, "all", 1, "ahao")).toBe(true);
+  });
+
+  it("sorts board issues by selected mode and reorders issues relative to neighbors", () => {
+    const a = makeIssue({ id: 101, iid: 12, updatedAt: "2026-12-20T00:00:00Z" });
+    const b = makeIssue({ id: 102, iid: 35, updatedAt: "2026-12-28T00:00:00Z" });
+    const c = makeIssue({ id: 103, iid: 7, updatedAt: "2026-12-25T00:00:00Z" });
+    const list = [a, b, c];
+
+    expect(sortBoardIssues(list, "board").map((i) => i.iid)).toEqual([12, 35, 7]);
+    expect(sortBoardIssues(list, "iid_desc").map((i) => i.iid)).toEqual([35, 12, 7]);
+    expect(sortBoardIssues(list, "iid_asc").map((i) => i.iid)).toEqual([7, 12, 35]);
+    expect(sortBoardIssues(list, "updated_desc").map((i) => i.iid)).toEqual([35, 7, 12]);
+
+    // Move c (#7, id 103) to top before a (id 101)
+    expect(reorderIssuesList(list, 7, null, 101).map((i) => i.iid)).toEqual([7, 12, 35]);
+    // Move a (#12, id 101) after b (id 102)
+    expect(reorderIssuesList(list, 12, 102, 103).map((i) => i.iid)).toEqual([35, 12, 7]);
   });
 });

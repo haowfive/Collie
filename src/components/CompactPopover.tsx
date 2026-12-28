@@ -19,13 +19,16 @@ import {
   classifyIssuesIntoLists,
   filterTodosByProject,
   formatRelativeTime,
+  getEffectiveMrReviewLabels,
   isIssueAssignedToUser,
   isIssueCompleted,
   isMissingActualTime,
   isMissingTimeReminderForUser,
   isMrRelevantToUser,
+  shouldIncludeOverviewIssue,
+  shouldIncludeOverviewMr,
 } from "../utils/boardHelpers";
-import { CollieMark, LabelChip } from "./CollieMark";
+import { CollieMark, LabelChip, UserAvatar } from "./CollieMark";
 import { SlidingSegmented, SlidingUnderlineTabs } from "./SlidingTabs";
 
 type CompactTab = "board" | "mentions" | "mrs";
@@ -37,14 +40,14 @@ function buildQuietRowMeta(issue: IssueItem, visibleLabels: LabelInfo[]): ReactN
     signals.push(
       <span
         key="mention"
-        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11.5px] font-medium leading-none"
+        className="inline-flex items-center gap-1 px-1.5 py-[3px] rounded-md text-[10.5px] font-medium leading-none"
         style={{
           background: "var(--collie-danger-soft)",
           color: "var(--collie-danger)",
         }}
       >
         <span
-          className="w-1.5 h-1.5 rounded-full"
+          className="w-[5px] h-[5px] rounded-full"
           style={{ background: "var(--collie-danger)" }}
         />
         @我
@@ -56,14 +59,14 @@ function buildQuietRowMeta(issue: IssueItem, visibleLabels: LabelInfo[]): ReactN
     signals.push(
       <span
         key="missing-time"
-        className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11.5px] font-medium leading-none"
+        className="inline-flex items-center gap-1 px-1.5 py-[3px] rounded-md text-[10.5px] font-medium leading-none"
         style={{
           background: "var(--collie-warning-soft)",
           color: "var(--collie-warning)",
         }}
       >
         <span
-          className="w-1.5 h-1.5 rounded-full"
+          className="w-[5px] h-[5px] rounded-full"
           style={{ background: "var(--collie-warning)" }}
         />
         缺工时
@@ -73,7 +76,7 @@ function buildQuietRowMeta(issue: IssueItem, visibleLabels: LabelInfo[]): ReactN
 
   for (const lb of visibleLabels) {
     if (signals.length >= 2) break;
-    signals.push(<LabelChip key={`lb-${lb.name}`} label={lb} compact />);
+    signals.push(<LabelChip key={`lb-${lb.name}`} label={lb} size="xs" />);
   }
 
   return signals;
@@ -194,6 +197,7 @@ export function CompactPopover() {
             id: "all-open",
             title: "未关闭",
             color: "#4f46e5",
+            showAssignee: activeProject.role === "manager",
             items: filteredIssues
               .filter((i) => i.state === "opened")
               .map((issue) => ({ issue, visibleLabels: issue.labels })),
@@ -206,6 +210,7 @@ export function CompactPopover() {
           id: col.list.id,
           title: col.list.title,
           color: col.list.color ?? "#64748b",
+          showAssignee: activeProject.role === "manager",
           items: col.cards.map((x) => ({
             issue: x.issue,
             visibleLabels: x.remainingLabels,
@@ -213,28 +218,39 @@ export function CompactPopover() {
         }));
     }
 
-    return enabledProjects.map((proj) => {
-      const snap = snapshots[proj.id];
-      const acc = accountsById.get(proj.accountId);
-      const board =
-        snap?.boards.find((b) => b.id === snap.activeBoardId) ??
-        snap?.boards[0] ??
-        null;
-      const items = (snap?.issues ?? [])
-        .filter((i) => i.state === "opened" && !isIssueCompleted(i, board, proj.doneLabels))
-        .filter((i) =>
-          compactScope === "mine"
-            ? isIssueAssignedToUser(i, acc?.userId, acc?.username)
-            : true
-        )
-        .map((issue) => ({ issue, visibleLabels: issue.labels }));
-      return {
-        id: proj.id,
-        title: proj.name,
-        color: proj.role === "manager" ? "#4f46e5" : "#15803d",
-        items,
-      };
-    });
+    return enabledProjects
+      .map((proj) => {
+        const snap = snapshots[proj.id];
+        const acc = accountsById.get(proj.accountId);
+        const board =
+          snap?.boards.find((b) => b.id === snap.activeBoardId) ??
+          snap?.boards[0] ??
+          null;
+        const items = (snap?.issues ?? [])
+          .filter(
+            (i) =>
+              i.state === "opened" &&
+              !isIssueCompleted(i, board, proj.doneLabels)
+          )
+          .filter((i) =>
+            shouldIncludeOverviewIssue(
+              i,
+              proj,
+              compactScope,
+              acc?.userId,
+              acc?.username
+            )
+          )
+          .map((issue) => ({ issue, visibleLabels: issue.labels }));
+        return {
+          id: proj.id,
+          title: proj.name,
+          color: proj.role === "manager" ? "#4f46e5" : "#15803d",
+          showAssignee: proj.role === "manager",
+          items,
+        };
+      })
+      .filter((lane) => lane.items.length > 0);
   }, [
     activeProject,
     enabledProjects,
@@ -252,17 +268,23 @@ export function CompactPopover() {
       const acc = accountsById.get(proj.accountId);
       for (const mr of snap.mergeRequests) {
         if (mr.state !== "opened") continue;
-        if (
-          compactScope === "mine" &&
-          !isMrRelevantToUser(mr, acc?.userId, acc?.username)
-        ) {
-          continue;
-        }
+        const included = activeProject
+          ? compactScope === "mine"
+            ? isMrRelevantToUser(mr, acc?.userId, acc?.username)
+            : true
+          : shouldIncludeOverviewMr(
+              mr,
+              proj,
+              compactScope,
+              acc?.userId,
+              acc?.username
+            );
+        if (!included) continue;
         out.push({ proj, mr });
       }
     }
     return out;
-  }, [targetProjects, snapshots, accountsById, compactScope]);
+  }, [targetProjects, activeProject, snapshots, accountsById, compactScope]);
 
   const needsOnboarding =
     !settings?.demoMode && (settings?.accounts.length ?? 0) === 0;
@@ -275,7 +297,7 @@ export function CompactPopover() {
       {/* Quiet Borderless Header (no macOS traffic lights in compact popover) */}
       <header
         data-tauri-drag-region
-        className="h-12 px-4 flex items-center justify-between gap-1.5 border-b shrink-0 relative z-30"
+        className="h-11 px-3.5 flex items-center justify-between gap-1.5 border-b shrink-0 relative z-30"
         style={{ borderColor: "var(--collie-border)" }}
       >
         <div className="flex items-center gap-1.5 min-w-0 flex-1 relative" ref={pickerRef}>
@@ -283,13 +305,13 @@ export function CompactPopover() {
             className="flex items-center justify-center shrink-0"
             style={{ color: "var(--collie-text-primary)" }}
           >
-            <CollieMark className="w-5 h-5" />
+            <CollieMark className="w-[18px] h-[18px]" />
           </span>
 
           <button
             type="button"
             onClick={() => setProjectPickerOpen((v) => !v)}
-            className="collie-ghost h-8 px-2 rounded-lg flex items-center gap-1 text-[13.5px] font-semibold min-w-0 max-w-[168px]"
+            className="collie-ghost h-7 px-2 rounded-lg flex items-center gap-1 text-[13px] font-semibold min-w-0 max-w-[172px]"
             style={{ color: "var(--collie-text-primary)" }}
           >
             <span className="truncate">
@@ -303,14 +325,14 @@ export function CompactPopover() {
           </button>
 
           {projectPickerOpen && (
-            <div className="absolute left-0 top-10 w-64 glass-popover rounded-xl p-1.5 z-50">
+            <div className="absolute left-0 top-9 w-60 glass-popover rounded-xl p-1.5 z-50">
               <button
                 type="button"
                 onClick={() => {
                   selectOverview();
                   setProjectPickerOpen(false);
                 }}
-                className="w-full px-3 py-2 rounded-lg flex items-center justify-between text-[13.5px] transition-colors"
+                className="w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between text-[12.5px] transition-colors"
                 style={{
                   background:
                     activeView === "overview"
@@ -324,12 +346,12 @@ export function CompactPopover() {
               >
                 <span className="font-medium">全项目总览</span>
                 {activeView === "overview" && (
-                  <Check className="w-4 h-4" strokeWidth={1.6} />
+                  <Check className="w-3.5 h-3.5" strokeWidth={1.6} />
                 )}
               </button>
               {enabledProjects.length > 0 && (
                 <div
-                  className="my-1.5 border-t"
+                  className="my-1 border-t"
                   style={{ borderColor: "var(--collie-border)" }}
                 />
               )}
@@ -346,7 +368,7 @@ export function CompactPopover() {
                         selectProject(proj.id, "board");
                         setProjectPickerOpen(false);
                       }}
-                      className="w-full px-3 py-2 rounded-lg flex items-center justify-between gap-2 text-[13.5px] transition-colors"
+                      className="w-full px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2 text-[12.5px] transition-colors"
                       style={{
                         background: selected
                           ? "var(--collie-accent-soft)"
@@ -360,12 +382,12 @@ export function CompactPopover() {
                       <span className="flex items-center gap-1.5 shrink-0">
                         {offline && (
                           <WifiOff
-                            className="w-3.5 h-3.5"
+                            className="w-3 h-3"
                             strokeWidth={1.6}
                             style={{ color: "var(--collie-text-muted)" }}
                           />
                         )}
-                        <span className="collie-mono-meta">
+                        <span className="collie-mono-meta !text-[10.5px]">
                           {proj.role === "manager" ? "管理" : "参与"}
                         </span>
                       </span>
@@ -432,7 +454,7 @@ export function CompactPopover() {
 
       {/* Clean Underline Tab Bar with sliding indicator + Scope Toggle */}
       <div
-        className="px-4 h-10 flex items-center justify-between gap-2 border-b shrink-0"
+        className="px-3.5 h-9 flex items-center justify-between gap-2 border-b shrink-0"
         style={{ borderColor: "var(--collie-border)" }}
       >
         <SlidingUnderlineTabs
@@ -450,13 +472,13 @@ export function CompactPopover() {
             return {
               value: item.id,
               className:
-                "h-full text-[13px] font-medium inline-flex items-center gap-1",
+                "h-full text-[12px] font-medium inline-flex items-center gap-1",
               content: (
                 <>
                   <span>{item.label}</span>
                   {item.count !== null && (
                     <span
-                      className="collie-mono-meta"
+                      className="collie-mono-meta !text-[10.5px]"
                       style={
                         highlightMention
                           ? { color: "var(--collie-danger)", fontWeight: 600 }
@@ -484,42 +506,45 @@ export function CompactPopover() {
         />
       </div>
 
-      {/* Main Scrollable Open List Content */}
-      <div className="flex-1 min-h-0 overflow-y-auto collie-scroll px-4 py-3">
+      {/* Main Scrollable Card List Content */}
+      <div
+        className="flex-1 min-h-0 overflow-y-auto collie-scroll px-3.5 py-3"
+        style={{ background: "var(--collie-glass-subtle)" }}
+      >
         {needsOnboarding ? (
-          <div className="py-14 px-4 text-center space-y-5">
+          <div className="py-12 px-4 text-center space-y-4">
             <div
-              className="w-11 h-11 rounded-2xl mx-auto flex items-center justify-center"
+              className="w-10 h-10 rounded-2xl mx-auto flex items-center justify-center"
               style={{
                 background: "var(--collie-accent-soft)",
                 color: "var(--collie-accent)",
               }}
             >
-              <CollieMark className="w-6 h-6" />
+              <CollieMark className="w-5 h-5" />
             </div>
-            <div className="space-y-1.5">
-              <h2 className="text-[16px] font-semibold tracking-[-0.01em]">
+            <div className="space-y-1">
+              <h2 className="text-[14px] font-semibold tracking-[-0.01em]">
                 连接 GitLab 看板
               </h2>
               <p
-                className="text-[13.5px] leading-[1.6]"
+                className="text-[12px] leading-[1.55]"
                 style={{ color: "var(--collie-text-secondary)" }}
               >
                 原样同步项目看板、MR 审核合并与周报汇总。
               </p>
             </div>
-            <div className="flex items-center justify-center gap-2.5 pt-1">
+            <div className="flex items-center justify-center gap-2 pt-1">
               <button
                 type="button"
                 onClick={() => void enableDemoMode()}
-                className="glass-btn-primary h-9 px-4 rounded-xl text-[13.5px] font-medium"
+                className="glass-btn-primary h-8 px-3.5 rounded-lg text-[12px] font-medium"
               >
                 开启演示模式
               </button>
               <button
                 type="button"
                 onClick={() => setShowSettings(true)}
-                className="glass-pill h-9 px-4 rounded-xl text-[13.5px] font-medium"
+                className="glass-pill h-8 px-3.5 rounded-lg text-[12px] font-medium"
               >
                 配置 GitLab
               </button>
@@ -528,17 +553,17 @@ export function CompactPopover() {
         ) : compactTab === "board" ? (
           compactLanes.every((l) => l.items.length === 0) ? (
             <div
-              className="py-16 text-center text-[13.5px]"
+              className="py-14 text-center text-[12px]"
               style={{ color: "var(--collie-text-muted)" }}
             >
               当前筛选下暂无 Issue
             </div>
           ) : (
-            <div>
+            <div className="space-y-4">
               {compactLanes.map((lane) => {
                 const collapsed = !!collapsedLanes[lane.id];
                 return (
-                  <section key={lane.id} className="mt-5 first:mt-0">
+                  <section key={lane.id}>
                     <button
                       type="button"
                       onClick={() =>
@@ -547,43 +572,50 @@ export function CompactPopover() {
                           [lane.id]: !prev[lane.id],
                         }))
                       }
-                      className="w-full mb-2 py-1 flex items-center justify-between text-left"
+                      className="sticky -top-3 z-10 -mx-3.5 w-[calc(100%+1.75rem)] px-3.5 py-2 mb-1.5 flex items-center gap-2 text-left transition-colors"
+                      style={{ background: "var(--collie-glass-subtle)" }}
                     >
-                      <span className="flex items-center gap-2 min-w-0">
-                        <span
-                          className="w-[7px] h-[7px] rounded-full shrink-0"
-                          style={{ background: lane.color }}
-                        />
-                        <span
-                          className="text-[13.5px] font-semibold truncate"
-                          style={{ color: "var(--collie-text-primary)" }}
-                        >
-                          {lane.title}
-                        </span>
-                        <span className="collie-mono-meta">
-                          {lane.items.length}
-                        </span>
+                      <span
+                        className="w-[3px] h-3.5 rounded-full shrink-0"
+                        style={{ background: lane.color }}
+                      />
+                      <span
+                        className="text-[13px] font-semibold tracking-[-0.01em] truncate"
+                        style={{ color: "var(--collie-text-primary)" }}
+                      >
+                        {lane.title}
                       </span>
+                      <span
+                        className="collie-mono-meta !text-[10.5px] font-semibold px-1.5 py-[1px] rounded-full shrink-0"
+                        style={{
+                          background: "var(--collie-glass-strong)",
+                          border: "1px solid var(--collie-border-strong)",
+                          color: "var(--collie-text-secondary)",
+                        }}
+                      >
+                        {lane.items.length}
+                      </span>
+                      <span
+                        className="flex-1 h-px min-w-3"
+                        style={{ background: "var(--collie-border-strong)" }}
+                      />
                       {collapsed ? (
                         <ChevronRight
-                          className="w-4 h-4 shrink-0"
-                          strokeWidth={1.6}
-                          style={{ color: "var(--collie-text-muted)" }}
+                          className="w-3.5 h-3.5 shrink-0"
+                          strokeWidth={1.7}
+                          style={{ color: "var(--collie-text-secondary)" }}
                         />
                       ) : (
                         <ChevronDown
-                          className="w-4 h-4 shrink-0"
-                          strokeWidth={1.6}
-                          style={{ color: "var(--collie-text-muted)" }}
+                          className="w-3.5 h-3.5 shrink-0"
+                          strokeWidth={1.7}
+                          style={{ color: "var(--collie-text-secondary)" }}
                         />
                       )}
                     </button>
 
                     {!collapsed && lane.items.length > 0 && (
-                      <div
-                        className="divide-y"
-                        style={{ borderColor: "var(--collie-border)" }}
-                      >
+                      <div className="space-y-2">
                         {lane.items.map(({ issue, visibleLabels }) => {
                           const rowMeta = buildQuietRowMeta(issue, visibleLabels);
                           return (
@@ -597,21 +629,25 @@ export function CompactPopover() {
                                   todoId: issue.todoId,
                                 })
                               }
-                              className="py-3 px-2.5 -mx-2.5 rounded-lg cursor-pointer group transition-colors hover:bg-[var(--collie-glass-subtle)] space-y-1.5"
-                              style={{ borderColor: "var(--collie-border)" }}
+                              className="glass-card rounded-[10px] px-3 py-2.5 cursor-pointer group"
                             >
-                              <div className="flex items-start justify-between gap-3">
-                                <p className="text-[14px] font-medium leading-[1.55] line-clamp-2 flex-1 min-w-0">
-                                  <span className="collie-mono-meta mr-2">
-                                    #{issue.iid}
-                                  </span>
-                                  {issue.title}
-                                </p>
-                              </div>
+                              <p className="text-[12.5px] font-medium leading-[1.45] line-clamp-2">
+                                <span className="collie-mono-meta !text-[11px] mr-1.5">
+                                  #{issue.iid}
+                                </span>
+                                {issue.title}
+                              </p>
 
-                              {rowMeta.length > 0 && (
-                                <div className="flex items-center flex-wrap gap-1.5">
-                                  {rowMeta}
+                              {(rowMeta.length > 0 || lane.showAssignee) && (
+                                <div className="mt-2 flex items-center justify-between gap-2">
+                                  <div className="flex items-center flex-wrap gap-1.5 min-w-0">
+                                    {rowMeta}
+                                  </div>
+                                  {lane.showAssignee && (
+                                    <CompactAssigneeBadge
+                                      assignees={issue.assignees}
+                                    />
+                                  )}
                                 </div>
                               )}
                             </div>
@@ -627,28 +663,35 @@ export function CompactPopover() {
         ) : compactTab === "mentions" ? (
           todos.length === 0 ? (
             <div
-              className="py-16 text-center text-[13.5px]"
+              className="py-14 text-center text-[12px]"
               style={{ color: "var(--collie-text-muted)" }}
             >
               暂无待回应消息
             </div>
           ) : (
-            <div
-              className="divide-y"
-              style={{ borderColor: "var(--collie-border)" }}
-            >
+            <div className="space-y-2">
               {todos.map((todo) => (
                 <div
                   key={todo.id}
                   onClick={() => openTodoDetail(todo)}
-                  className="py-3.5 px-2.5 -mx-2.5 rounded-lg cursor-pointer group transition-colors hover:bg-[var(--collie-glass-subtle)] space-y-1.5"
-                  style={{ borderColor: "var(--collie-border)" }}
+                  className="glass-card rounded-[10px] px-3 py-2.5 cursor-pointer group space-y-1.5"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="collie-mono-meta truncate">
-                      {todo.projectName} ·{" "}
-                      {todo.targetType === "MergeRequest" ? "!" : "#"}
-                      {todo.targetIid} · {formatRelativeTime(todo.createdAt)}
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className="inline-flex items-center px-1.5 py-[1.5px] rounded text-[10.5px] font-semibold shrink-0 max-w-[130px] truncate"
+                        style={{
+                          background: "var(--collie-glass-subtle)",
+                          border: "1px solid var(--collie-border-strong)",
+                          color: "var(--collie-text-primary)",
+                        }}
+                      >
+                        {todo.projectName}
+                      </span>
+                      <span className="collie-mono-meta !text-[10.5px] truncate">
+                        {todo.targetType === "MergeRequest" ? "!" : "#"}
+                        {todo.targetIid} · {formatRelativeTime(todo.createdAt)}
+                      </span>
                     </span>
                     <button
                       type="button"
@@ -656,16 +699,16 @@ export function CompactPopover() {
                         e.stopPropagation();
                         void markTodoDone(todo.accountId, todo.id);
                       }}
-                      className="collie-ghost h-6 px-2 rounded-md text-[12px] font-medium shrink-0 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+                      className="collie-ghost h-5 px-1.5 rounded-md text-[11px] font-medium shrink-0 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
                     >
                       已读
                     </button>
                   </div>
-                  <p className="text-[14px] font-medium leading-[1.5] line-clamp-1">
+                  <p className="text-[12.5px] font-medium leading-[1.45] line-clamp-1">
                     {todo.targetTitle}
                   </p>
                   <p
-                    className="text-[13px] leading-[1.55] line-clamp-1"
+                    className="text-[11.5px] leading-[1.45] line-clamp-1"
                     style={{ color: "var(--collie-text-secondary)" }}
                   >
                     {todo.author ? `${todo.author.name}：` : ""}
@@ -677,16 +720,13 @@ export function CompactPopover() {
           )
         ) : compactMrs.length === 0 ? (
           <div
-            className="py-16 text-center text-[13.5px]"
+            className="py-14 text-center text-[12px]"
             style={{ color: "var(--collie-text-muted)" }}
           >
             暂无待处理的 MR
           </div>
         ) : (
-          <div
-            className="divide-y"
-            style={{ borderColor: "var(--collie-border)" }}
-          >
+          <div className="space-y-2">
             {compactMrs.map(({ proj, mr }) => (
               <div
                 key={`${proj.id}-${mr.iid}`}
@@ -698,41 +738,64 @@ export function CompactPopover() {
                     todoId: mr.todoId,
                   })
                 }
-                className="py-3.5 px-2.5 -mx-2.5 rounded-lg cursor-pointer transition-colors hover:bg-[var(--collie-glass-subtle)] space-y-1.5"
-                style={{ borderColor: "var(--collie-border)" }}
+                className="glass-card rounded-[10px] px-3 py-2.5 cursor-pointer space-y-2"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <p className="text-[14px] font-medium leading-[1.55] line-clamp-2 flex-1 min-w-0">
-                    <span className="collie-mono-meta mr-2">!{mr.iid}</span>
+                  <p className="text-[12.5px] font-medium leading-[1.45] line-clamp-2 flex-1 min-w-0">
+                    <span className="collie-mono-meta !text-[11px] mr-1.5">
+                      !{mr.iid}
+                    </span>
                     {mr.title}
                   </p>
                   {mr.hasConflicts && (
                     <AlertTriangle
-                      className="w-4 h-4 shrink-0 mt-0.5"
+                      className="w-3.5 h-3.5 shrink-0 mt-0.5"
                       strokeWidth={1.6}
                       style={{ color: "var(--collie-danger)" }}
                     />
                   )}
                 </div>
-                <div className="flex items-center flex-wrap gap-2">
-                  <span className="collie-mono-meta">{proj.name}</span>
-                  {mr.reviewLabels.slice(0, 1).map((lb) => (
-                    <LabelChip key={lb.name} label={lb} compact />
-                  ))}
-                  {mr.pipelineStatus && (
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center flex-wrap gap-1.5 min-w-0">
                     <span
-                      className="collie-mono-meta"
+                      className="inline-flex items-center px-1.5 py-[1.5px] rounded text-[10.5px] font-semibold max-w-[140px] truncate"
                       style={{
-                        color:
-                          mr.pipelineStatus === "success"
-                            ? "var(--collie-success)"
-                            : mr.pipelineStatus === "failed"
-                            ? "var(--collie-danger)"
-                            : "var(--collie-text-muted)",
+                        background: "var(--collie-glass-subtle)",
+                        border: "1px solid var(--collie-border-strong)",
+                        color: "var(--collie-text-primary)",
                       }}
                     >
-                      CI {mr.pipelineStatus}
+                      {proj.name}
                     </span>
+                    {getEffectiveMrReviewLabels(mr, proj).slice(0, 1).map((lb) => (
+                      <LabelChip key={lb.name} label={lb} size="xs" />
+                    ))}
+                    {mr.pipelineStatus && (
+                      <span
+                        className="collie-mono-meta !text-[10.5px]"
+                        style={{
+                          color:
+                            mr.pipelineStatus === "success"
+                              ? "var(--collie-success)"
+                              : mr.pipelineStatus === "failed"
+                              ? "var(--collie-danger)"
+                              : "var(--collie-text-muted)",
+                        }}
+                      >
+                        CI {mr.pipelineStatus}
+                      </span>
+                    )}
+                  </div>
+                  {proj.role === "manager" && (
+                    <CompactAssigneeBadge
+                      assignees={
+                        mr.assignees.length > 0
+                          ? mr.assignees
+                          : mr.author
+                            ? [mr.author]
+                            : []
+                      }
+                    />
                   )}
                 </div>
               </div>
@@ -743,17 +806,17 @@ export function CompactPopover() {
 
       {/* Quiet Footer: 工时 + 周报 + 展开完整看板 */}
       <footer
-        className="h-11 px-4 border-t flex items-center justify-between gap-2 shrink-0"
+        className="h-10 px-3.5 border-t flex items-center justify-between gap-2 shrink-0"
         style={{
           borderColor: "var(--collie-border)",
-          background: "var(--collie-glass-subtle)",
+          background: "var(--collie-shell-bg)",
         }}
       >
-        <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={() => setShowMissingTime(true)}
-            className="collie-ghost h-7 px-2 rounded-lg inline-flex items-center gap-1 text-[12.5px] font-medium whitespace-nowrap"
+            className="collie-ghost h-7 px-2 rounded-lg inline-flex items-center gap-1 text-[11.5px] font-medium whitespace-nowrap"
             style={
               missingTimeCount > 0
                 ? {
@@ -768,7 +831,7 @@ export function CompactPopover() {
             <span>工时</span>
             {missingTimeCount > 0 && (
               <span
-                className="collie-mono-meta"
+                className="collie-mono-meta !text-[10.5px]"
                 style={{ color: "var(--collie-warning)", fontWeight: 600 }}
               >
                 {missingTimeCount}
@@ -778,7 +841,7 @@ export function CompactPopover() {
           <button
             type="button"
             onClick={() => setShowWeeklyReport(true)}
-            className="collie-ghost h-7 px-2 rounded-lg inline-flex items-center gap-1 text-[12.5px] font-medium whitespace-nowrap"
+            className="collie-ghost h-7 px-2 rounded-lg inline-flex items-center gap-1 text-[11.5px] font-medium whitespace-nowrap"
             title="生成周报"
           >
             <FileText className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
@@ -789,12 +852,52 @@ export function CompactPopover() {
         <button
           type="button"
           onClick={() => void setWindowMode("expanded")}
-          className="text-[12.5px] font-medium whitespace-nowrap shrink-0 hover:underline transition-colors"
+          className="text-[11.5px] font-medium whitespace-nowrap shrink-0 hover:underline transition-colors"
           style={{ color: "var(--collie-accent-text)" }}
         >
           展开完整看板
         </button>
       </footer>
     </div>
+  );
+}
+
+function CompactAssigneeBadge({
+  assignees,
+}: {
+  assignees: IssueItem["assignees"];
+}) {
+  const primary = assignees[0] ?? null;
+  if (!primary) {
+    return (
+      <span
+        className="inline-flex items-center px-1.5 py-[2px] rounded-full text-[10px] font-medium shrink-0"
+        style={{
+          background: "var(--collie-glass-subtle)",
+          border: "1px dashed var(--collie-border-strong)",
+          color: "var(--collie-text-muted)",
+        }}
+      >
+        未指派
+      </span>
+    );
+  }
+  const extra = assignees.length - 1;
+  return (
+    <span
+      className="inline-flex items-center gap-1 pl-0.5 pr-1.5 py-[1.5px] rounded-full text-[10.5px] font-medium shrink-0 max-w-[96px]"
+      style={{
+        background: "var(--collie-glass-subtle)",
+        border: "1px solid var(--collie-border)",
+        color: "var(--collie-text-secondary)",
+      }}
+      title={assignees.map((a) => a.name).join("、")}
+    >
+      <UserAvatar user={primary} size="xs" />
+      <span className="truncate">{primary.name}</span>
+      {extra > 0 && (
+        <span className="collie-mono-meta !text-[9.5px] shrink-0">+{extra}</span>
+      )}
+    </span>
   );
 }

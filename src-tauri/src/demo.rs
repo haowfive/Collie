@@ -2,8 +2,8 @@ use crate::ai_runner;
 use crate::models::{
     AccountStatus, BoardInfo, BoardList, IssueItem, LabelInfo, MergeRequestItem, MilestoneInfo,
     NoteItem, OverviewSnapshot, ProjectConfig, ProjectRole, ProjectSnapshot, ProviderKind,
-    SourceAccount, TimeStats, TimeSuggestion, TodoItem, UpdateIssueMetaRequest, UserRef,
-    WeeklyMaterialItem,
+    ReorderIssueRequest, SourceAccount, TimeStats, TimeSuggestion, TodoItem,
+    UpdateIssueMetaRequest, UserRef, WeeklyMaterialItem,
 };
 use crate::providers::{apply_mutation_to_issue, compute_column_move_mutation};
 use crate::time_tracker;
@@ -75,12 +75,15 @@ impl DemoStore {
             web_url: "http://10.52.3.188/ai/bidmind".to_string(),
             role: ProjectRole::Manager,
             default_board_id: Some(1001),
-            review_label_prefix: "review::".to_string(),
+            review_label_prefix: "ai-review".to_string(),
             review_labels: vec![
-                "review::pending".to_string(),
-                "review::running".to_string(),
-                "review::changes-requested".to_string(),
-                "review::approved".to_string(),
+                "ai-review::needed".to_string(),
+                "ai-review-running".to_string(),
+                "ai-review-retrying".to_string(),
+                "ai-review-paused".to_string(),
+                "ai-review::changes-requested".to_string(),
+                "ai-review::needs-human".to_string(),
+                "ai-review::ready-for-human".to_string(),
             ],
             done_labels: vec![],
             enabled: true,
@@ -95,8 +98,16 @@ impl DemoStore {
             web_url: "http://10.52.3.188/ai/review-agent".to_string(),
             role: ProjectRole::Participant,
             default_board_id: Some(2001),
-            review_label_prefix: "review::".to_string(),
-            review_labels: vec![],
+            review_label_prefix: "ai-review".to_string(),
+            review_labels: vec![
+                "ai-review::needed".to_string(),
+                "ai-review-running".to_string(),
+                "ai-review-retrying".to_string(),
+                "ai-review-paused".to_string(),
+                "ai-review::changes-requested".to_string(),
+                "ai-review::needs-human".to_string(),
+                "ai-review::ready-for-human".to_string(),
+            ],
             done_labels: vec![],
             enabled: true,
         };
@@ -118,10 +129,13 @@ impl DemoStore {
             lbl("AI引擎", "#db2777"),
             lbl("P0", "#e11d48"),
             lbl("P1", "#ea580c"),
-            lbl("review::pending", "#64748b"),
-            lbl("review::running", "#2563eb"),
-            lbl("review::changes-requested", "#dc2626"),
-            lbl("review::approved", "#16a34a"),
+            lbl("ai-review::needed", "#1F75CB"),
+            lbl("ai-review-running", "#6366F1"),
+            lbl("ai-review-retrying", "#F59E0B"),
+            lbl("ai-review-paused", "#E11D48"),
+            lbl("ai-review::changes-requested", "#D73A4A"),
+            lbl("ai-review::needs-human", "#FBCA04"),
+            lbl("ai-review::ready-for-human", "#0E8A16"),
         ];
 
         let ms_v24 = MilestoneInfo {
@@ -533,8 +547,8 @@ impl DemoStore {
                 author: Some(user_ahao.clone()),
                 assignees: vec![user_ahao.clone()],
                 reviewers: vec![user_chen.clone()],
-                labels: vec![lbl("review::approved", "#16a34a"), lbl("AI引擎", "#db2777")],
-                review_labels: vec![lbl("review::approved", "#16a34a")],
+                labels: vec![lbl("ai-review::ready-for-human", "#0E8A16"), lbl("AI引擎", "#db2777")],
+                review_labels: vec![lbl("ai-review::ready-for-human", "#0E8A16")],
                 pipeline_status: Some("success".to_string()),
                 has_conflicts: false,
                 draft: false,
@@ -561,8 +575,8 @@ impl DemoStore {
                 author: Some(user_chen.clone()),
                 assignees: vec![user_chen.clone()],
                 reviewers: vec![user_ahao.clone()],
-                labels: vec![lbl("review::changes-requested", "#dc2626"), lbl("后端", "#7c3aed")],
-                review_labels: vec![lbl("review::changes-requested", "#dc2626")],
+                labels: vec![lbl("ai-review::changes-requested", "#D73A4A"), lbl("后端", "#7c3aed")],
+                review_labels: vec![lbl("ai-review::changes-requested", "#D73A4A")],
                 pipeline_status: Some("failed".to_string()),
                 has_conflicts: false,
                 draft: false,
@@ -589,8 +603,8 @@ impl DemoStore {
                 author: Some(user_lin.clone()),
                 assignees: vec![user_lin.clone()],
                 reviewers: vec![user_ahao.clone()],
-                labels: vec![lbl("review::pending", "#64748b"), lbl("前端", "#0891b2")],
-                review_labels: vec![lbl("review::pending", "#64748b")],
+                labels: vec![lbl("ai-review::needs-human", "#FBCA04"), lbl("前端", "#0891b2")],
+                review_labels: vec![lbl("ai-review::needs-human", "#FBCA04")],
                 pipeline_status: Some("success".to_string()),
                 has_conflicts: true,
                 draft: false,
@@ -617,8 +631,8 @@ impl DemoStore {
                 author: Some(user_ahao.clone()),
                 assignees: vec![user_ahao.clone()],
                 reviewers: vec![user_zhou.clone()],
-                labels: vec![lbl("review::running", "#2563eb"), lbl("后端", "#7c3aed")],
-                review_labels: vec![lbl("review::running", "#2563eb")],
+                labels: vec![lbl("ai-review-running", "#6366F1"), lbl("后端", "#7c3aed")],
+                review_labels: vec![lbl("ai-review-running", "#6366F1")],
                 pipeline_status: Some("running".to_string()),
                 has_conflicts: false,
                 draft: false,
@@ -645,8 +659,8 @@ impl DemoStore {
                 author: Some(user_ahao.clone()),
                 assignees: vec![user_ahao.clone()],
                 reviewers: vec![],
-                labels: vec![lbl("review::pending", "#64748b"), lbl("AI引擎", "#db2777")],
-                review_labels: vec![lbl("review::pending", "#64748b")],
+                labels: vec![lbl("ai-review::needed", "#1F75CB"), lbl("AI引擎", "#db2777")],
+                review_labels: vec![lbl("ai-review::needed", "#1F75CB")],
                 pipeline_status: Some("success".to_string()),
                 has_conflicts: false,
                 draft: true,
@@ -688,8 +702,8 @@ impl DemoStore {
             lbl("status::done", "#16a34a"),
             lbl("skill", "#7c3aed"),
             lbl("bug", "#dc2626"),
-            lbl("review::pending", "#64748b"),
-            lbl("review::approved", "#16a34a"),
+            lbl("ai-review::needed", "#1F75CB"),
+            lbl("ai-review::ready-for-human", "#0E8A16"),
         ];
         let review_board = BoardInfo {
             id: 2001,
@@ -767,8 +781,8 @@ impl DemoStore {
                 project_id: DEMO_PROJECT_REVIEW_AGENT.to_string(),
                 remote_project_id: 3096,
                 project_name: "review-agent".to_string(),
-                title: "自动审核完成后回写 GitLab MR review::* 标签".to_string(),
-                description: "根据模型审查结论自动切换 `review::approved` 或 `review::changes-requested`，并保留历史审计评论。".to_string(),
+                title: "自动审核完成后回写 GitLab MR ai-review* 标签".to_string(),
+                description: "根据模型审查结论自动切换 `ai-review::ready-for-human` 或 `ai-review::changes-requested`，并保留历史审计评论。".to_string(),
                 state: "opened".to_string(),
                 labels: vec![lbl("status::doing", "#2563eb"), lbl("skill", "#7c3aed")],
                 assignees: vec![user_ahao.clone()],
@@ -872,7 +886,7 @@ impl DemoStore {
                 project_id: DEMO_PROJECT_REVIEW_AGENT.to_string(),
                 remote_project_id: 3096,
                 project_name: "review-agent".to_string(),
-                title: "feat: 审核完成自动打标 review::* 并写回行内建议".to_string(),
+                title: "feat: 审核完成自动打标 ai-review* 并写回行内建议".to_string(),
                 description: "对应 #21，支持 Scoped 标签原子切换。".to_string(),
                 state: "opened".to_string(),
                 source_branch: "feat/issue-21".to_string(),
@@ -880,8 +894,8 @@ impl DemoStore {
                 author: Some(user_ahao.clone()),
                 assignees: vec![user_ahao.clone()],
                 reviewers: vec![user_chen.clone()],
-                labels: vec![lbl("review::pending", "#64748b"), lbl("skill", "#7c3aed")],
-                review_labels: vec![lbl("review::pending", "#64748b")],
+                labels: vec![lbl("ai-review::needed", "#1F75CB"), lbl("skill", "#7c3aed")],
+                review_labels: vec![lbl("ai-review::needed", "#1F75CB")],
                 pipeline_status: Some("success".to_string()),
                 has_conflicts: false,
                 draft: false,
@@ -908,8 +922,8 @@ impl DemoStore {
                 author: Some(user_ahao.clone()),
                 assignees: vec![user_ahao.clone()],
                 reviewers: vec![user_lin.clone()],
-                labels: vec![lbl("review::approved", "#16a34a")],
-                review_labels: vec![lbl("review::approved", "#16a34a")],
+                labels: vec![lbl("ai-review::ready-for-human", "#0E8A16")],
+                review_labels: vec![lbl("ai-review::ready-for-human", "#0E8A16")],
                 pipeline_status: Some("success".to_string()),
                 has_conflicts: false,
                 draft: false,
@@ -979,9 +993,9 @@ impl DemoStore {
                     project_name: "review-agent".to_string(),
                     target_type: "Issue".to_string(),
                     target_iid: 21,
-                    target_title: "自动审核完成后回写 GitLab MR review::* 标签".to_string(),
+                    target_title: "自动审核完成后回写 GitLab MR ai-review* 标签".to_string(),
                     action_name: "mentioned".to_string(),
-                    body: "@ahao 标签前缀约定统一用 `review::` 对吧？我把 README 同步改一下。".to_string(),
+                    body: "@ahao 标签前缀约定统一用 `ai-review` 对吧？我把 README 同步改一下。".to_string(),
                     author: Some(user_chen.clone()),
                     target_url: "http://10.52.3.188/ai/review-agent/-/issues/21".to_string(),
                     created_at: "2026-12-27T07:10:00Z".to_string(),
@@ -1038,7 +1052,7 @@ impl DemoStore {
             (DEMO_PROJECT_REVIEW_AGENT.to_string(), 21),
             vec![NoteItem {
                 id: 3,
-                body: "@ahao 标签前缀约定统一用 `review::` 对吧？我把 README 同步改一下。".to_string(),
+                body: "@ahao 标签前缀约定统一用 `ai-review` 对吧？我把 README 同步改一下。".to_string(),
                 author: Some(user_chen.clone()),
                 created_at: "2026-12-27T07:10:00Z".to_string(),
                 system: false,
@@ -1140,6 +1154,22 @@ impl DemoStore {
         let mutation = compute_column_move_mutation(&board, issue, from_list, to_list)?;
         apply_mutation_to_issue(issue, &mutation, &labels_catalog, &milestones, &members);
         Ok(issue.clone())
+    }
+
+    pub fn reorder_issue(&mut self, req: &ReorderIssueRequest) -> Result<()> {
+        let snap = self
+            .snapshots
+            .get_mut(&req.project_id)
+            .ok_or_else(|| anyhow!("Demo 项目不存在: {}", req.project_id))?;
+        if !crate::models::reorder_issue_in_vec(
+            &mut snap.issues,
+            req.issue_iid,
+            req.move_after_id,
+            req.move_before_id,
+        ) {
+            return Err(anyhow!("Demo Issue #{} 不存在", req.issue_iid));
+        }
+        Ok(())
     }
 
     pub fn update_issue_meta(&mut self, req: &UpdateIssueMetaRequest) -> Result<IssueItem> {

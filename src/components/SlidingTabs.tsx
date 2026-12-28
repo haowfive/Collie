@@ -49,16 +49,25 @@ export function SlidingSegmented<T extends string>({
       const left = activeEl.offsetLeft;
       const width = activeEl.offsetWidth;
       if (width <= 0) return;
-      setThumb({
-        left,
-        width,
-        ready: true,
-        animated: animate && hasMeasuredRef.current,
-      });
+      const shouldAnimate = animate && hasMeasuredRef.current;
       hasMeasuredRef.current = true;
+      setThumb((prev) => {
+        if (prev.ready && prev.left === left && prev.width === width) {
+          return prev;
+        }
+        return {
+          left,
+          width,
+          ready: true,
+          animated: shouldAnimate,
+        };
+      });
     },
     [value]
   );
+
+  const measureRef = useRef(measure);
+  measureRef.current = measure;
 
   useLayoutEffect(() => {
     measure(true);
@@ -67,10 +76,17 @@ export function SlidingSegmented<T extends string>({
   useEffect(() => {
     const el = containerRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => measure(false));
+    let initial = true;
+    const ro = new ResizeObserver(() => {
+      if (initial) {
+        initial = false;
+        return;
+      }
+      measureRef.current(false);
+    });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [measure]);
+  }, []);
 
   const sizeClass =
     size === "xs"
@@ -99,8 +115,8 @@ export function SlidingSegmented<T extends string>({
       role="tablist"
       className={`relative ${fullWidth ? "flex w-full" : "inline-flex"} items-center select-none border ${trackClass} ${className}`}
       style={{
-        background: "var(--collie-glass-subtle)",
-        borderColor: "var(--collie-border)",
+        background: "var(--collie-glass-hover)",
+        borderColor: "var(--collie-border-strong)",
       }}
     >
       {thumb.ready && (
@@ -111,10 +127,11 @@ export function SlidingSegmented<T extends string>({
             width: `${thumb.width}px`,
             transform: `translate3d(${thumb.left}px, 0, 0)`,
             background: "var(--collie-glass-strong)",
-            borderColor: "var(--collie-border)",
-            boxShadow: "var(--collie-shadow-sm)",
+            borderColor: "var(--collie-border-strong)",
+            boxShadow:
+              "0 1px 3px rgba(15, 23, 42, 0.08), 0 1px 1px rgba(15, 23, 42, 0.04)",
             transition: thumb.animated
-              ? "transform 240ms cubic-bezier(0.22, 1, 0.36, 1), width 240ms cubic-bezier(0.22, 1, 0.36, 1)"
+              ? "transform 260ms cubic-bezier(0.22, 1, 0.36, 1), width 260ms cubic-bezier(0.22, 1, 0.36, 1)"
               : "none",
             willChange: "transform, width",
           }}
@@ -196,16 +213,25 @@ export function SlidingUnderlineTabs<T extends string>({
       if (rawWidth <= 0) return;
       const width = Math.max(12, rawWidth - insetX * 2);
       const left = activeEl.offsetLeft + insetX;
-      setBar({
-        left,
-        width,
-        ready: true,
-        animated: animate && hasMeasuredRef.current,
-      });
+      const shouldAnimate = animate && hasMeasuredRef.current;
       hasMeasuredRef.current = true;
+      setBar((prev) => {
+        if (prev.ready && prev.left === left && prev.width === width) {
+          return prev;
+        }
+        return {
+          left,
+          width,
+          ready: true,
+          animated: shouldAnimate,
+        };
+      });
     },
     [value, insetX]
   );
+
+  const measureRef = useRef(measure);
+  measureRef.current = measure;
 
   useLayoutEffect(() => {
     measure(true);
@@ -214,10 +240,17 @@ export function SlidingUnderlineTabs<T extends string>({
   useEffect(() => {
     const el = containerRef.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => measure(false));
+    let initial = true;
+    const ro = new ResizeObserver(() => {
+      if (initial) {
+        initial = false;
+        return;
+      }
+      measureRef.current(false);
+    });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [measure]);
+  }, []);
 
   return (
     <div

@@ -30,6 +30,13 @@ export interface MoveIssueInput {
   toListId: string;
 }
 
+export interface ReorderIssueInput {
+  projectId: string;
+  issueIid: number;
+  moveAfterId?: number | null;
+  moveBeforeId?: number | null;
+}
+
 export const isTauriRuntime = (): boolean =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -90,6 +97,15 @@ export const collieApi = {
   // Issue, Board & MR mutations
   moveIssueColumn: (input: MoveIssueInput) =>
     call<IssueItem>("move_issue_column", { req: input }),
+  reorderIssue: (input: ReorderIssueInput) =>
+    call<void>("reorder_issue", {
+      req: {
+        projectId: input.projectId,
+        issueIid: input.issueIid,
+        moveAfterId: input.moveAfterId ?? null,
+        moveBeforeId: input.moveBeforeId ?? null,
+      },
+    }),
   updateIssueMeta: (input: UpdateIssueMetaInput) =>
     call<IssueItem>("update_issue_meta", {
       req: {

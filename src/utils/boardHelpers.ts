@@ -906,6 +906,32 @@ export function isMrRelevantToUser(
   );
 }
 
+export function shouldIncludeOverviewIssue(
+  issue: IssueItem,
+  project: ProjectConfig,
+  scope: "mine" | "all",
+  userId?: number | null,
+  username?: string | null
+): boolean {
+  if (scope === "mine" || project.role !== "manager") {
+    return isIssueAssignedToUser(issue, userId, username);
+  }
+  return true;
+}
+
+export function shouldIncludeOverviewMr(
+  mr: MergeRequestItem,
+  project: ProjectConfig,
+  scope: "mine" | "all",
+  userId?: number | null,
+  username?: string | null
+): boolean {
+  if (scope === "mine" || project.role !== "manager") {
+    return isMrRelevantToUser(mr, userId, username);
+  }
+  return true;
+}
+
 export function getEffectiveMrReviewLabels(
   mr: MergeRequestItem,
   project?: ProjectConfig | null
@@ -921,6 +947,54 @@ export function getEffectiveMrReviewLabels(
       (prefix.length > 0 && l.name.startsWith(prefix)) ||
       configured.has(l.name)
   );
+}
+
+export type BoardSortMode = "board" | "iid_desc" | "iid_asc" | "updated_desc";
+
+export function sortBoardIssues(
+  issues: IssueItem[],
+  sortMode: BoardSortMode
+): IssueItem[] {
+  if (sortMode === "board") {
+    return issues;
+  }
+  const copy = [...issues];
+  if (sortMode === "iid_desc") {
+    return copy.sort((a, b) => b.iid - a.iid);
+  }
+  if (sortMode === "iid_asc") {
+    return copy.sort((a, b) => a.iid - b.iid);
+  }
+  return copy.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+}
+
+export function reorderIssuesList(
+  issues: IssueItem[],
+  issueIid: number,
+  moveAfterId: number | null,
+  moveBeforeId: number | null
+): IssueItem[] {
+  const fromIdx = issues.findIndex((i) => i.iid === issueIid);
+  if (fromIdx < 0) return issues;
+  const next = [...issues];
+  const [moved] = next.splice(fromIdx, 1);
+
+  if (moveAfterId != null) {
+    const afterIdx = next.findIndex((i) => i.id === moveAfterId);
+    if (afterIdx >= 0) {
+      next.splice(afterIdx + 1, 0, moved);
+      return next;
+    }
+  }
+  if (moveBeforeId != null) {
+    const beforeIdx = next.findIndex((i) => i.id === moveBeforeId);
+    if (beforeIdx >= 0) {
+      next.splice(beforeIdx, 0, moved);
+      return next;
+    }
+  }
+  next.push(moved);
+  return next;
 }
 
 export function applyOptimisticMove(

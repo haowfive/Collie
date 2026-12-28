@@ -1,13 +1,34 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronDown, Flag, Search, Users, UserX, X } from "lucide-react";
+import {
+  ArrowUpDown,
+  Check,
+  ChevronDown,
+  Flag,
+  Search,
+  Users,
+  UserX,
+  X,
+} from "lucide-react";
 import { useCollieStore } from "../stores/useCollieStore";
 import type { BoardInfo, ProjectConfig, ProjectSnapshot } from "../types/collie";
 import {
   computeMilestoneProgress,
   isIssueAssignedToUser,
   UNASSIGNED_MEMBER_ID,
+  type BoardSortMode,
 } from "../utils/boardHelpers";
 import { UserAvatar } from "./CollieMark";
+
+const SORT_OPTIONS: ReadonlyArray<{
+  value: BoardSortMode;
+  label: string;
+  hint: string;
+}> = [
+  { value: "board", label: "看板顺序", hint: "可拖拽排序" },
+  { value: "iid_desc", label: "Issue 号倒序", hint: "#↓" },
+  { value: "iid_asc", label: "Issue 号正序", hint: "#↑" },
+  { value: "updated_desc", label: "最近更新", hint: "更新时间" },
+];
 
 interface MilestoneBarProps {
   project: ProjectConfig;
@@ -20,15 +41,19 @@ export function MilestoneBar({ project, snapshot, board }: MilestoneBarProps) {
   const scopeFilter = useCollieStore((s) => s.scopeFilter);
   const milestoneFilter = useCollieStore((s) => s.milestoneFilter);
   const memberFilter = useCollieStore((s) => s.memberFilter);
+  const boardSortMode = useCollieStore((s) => s.boardSortMode);
   const setScopeFilter = useCollieStore((s) => s.setScopeFilter);
   const setMilestoneFilter = useCollieStore((s) => s.setMilestoneFilter);
   const setMemberFilter = useCollieStore((s) => s.setMemberFilter);
+  const setBoardSortMode = useCollieStore((s) => s.setBoardSortMode);
 
   const [milestoneMenuOpen, setMilestoneMenuOpen] = useState(false);
   const [memberPickerOpen, setMemberPickerOpen] = useState(false);
+  const [sortMenuOpen, setSortMenuOpen] = useState(false);
   const [memberQuery, setMemberQuery] = useState("");
   const milestoneMenuRef = useRef<HTMLDivElement>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
+  const sortMenuRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -39,6 +64,9 @@ export function MilestoneBar({ project, snapshot, board }: MilestoneBarProps) {
       }
       if (pickerRef.current && !pickerRef.current.contains(target)) {
         setMemberPickerOpen(false);
+      }
+      if (sortMenuRef.current && !sortMenuRef.current.contains(target)) {
+        setSortMenuOpen(false);
       }
     };
     document.addEventListener("mousedown", onOutside);
@@ -307,9 +335,85 @@ export function MilestoneBar({ project, snapshot, board }: MilestoneBarProps) {
         </div>
       </div>
 
-      {/* Compact Searchable Member Picker */}
-      {(memberCounts.length > 0 || unassignedCount > 0) && (
-        <div className="relative ml-auto shrink-0" ref={pickerRef}>
+      {/* Right Controls: Sort Mode Picker + Compact Searchable Member Picker */}
+      <div className="ml-auto flex items-center gap-2 shrink-0">
+        <div className="relative shrink-0" ref={sortMenuRef}>
+          <button
+            type="button"
+            onClick={() => setSortMenuOpen((v) => !v)}
+            className="h-8 px-2.5 rounded-lg text-[13px] font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--collie-glass-hover)]"
+            style={{
+              background:
+                boardSortMode !== "board"
+                  ? "var(--collie-accent-soft)"
+                  : "var(--collie-glass-subtle)",
+              color:
+                boardSortMode !== "board"
+                  ? "var(--collie-accent-text)"
+                  : "var(--collie-text-primary)",
+            }}
+            title="切换 Issue 排序方式"
+            aria-label="排序方式"
+          >
+            <ArrowUpDown
+              className="w-3.5 h-3.5 shrink-0"
+              strokeWidth={1.6}
+              style={{
+                color:
+                  boardSortMode !== "board"
+                    ? "var(--collie-accent-text)"
+                    : "var(--collie-text-muted)",
+              }}
+            />
+            <span>
+              {SORT_OPTIONS.find((o) => o.value === boardSortMode)?.label ??
+                "看板顺序"}
+            </span>
+            <ChevronDown
+              className="w-3.5 h-3.5 shrink-0"
+              strokeWidth={1.6}
+              style={{ color: "var(--collie-text-muted)" }}
+            />
+          </button>
+
+          {sortMenuOpen && (
+            <div className="glass-popover absolute right-0 top-10 w-52 rounded-xl p-1.5 z-50 space-y-0.5">
+              {SORT_OPTIONS.map((opt) => {
+                const active = boardSortMode === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    onClick={() => {
+                      setBoardSortMode(opt.value);
+                      setSortMenuOpen(false);
+                    }}
+                    className="w-full px-2.5 py-2 rounded-lg flex items-center justify-between gap-2 text-[13px] transition-colors hover:bg-[var(--collie-glass-subtle)]"
+                    style={{
+                      background: active
+                        ? "var(--collie-accent-soft)"
+                        : "transparent",
+                      color: active
+                        ? "var(--collie-accent-text)"
+                        : "var(--collie-text-primary)",
+                    }}
+                  >
+                    <span className="font-medium">{opt.label}</span>
+                    <span className="inline-flex items-center gap-1.5 shrink-0">
+                      <span className="collie-mono-meta">{opt.hint}</span>
+                      {active && (
+                        <Check className="w-3.5 h-3.5" strokeWidth={1.6} />
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {(memberCounts.length > 0 || unassignedCount > 0) && (
+        <div className="relative shrink-0" ref={pickerRef}>
           <div className="flex items-center gap-1">
             <button
               type="button"
@@ -541,6 +645,7 @@ export function MilestoneBar({ project, snapshot, board }: MilestoneBarProps) {
           )}
         </div>
       )}
+      </div>
     </div>
   );
 }
