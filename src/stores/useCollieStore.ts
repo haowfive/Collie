@@ -121,7 +121,7 @@ export interface CollieState {
     accountId: string,
     todoId: number,
     options?: { silent?: boolean }
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   updateIssueInSnapshot: (projectId: string, issue: IssueItem) => void;
   incrementNoteCount: (
     kind: "issue" | "mr",
@@ -609,8 +609,10 @@ export const useCollieStore = create<CollieState>((set, get) => ({
       if (!options?.silent) {
         get().showToast("已消除 @我 待办", "success");
       }
+      return true;
     } catch (err) {
       get().showToast(`标记已读失败：${formatError(err)}`, "error");
+      return false;
     }
   },
 

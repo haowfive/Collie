@@ -136,6 +136,7 @@ export function DetailDrawer() {
   const [loadingTarget, setLoadingTarget] = useState(false);
   const [targetError, setTargetError] = useState<string | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
+  const [dismissingMention, setDismissingMention] = useState(false);
 
   useEffect(() => {
     const mq = window.matchMedia("(min-width: 1360px)");
@@ -334,12 +335,26 @@ export function DetailDrawer() {
     ),
   };
 
-  const dismissAllMentionsForItem = async (silent = false) => {
-    for (let i = 0; i < pendingTodoRefs.length; i += 1) {
-      const ref = pendingTodoRefs[i];
-      await markTodoDone(ref.accountId, ref.id, {
-        silent: silent || i < pendingTodoRefs.length - 1,
-      });
+  const dismissAllMentionsForItem = async (
+    silent = false,
+    closeOnSuccess = false
+  ) => {
+    if (dismissingMention) return;
+    setDismissingMention(true);
+    try {
+      let allSucceeded = true;
+      for (let i = 0; i < pendingTodoRefs.length; i += 1) {
+        const ref = pendingTodoRefs[i];
+        const ok = await markTodoDone(ref.accountId, ref.id, {
+          silent: silent || i < pendingTodoRefs.length - 1,
+        });
+        if (!ok) allSucceeded = false;
+      }
+      if (closeOnSuccess && allSucceeded) {
+        closeDetail();
+      }
+    } finally {
+      setDismissingMention(false);
     }
   };
 
@@ -916,13 +931,13 @@ export function DetailDrawer() {
               {hasPendingMention && (
                 <button
                   type="button"
-                  disabled={offline}
-                  onClick={() => void dismissAllMentionsForItem(false)}
+                  disabled={offline || dismissingMention}
+                  onClick={() => void dismissAllMentionsForItem(false, true)}
                   className="collie-ghost h-8 px-2.5 rounded-lg text-[13px] font-medium inline-flex items-center gap-1"
                   style={{ color: "var(--collie-danger)" }}
                 >
                   <AtSign className="w-3.5 h-3.5" strokeWidth={1.6} />
-                  消除 @我
+                  {dismissingMention ? "处理中" : "消除 @我"}
                 </button>
               )}
               {displayWebUrl && (
