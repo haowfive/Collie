@@ -7,10 +7,12 @@ use anyhow::{anyhow, bail, Context, Result};
 use chrono::{DateTime, Local};
 use reqwest::{Client, Url};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::process::Command;
-use std::time::Instant;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
+use tokio::io::AsyncWriteExt;
 
 fn local_date_string(ts: &str) -> String {
     if let Ok(dt) = DateTime::parse_from_rfc3339(ts) {
@@ -193,6 +195,7 @@ pub fn filter_weekly_materials(
             title: issue.title.clone(),
             status_tag,
             time_spent_human,
+            time_spent_seconds: issue.time_stats.total_time_spent,
             updated_at: issue.updated_at.clone(),
             web_url: issue.web_url.clone(),
             selected: true,
@@ -221,6 +224,7 @@ pub fn filter_weekly_materials(
             title: mr.title.clone(),
             status_tag: infer_mr_status_tag(mr),
             time_spent_human: None,
+            time_spent_seconds: 0,
             updated_at: mr.updated_at.clone(),
             web_url: mr.web_url.clone(),
             selected: true,
@@ -231,14 +235,62 @@ pub fn filter_weekly_materials(
     items
 }
 
+fn format_person_days(total_seconds: i64) -> Option<String> {
+    if total_seconds <= 0 {
+        return None;
+    }
+    // 1人日 = 8小时 = 28800秒，按 0.5 人日步进四舍五入
+    let half_days = ((total_seconds as f64) / 14400.0).round().max(1.0);
+    let days = half_days / 2.0;
+    if (days - days.round()).abs() < f64::EPSILON {
+        Some(format!("{}人日", days.round() as i64))
+    } else {
+        Some(format!("{days:.1}人日"))
+    }
+}
+
+fn summarize_project_efforts(selected: &[&WeeklyMaterialItem]) -> String {
+    let mut per_project_secs: BTreeMap<&str, i64> = BTreeMap::new();
+    for item in selected {
+        let secs = if item.time_spent_seconds > 0 {
+            item.time_spent_seconds
+        } else if let Some(h) = item.time_spent_human.as_deref() {
+            crate::time_tracker::parse_duration_to_seconds(h).unwrap_or(0)
+        } else {
+            0
+        };
+        *per_project_secs.entry(item.project_name.as_str()).or_insert(0) += secs;
+    }
+
+    let lines: Vec<String> = per_project_secs
+        .into_iter()
+        .map(|(proj, secs)| {
+            if let Some(pd) = format_person_days(secs) {
+                let hours = (secs as f64) / 3600.0;
+                format!("- {proj}：已记录工时 {hours:.1}h（约 {pd}）")
+            } else {
+                format!("- {proj}：暂未记录具体工时（请结合工作量合理标注人日）")
+            }
+        })
+        .collect();
+
+    if lines.is_empty() {
+        "无".to_string()
+    } else {
+        lines.join("\n")
+    }
+}
+
 pub fn compose_weekly_prompt(req: &WeeklyReportRequest) -> String {
-    let perspective_label = if req.perspective == "manager" {
+    let is_manager = req.perspective == "manager";
+    let perspective_label = if is_manager {
         "项目进展汇报（管理者视角）"
     } else {
         "个人周报"
     };
 
     let selected: Vec<&WeeklyMaterialItem> = req.items.iter().filter(|i| i.selected).collect();
+    let effort_summary = summarize_project_efforts(&selected);
     let material_lines: Vec<String> = selected
         .iter()
         .map(|item| {
@@ -273,14 +325,31 @@ pub fn compose_weekly_prompt(req: &WeeklyReportRequest) -> String {
         req.extra_notes.trim().to_string()
     };
 
+    let format_rules = if is_manager {
+        "- 保留项目归属与关键交付结果，合并同类细碎条目，不要虚构未提供的事项。\n\
+         - 直接输出 Markdown 正文，不要使用 ```markdown 代码块包裹，也不要调用任何工具或读写文件。"
+    } else {
+        "- 「本周完成」部分必须严格采用如下层级与编号格式（其余「进行中」「下周计划」章节保持模板结构不变）：\n\
+         项目名称【X人日】\n\
+         1、功能模块/工作主题（由同类 Issue 归纳提炼）\n\
+         1）精炼后的具体完成事项（#Issue号）\n\
+         2）精炼后的具体完成事项（#Issue号）\n\
+         2、另一个功能模块/工作主题\n\
+         1）精炼后的具体完成事项（#Issue号）\n\n\
+         其他：\n\
+         （将上方「额外补充事项」逐条填写在此处；若额外补充事项为“无”，则省略“其他：”小节）\n\
+         - 项目标题中的【X人日】参考下方工时统计（1人日=8小时），无工时记录时可结合条目体量合理标注。\n\
+         - 严格基于给定素材归纳，不得虚构未提供的事项；同一项目下同类事项归入同一“1、/2、”主题。\n\
+         - 直接输出正文，不要使用 ```markdown 代码块包裹，也不要调用任何工具或读写文件。"
+    };
+
     format!(
         "请根据以下真实研发素材，严格按给定模板生成一份结构清晰、言简意赅的中文{perspective_label}（统计区间：{} ~ {}）。\n\n\
         ### 周报模板\n{}\n\n\
+        ### 按项目工时汇总（参考，1人日=8小时）\n{effort_summary}\n\n\
         ### 已勾选研发素材\n{materials_block}\n\n\
-        ### 额外补充事项（线下沟通/会议等）\n{extra}\n\n\
-        ### 输出要求\n\
-        - 保留项目归属与关键交付结果，合并同类细碎条目，不要虚构未提供的事项。\n\
-        - 直接输出 Markdown 正文，不要使用 ```markdown 代码块包裹。",
+        ### 额外补充事项（线下沟通/会议/签报等）\n{extra}\n\n\
+        ### 输出要求\n{format_rules}",
         req.start_date, req.end_date, req.template_content
     )
 }
@@ -303,6 +372,93 @@ fn is_done_status_tag(tag: &str) -> bool {
 
 pub fn render_local_weekly_markdown(req: &WeeklyReportRequest) -> String {
     let selected: Vec<&WeeklyMaterialItem> = req.items.iter().filter(|i| i.selected).collect();
+
+    if req.perspective != "manager" {
+        let mut done_by_project: BTreeMap<&str, Vec<&WeeklyMaterialItem>> = BTreeMap::new();
+        let mut progress_lines = Vec::new();
+
+        for item in &selected {
+            let prefix = if item.kind == "mr" { "!" } else { "#" };
+            if item.kind == "mr" || is_done_status_tag(&item.status_tag) {
+                done_by_project
+                    .entry(item.project_name.as_str())
+                    .or_default()
+                    .push(item);
+            } else {
+                let time_str = item
+                    .time_spent_human
+                    .as_deref()
+                    .map(|t| format!("（已耗时 {t}）"))
+                    .unwrap_or_default();
+                progress_lines.push(format!(
+                    "- [{}] {}{} {}（{}）{time_str}",
+                    item.project_name, prefix, item.iid, item.title, item.status_tag
+                ));
+            }
+        }
+
+        let mut done_sections = Vec::new();
+        for (proj, items) in done_by_project {
+            let total_secs: i64 = items
+                .iter()
+                .map(|i| {
+                    if i.time_spent_seconds > 0 {
+                        i.time_spent_seconds
+                    } else if let Some(h) = i.time_spent_human.as_deref() {
+                        crate::time_tracker::parse_duration_to_seconds(h).unwrap_or(0)
+                    } else {
+                        0
+                    }
+                })
+                .sum();
+            let effort_badge = format_person_days(total_secs)
+                .map(|pd| format!("【{pd}】"))
+                .unwrap_or_default();
+            let mut lines = vec![format!("{proj}{effort_badge}"), "1、功能迭代与优化".to_string()];
+            for (idx, item) in items.iter().enumerate() {
+                let prefix = if item.kind == "mr" { "!" } else { "#" };
+                lines.push(format!(
+                    "{}）{}（{}{}）",
+                    idx + 1,
+                    item.title,
+                    prefix,
+                    item.iid
+                ));
+            }
+            done_sections.push(lines.join("\n"));
+        }
+
+        if !req.extra_notes.trim().is_empty() {
+            let extra_lines: Vec<&str> = req
+                .extra_notes
+                .lines()
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .collect();
+            if !extra_lines.is_empty() {
+                done_sections.push(format!("其他：\n{}", extra_lines.join("\n")));
+            }
+        }
+
+        let done_block = if done_sections.is_empty() {
+            "本周期暂无已完结条目".to_string()
+        } else {
+            done_sections.join("\n\n")
+        };
+
+        let progress_block = if progress_lines.is_empty() {
+            "- 暂无进行中条目".to_string()
+        } else {
+            progress_lines.join("\n")
+        };
+
+        return format!(
+            "## 本周完成\n{done_block}\n\n\
+            ## 进行中\n{progress_block}\n\n\
+            ## 下周计划\n- 继续推进当前进行中事项"
+        );
+    }
+
     let mut done_lines = Vec::new();
     let mut progress_lines = Vec::new();
     let mut mr_lines = Vec::new();
@@ -353,14 +509,8 @@ pub fn render_local_weekly_markdown(req: &WeeklyReportRequest) -> String {
         format!("\n\n## 其他沟通与协作\n- {}", req.extra_notes.trim())
     };
 
-    let heading = if req.perspective == "manager" {
-        "项目进展周报"
-    } else {
-        "个人周报"
-    };
-
     format!(
-        "# {heading}（{} ~ {}）\n\n\
+        "# 项目进展周报（{} ~ {}）\n\n\
         ## 本周完成与验收\n{done_block}\n\n\
         ## 进行中与下周计划\n{progress_block}\n\n\
         ## 代码评审与 MR 进展\n{mr_block}{extra_block}",
@@ -426,6 +576,7 @@ pub fn parse_models_response(data: &Value) -> Result<Vec<String>> {
         let id = item
             .as_str()
             .or_else(|| item.get("id").and_then(Value::as_str))
+            .or_else(|| item.get("slug").and_then(Value::as_str))
             .or_else(|| item.get("name").and_then(Value::as_str))
             .map(str::trim)
             .filter(|s| !s.is_empty());
@@ -658,6 +809,298 @@ pub async fn test_ai_connection(
     })
 }
 
+// ---------------------------------------------------------------------------
+// Local Codex CLI integration (discovery, connection test, report generation)
+// ---------------------------------------------------------------------------
+
+fn codex_home_dir() -> Option<PathBuf> {
+    if let Ok(explicit) = std::env::var("CODEX_HOME") {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            return Some(PathBuf::from(trimmed));
+        }
+    }
+    dirs::home_dir().map(|h| h.join(".codex"))
+}
+
+fn augmented_path_env() -> String {
+    let mut entries: Vec<String> = vec![
+        "/opt/homebrew/bin".to_string(),
+        "/usr/local/bin".to_string(),
+        "/usr/bin".to_string(),
+        "/bin".to_string(),
+    ];
+    if let Some(home) = dirs::home_dir() {
+        for rel in [".local/bin", ".volta/bin", ".npm-global/bin", ".cargo/bin"] {
+            entries.push(home.join(rel).to_string_lossy().to_string());
+        }
+    }
+    if let Ok(existing) = std::env::var("PATH") {
+        for part in existing.split(':').filter(|s| !s.trim().is_empty()) {
+            if !entries.iter().any(|e| e == part) {
+                entries.push(part.to_string());
+            }
+        }
+    }
+    entries.join(":")
+}
+
+pub fn find_codex_binary() -> Result<PathBuf> {
+    let mut candidates: Vec<PathBuf> = vec![
+        PathBuf::from("/opt/homebrew/bin/codex"),
+        PathBuf::from("/usr/local/bin/codex"),
+    ];
+    if let Some(home) = dirs::home_dir() {
+        candidates.push(home.join(".local/bin/codex"));
+        candidates.push(home.join(".npm-global/bin/codex"));
+        candidates.push(home.join(".volta/bin/codex"));
+    }
+    if let Ok(path_var) = std::env::var("PATH") {
+        for dir in path_var.split(':').filter(|s| !s.trim().is_empty()) {
+            candidates.push(PathBuf::from(dir).join("codex"));
+        }
+    }
+    for path in candidates {
+        if path.is_file() {
+            return Ok(path);
+        }
+    }
+    bail!("未在本机找到 codex CLI（已检查 PATH 与 /opt/homebrew/bin/codex）")
+}
+
+#[derive(Debug, Default)]
+struct ParsedCodexConfig {
+    default_model: Option<String>,
+    model_catalog_json: Option<String>,
+}
+
+fn parse_top_level_codex_config(toml_text: &str) -> ParsedCodexConfig {
+    let mut parsed = ParsedCodexConfig::default();
+    for raw_line in toml_text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        // Stop reading top-level keys once the first [table] section begins.
+        if line.starts_with('[') {
+            break;
+        }
+        let Some((k, v)) = line.split_once('=') else {
+            continue;
+        };
+        let key = k.trim();
+        let val = v
+            .split('#')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .trim_matches('"')
+            .trim_matches('\'')
+            .trim();
+        if val.is_empty() {
+            continue;
+        }
+        match key {
+            "model" => parsed.default_model = Some(val.to_string()),
+            "model_catalog_json" => parsed.model_catalog_json = Some(val.to_string()),
+            _ => {}
+        }
+    }
+    parsed
+}
+
+fn parse_codex_catalog_file(path: &Path) -> Vec<String> {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+        return Vec::new();
+    };
+    let arr = val
+        .get("models")
+        .and_then(Value::as_array)
+        .or_else(|| val.get("data").and_then(Value::as_array))
+        .or_else(|| val.as_array());
+    let Some(items) = arr else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in items {
+        let slug = item
+            .as_str()
+            .or_else(|| item.get("slug").and_then(Value::as_str))
+            .or_else(|| item.get("id").and_then(Value::as_str))
+            .or_else(|| item.get("name").and_then(Value::as_str))
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if let Some(id) = slug {
+            if !out.iter().any(|existing: &String| existing == id) {
+                out.push(id.to_string());
+            }
+        }
+    }
+    out
+}
+
+pub fn fetch_codex_models() -> Result<Vec<String>> {
+    let _bin = find_codex_binary()?;
+    let codex_home = codex_home_dir().ok_or_else(|| anyhow!("无法定位 ~/.codex 目录"))?;
+    let config_path = codex_home.join("config.toml");
+    let cfg = fs::read_to_string(&config_path)
+        .map(|text| parse_top_level_codex_config(&text))
+        .unwrap_or_default();
+
+    let mut ordered = Vec::new();
+    let mut push_unique = |m: String| {
+        if !m.is_empty() && !ordered.iter().any(|existing| existing == &m) {
+            ordered.push(m);
+        }
+    };
+
+    if let Some(default_model) = cfg.default_model {
+        push_unique(default_model);
+    }
+
+    let mut loaded_from_custom_catalog = false;
+    if let Some(catalog_path_str) = cfg.model_catalog_json {
+        let expanded = if let Some(rest) = catalog_path_str.strip_prefix("~/") {
+            dirs::home_dir()
+                .map(|h| h.join(rest))
+                .unwrap_or_else(|| PathBuf::from(&catalog_path_str))
+        } else {
+            PathBuf::from(&catalog_path_str)
+        };
+        let models = parse_codex_catalog_file(&expanded);
+        if !models.is_empty() {
+            loaded_from_custom_catalog = true;
+            for m in models {
+                push_unique(m);
+            }
+        }
+    }
+
+    if !loaded_from_custom_catalog {
+        let cache_path = codex_home.join("models_cache.json");
+        for m in parse_codex_catalog_file(&cache_path) {
+            push_unique(m);
+        }
+    }
+
+    if ordered.is_empty() {
+        bail!("已检测到本机 codex CLI，但未能从 ~/.codex/config.toml 或模型目录中读取到可用模型");
+    }
+    Ok(ordered)
+}
+
+pub async fn run_codex_exec(
+    prompt: &str,
+    model: Option<&str>,
+    timeout_secs: u64,
+) -> Result<String> {
+    let codex_bin = find_codex_binary()?;
+    let prompt_dir = collie_home_dir()?.join("prompts");
+    fs::create_dir_all(&prompt_dir)?;
+    let out_path = prompt_dir.join(format!("codex-out-{}.txt", uuid::Uuid::new_v4()));
+
+    let mut cmd = tokio::process::Command::new(&codex_bin);
+    cmd.env("PATH", augmented_path_env())
+        .arg("exec")
+        .arg("--skip-git-repo-check")
+        .arg("--ephemeral")
+        .arg("--sandbox")
+        .arg("read-only")
+        .arg("--color")
+        .arg("never")
+        .arg("-C")
+        .arg(&prompt_dir)
+        .arg("-o")
+        .arg(&out_path);
+
+    if let Some(m) = model.map(str::trim).filter(|s| !s.is_empty()) {
+        cmd.arg("-m").arg(m);
+    }
+    cmd.arg("-")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+
+    let mut child = cmd
+        .spawn()
+        .with_context(|| format!("启动 codex CLI 失败: {}", codex_bin.display()))?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(prompt.as_bytes())
+            .await
+            .context("向 codex CLI 写入提示词失败")?;
+        let _ = stdin.shutdown().await;
+    }
+
+    let output = tokio::time::timeout(
+        Duration::from_secs(timeout_secs.max(15)),
+        child.wait_with_output(),
+    )
+    .await
+    .map_err(|_| anyhow!("codex CLI 执行超时（>{timeout_secs} 秒）"))?
+    .context("等待 codex CLI 执行结果失败")?;
+
+    let file_content = fs::read_to_string(&out_path).ok();
+    let _ = fs::remove_file(&out_path);
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = stderr
+            .lines()
+            .rev()
+            .map(str::trim)
+            .find(|l| !l.is_empty() && !l.starts_with("hook:") && !l.starts_with("tokens used"))
+            .unwrap_or("codex exec 返回非零退出码");
+        bail!("Codex 执行失败: {detail}");
+    }
+
+    let raw = file_content
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| String::from_utf8_lossy(&output.stdout).to_string());
+    let cleaned = strip_markdown_code_fence(raw.trim());
+    if cleaned.is_empty() {
+        bail!("Codex 未返回有效正文内容");
+    }
+    Ok(cleaned)
+}
+
+pub async fn test_codex_connection(model: Option<&str>) -> Result<AiConnectionTestResult> {
+    let started = Instant::now();
+    let models = fetch_codex_models()?;
+    let chosen_model = model
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .map(str::to_string)
+        .or_else(|| models.first().cloned());
+
+    let _ = run_codex_exec(
+        "只回复OK两个字，不要调用任何工具，也不要输出其他内容。",
+        chosen_model.as_deref(),
+        60,
+    )
+    .await?;
+
+    let latency_ms = started.elapsed().as_millis() as u64;
+    let label = chosen_model.as_deref().unwrap_or("默认模型");
+    let message = format!(
+        "Codex 连接成功，模型「{label}」响应正常，共发现 {} 个可用模型（{latency_ms} ms）",
+        models.len()
+    );
+
+    Ok(AiConnectionTestResult {
+        ok: true,
+        latency_ms,
+        models,
+        tested_model: chosen_model,
+        message,
+    })
+}
+
 pub async fn generate_weekly_report(
     client: &Client,
     settings: &AppSettings,
@@ -665,6 +1108,19 @@ pub async fn generate_weekly_report(
     req: &WeeklyReportRequest,
 ) -> Result<WeeklyReportResult> {
     let prompt = compose_weekly_prompt(req);
+
+    if settings.ai.provider.eq_ignore_ascii_case("codex") {
+        let model = settings.ai.codex_model.trim();
+        if model.is_empty() {
+            bail!("请先在「设置 → AI 与周报」中拉取并选择 Codex 模型");
+        }
+        let content = run_codex_exec(&prompt, Some(model), 180).await?;
+        return Ok(WeeklyReportResult {
+            mode: "codex".to_string(),
+            content,
+        });
+    }
+
     let base_url = settings.ai.generic_base_url.trim();
     let cli_cmd = settings
         .ai
@@ -821,6 +1277,27 @@ mod tests {
     }
 
     #[test]
+    fn parses_top_level_codex_config_without_bleeding_into_sections() {
+        let sample = r#"
+model_provider = "magpie"
+model = "shenggongsi/DeepSeek-V4.1-Flash-1214"
+model_catalog_json = "/Users/ahao/.codex/magpie-models.json"
+
+[agents.reviewer]
+model = "should-not-override"
+"#;
+        let parsed = parse_top_level_codex_config(sample);
+        assert_eq!(
+            parsed.default_model.as_deref(),
+            Some("shenggongsi/DeepSeek-V4.1-Flash-1214")
+        );
+        assert_eq!(
+            parsed.model_catalog_json.as_deref(),
+            Some("/Users/ahao/.codex/magpie-models.json")
+        );
+    }
+
+    #[test]
     fn strips_outer_markdown_fence_and_extracts_array_content() {
         let wrapped = serde_json::json!({
             "choices": [{
@@ -908,34 +1385,38 @@ mod tests {
     }
 
     #[test]
-    fn composes_clean_weekly_prompt_and_local_markdown_fallback() {
+    fn formats_personal_weekly_report_with_person_days_and_other_notes() {
         let req = WeeklyReportRequest {
             start_date: "2026-12-21".to_string(),
             end_date: "2026-12-27".to_string(),
             perspective: "personal".to_string(),
-            template_content: "## 本周完成".to_string(),
+            template_content: crate::models::DEFAULT_PERSONAL_WEEKLY_TEMPLATE.to_string(),
             items: vec![WeeklyMaterialItem {
-                key: "issue:p1:12".to_string(),
+                key: "issue:p1:62".to_string(),
                 kind: "issue".to_string(),
                 project_id: "p1".to_string(),
                 project_name: "BidMind".to_string(),
-                iid: 12,
-                title: "优化检索缓存".to_string(),
+                iid: 62,
+                title: "新增报价依据列，支持多样本追溯".to_string(),
                 status_tag: "rc-ready".to_string(),
-                time_spent_human: Some("2h".to_string()),
+                time_spent_human: Some("4d".to_string()),
+                time_spent_seconds: 4 * 8 * 3600,
                 updated_at: "2026-12-26T08:00:00Z".to_string(),
-                web_url: "http://10.52.3.188/g/bidmind/-/issues/12".to_string(),
+                web_url: "http://10.52.3.188/g/bidmind/-/issues/62".to_string(),
                 selected: true,
             }],
-            extra_notes: "周三需求评审".to_string(),
+            extra_notes: "协同基金申请签报准备".to_string(),
         };
         let prompt = compose_weekly_prompt(&req);
-        assert!(prompt.contains("优化检索缓存"));
-        assert!(prompt.contains("周三需求评审"));
+        assert!(prompt.contains("BidMind：已记录工时 32.0h（约 4人日）"));
+        assert!(prompt.contains("项目名称【X人日】"));
+        assert!(prompt.contains("协同基金申请签报准备"));
 
         let local = render_local_weekly_markdown(&req);
-        assert!(local.contains("个人周报"));
-        assert!(local.contains("#12 优化检索缓存"));
-        assert!(local.contains("周三需求评审"));
+        assert!(local.contains("BidMind【4人日】"));
+        assert!(local.contains("1）新增报价依据列，支持多样本追溯（#62）"));
+        assert!(local.contains("其他：\n协同基金申请签报准备"));
+        assert!(local.contains("## 进行中"));
+        assert!(local.contains("## 下周计划"));
     }
 }

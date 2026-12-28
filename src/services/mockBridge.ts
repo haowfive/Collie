@@ -104,10 +104,13 @@ let mockSettings: AppSettings = {
     },
   ],
   ai: {
+    provider: "openai",
     genericBaseUrl: "",
     genericModel: "",
     genericHasApiKey: false,
     availableModels: [],
+    codexModel: "",
+    codexAvailableModels: [],
     genericCliCommand: null,
   },
   weeklyReport: {
@@ -817,6 +820,30 @@ export const mockBridge = {
       message: model?.trim()
         ? `连接成功，模型「${model.trim()}」响应正常（120 ms）`
         : `连接成功，已拉取 ${models.length} 个可用模型（120 ms）`,
+    };
+  },
+  async fetchCodexModels(): Promise<string[]> {
+    return [
+      "shenggongsi/DeepSeek-V4.1-Flash-1214",
+      "gpt-5.4",
+      "gpt-5.4-mini",
+    ];
+  },
+  async testCodexConnection(
+    model?: string | null
+  ): Promise<AiConnectionTestResult> {
+    const models = [
+      "shenggongsi/DeepSeek-V4.1-Flash-1214",
+      "gpt-5.4",
+      "gpt-5.4-mini",
+    ];
+    const tested = model?.trim() || models[0];
+    return {
+      ok: true,
+      latencyMs: 320,
+      models,
+      testedModel: tested,
+      message: `Codex 连接成功，模型「${tested}」响应正常，共发现 ${models.length} 个可用模型（320 ms）`,
     };
   },
 

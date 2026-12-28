@@ -191,7 +191,11 @@ export function WeeklyReportModal() {
       setResult(res);
       setEditableContent(res.content);
       showToast(
-        res.mode === "ai" ? "AI 周报草稿已生成" : "本地周报草稿已整理完成",
+        res.mode === "codex"
+          ? "Codex 周报草稿已生成"
+          : res.mode === "ai"
+            ? "AI 周报草稿已生成"
+            : "本地周报草稿已整理完成",
         "success"
       );
     } catch (err) {
@@ -467,7 +471,7 @@ export function WeeklyReportModal() {
                 value={extraNotes}
                 onChange={(e) => setExtraNotes(e.target.value)}
                 rows={2}
-                placeholder="会议、沟通或未记录在 GitLab 的事项"
+                placeholder="将自动归入「其他：」小节，如签报、会议、沟通等未记录在 GitLab 的事项"
                 className="glass-input w-full rounded-xl px-3 py-2 text-[13.5px] leading-[1.55] resize-none"
               />
             </div>
@@ -551,11 +555,15 @@ export function WeeklyReportModal() {
                 style={{ color: "var(--collie-text-muted)" }}
               >
                 <span>
-                  {settings.ai.genericBaseUrl.trim()
-                    ? settings.ai.genericModel.trim()
-                      ? `将通过 AI 模型「${settings.ai.genericModel}」生成周报`
-                      : "已填写 AI 接口，请先在设置中拉取并选择模型"
-                    : "未配置 AI 接口时将按勾选素材直接整理本地 Markdown 周报"}
+                  {settings.ai.provider === "codex"
+                    ? settings.ai.codexModel?.trim()
+                      ? `将通过本机 Codex CLI（模型：${settings.ai.codexModel}）生成周报`
+                      : "已选择 Codex CLI，请先在设置中拉取并选择模型"
+                    : settings.ai.genericBaseUrl.trim()
+                      ? settings.ai.genericModel.trim()
+                        ? `将通过 AI 模型「${settings.ai.genericModel}」生成周报`
+                        : "已填写 AI 接口，请先在设置中拉取并选择模型"
+                      : "未配置 AI 引擎时将按勾选素材直接整理本地周报"}
                 </span>
                 <button
                   type="button"
@@ -609,7 +617,11 @@ export function WeeklyReportModal() {
                       color: "var(--collie-text-muted)",
                     }}
                   >
-                    {result.mode === "ai" ? "AI 生成" : "本地整理"}
+                    {result.mode === "codex"
+                      ? "Codex 生成"
+                      : result.mode === "ai"
+                        ? "AI 生成"
+                        : "本地整理"}
                   </span>
                 )}
               </div>

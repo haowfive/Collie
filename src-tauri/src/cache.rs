@@ -67,7 +67,17 @@ impl CacheDb {
             )
             .optional()?;
         match raw {
-            Some(json) => Ok(serde_json::from_str(&json).unwrap_or_default()),
+            Some(json) => {
+                let mut settings: AppSettings = serde_json::from_str(&json).unwrap_or_default();
+                for tpl in &mut settings.weekly_report.templates {
+                    if tpl.id == "personal-default"
+                        && tpl.content.trim() == crate::models::LEGACY_PERSONAL_WEEKLY_TEMPLATE
+                    {
+                        tpl.content = crate::models::DEFAULT_PERSONAL_WEEKLY_TEMPLATE.to_string();
+                    }
+                }
+                Ok(settings)
+            }
             None => Ok(AppSettings::default()),
         }
     }

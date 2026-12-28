@@ -115,10 +115,20 @@ export function SettingsModal() {
     };
   }, [modelPickerOpen]);
 
+  const aiProvider = draft?.ai.provider === "codex" ? "codex" : "openai";
+
   const fetchedModels = useMemo(
-    () => draft?.ai.availableModels ?? [],
-    [draft?.ai.availableModels]
+    () =>
+      aiProvider === "codex"
+        ? draft?.ai.codexAvailableModels ?? []
+        : draft?.ai.availableModels ?? [],
+    [aiProvider, draft?.ai.codexAvailableModels, draft?.ai.availableModels]
   );
+
+  const selectedModel =
+    aiProvider === "codex"
+      ? draft?.ai.codexModel ?? ""
+      : draft?.ai.genericModel ?? "";
 
   const filteredModels = useMemo(() => {
     const q = modelQuery.trim().toLowerCase();
@@ -393,9 +403,21 @@ export function SettingsModal() {
     }
   };
 
-  const applyFetchedModels = (models: string[]) => {
+  const applyFetchedModels = (models: string[], targetProvider: "openai" | "codex") => {
     setDraft((prev) => {
       if (!prev) return prev;
+      if (targetProvider === "codex") {
+        const cur = prev.ai.codexModel ?? "";
+        const keepCurrent = cur && models.includes(cur);
+        return {
+          ...prev,
+          ai: {
+            ...prev.ai,
+            codexAvailableModels: models,
+            codexModel: keepCurrent ? cur : models[0] ?? cur,
+          },
+        };
+      }
       const keepCurrent =
         prev.ai.genericModel && models.includes(prev.ai.genericModel);
       const nextModel = keepCurrent
@@ -412,22 +434,49 @@ export function SettingsModal() {
     });
   };
 
-  const handleFetchAiModels = async () => {
-    const baseUrl = draft.ai.genericBaseUrl.trim();
-    if (!baseUrl || fetchingModels) return;
+  const handleSwitchAiProvider = (next: "openai" | "codex") => {
+    setAiStatus(null);
+    setModelPickerOpen(false);
+    setModelQuery("");
+    setDraft((prev) =>
+      prev ? { ...prev, ai: { ...prev.ai, provider: next } } : prev
+    );
+    if (
+      next === "codex" &&
+      (draft.ai.codexAvailableModels?.length ?? 0) === 0 &&
+      !fetchingModels
+    ) {
+      void handleFetchModelsForProvider("codex", false);
+    }
+  };
+
+  const handleFetchModelsForProvider = async (
+    targetProvider: "openai" | "codex",
+    openDropdown = true
+  ) => {
+    if (fetchingModels) return;
+    if (targetProvider === "openai" && !draft.ai.genericBaseUrl.trim()) return;
     setFetchingModels(true);
     setAiStatus(null);
     try {
-      const models = await api.fetchAiModels(
-        baseUrl,
-        genericApiKeyInput.trim() || null
-      );
-      applyFetchedModels(models);
+      const models =
+        targetProvider === "codex"
+          ? await api.fetchCodexModels()
+          : await api.fetchAiModels(
+              draft.ai.genericBaseUrl.trim(),
+              genericApiKeyInput.trim() || null
+            );
+      applyFetchedModels(models, targetProvider);
       setAiStatus({
         ok: true,
-        message: `已拉取 ${models.length} 个可用模型，请从下拉列表选择`,
+        message:
+          targetProvider === "codex"
+            ? `已从本机 Codex 配置读取 ${models.length} 个可用模型`
+            : `已拉取 ${models.length} 个可用模型，请从下拉列表选择`,
       });
-      setModelPickerOpen(true);
+      if (openDropdown) {
+        setModelPickerOpen(true);
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setAiStatus({ ok: false, message: msg });
@@ -438,25 +487,30 @@ export function SettingsModal() {
   };
 
   const handleTestAiConnection = async () => {
-    const baseUrl = draft.ai.genericBaseUrl.trim();
-    if (!baseUrl || testingAi) return;
+    if (testingAi) return;
+    if (aiProvider === "openai" && !draft.ai.genericBaseUrl.trim()) return;
     setTestingAi(true);
     setAiStatus(null);
     try {
-      const res = await api.testAiConnection(
-        baseUrl,
-        genericApiKeyInput.trim() || null,
-        draft.ai.genericModel.trim() || null
-      );
+      const res =
+        aiProvider === "codex"
+          ? await api.testCodexConnection(
+              (draft.ai.codexModel ?? "").trim() || null
+            )
+          : await api.testAiConnection(
+              draft.ai.genericBaseUrl.trim(),
+              genericApiKeyInput.trim() || null,
+              draft.ai.genericModel.trim() || null
+            );
       if (res.models.length > 0) {
-        applyFetchedModels(res.models);
+        applyFetchedModels(res.models, aiProvider);
       }
       setAiStatus({ ok: res.ok, message: res.message });
       showToast(res.message, "success");
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setAiStatus({ ok: false, message: msg });
-      showToast(`AI 连接测试失败：${msg}`, "error");
+      showToast(`连接测试失败：${msg}`, "error");
     } finally {
       setTestingAi(false);
     }
@@ -1038,83 +1092,135 @@ export function SettingsModal() {
             {/* TAB 2: AI 与周报 */}
             {tab === "ai" && (
               <div className="space-y-6">
-                <section className="space-y-3">
-                  <div className="flex items-center justify-between">
+                <section className="space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <h3 className="text-[15px] font-semibold">
-                        OpenAI 兼容接口（可选）
+                        周报 AI 引擎
                       </h3>
                       <p
                         className="text-[12.5px] mt-0.5"
                         style={{ color: "var(--collie-text-muted)" }}
                       >
-                        用于周报润色；留空时仍可按模板直接生成本地结构化周报
+                        {aiProvider === "codex"
+                          ? "直接调用本机 codex exec，复用 ~/.codex 配置与模型，无需重复填写 API Key"
+                          : "接入 OpenAI 兼容接口润色周报；留空时仍可生成本地结构化周报"}
                       </p>
                     </div>
-                    {draft.ai.genericHasApiKey && (
-                      <span
-                        className="inline-flex items-center gap-1 text-[12px] font-medium shrink-0"
-                        style={{ color: "var(--collie-success)" }}
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.6} />
-                        API Key 已存钥匙串
-                      </span>
-                    )}
-                  </div>
-                  <div className="space-y-3 text-[12.5px]">
-                    <label className="block space-y-1">
-                      <span style={{ color: "var(--collie-text-secondary)" }}>
-                        Base URL
-                      </span>
-                      <input
-                        type="text"
-                        value={draft.ai.genericBaseUrl}
-                        onChange={(e) => {
-                          setAiStatus(null);
-                          setDraft({
-                            ...draft,
-                            ai: { ...draft.ai, genericBaseUrl: e.target.value },
-                          });
-                        }}
-                        placeholder="https://api.openai.com/v1"
-                        className="glass-input w-full h-9 px-3 rounded-lg font-mono text-[13px]"
-                      />
-                    </label>
 
-                    <div className="space-y-1">
-                      <span style={{ color: "var(--collie-text-secondary)" }}>
-                        API Key
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="password"
-                          value={genericApiKeyInput}
-                          onChange={(e) => {
-                            setAiStatus(null);
-                            setGenericApiKeyInput(e.target.value);
-                          }}
-                          placeholder={
-                            draft.ai.genericHasApiKey
-                              ? "输入新的 API Key 覆盖钥匙串记录（留空使用已存 Key）"
-                              : "输入 API Key"
-                          }
-                          className="glass-input flex-1 h-9 px-3 rounded-lg font-mono text-[13px]"
-                        />
+                    <div
+                      className="flex items-center p-0.5 rounded-lg shrink-0"
+                      style={{ background: "var(--collie-glass-subtle)" }}
+                    >
+                      {(
+                        [
+                          { id: "codex", label: "Codex CLI" },
+                          { id: "openai", label: "OpenAI 接口" },
+                        ] as const
+                      ).map((opt) => (
                         <button
+                          key={opt.id}
                           type="button"
-                          disabled={!genericApiKeyInput.trim() || savingApiKey}
-                          onClick={() => void handleSaveGenericApiKey()}
-                          className="glass-pill h-9 px-3.5 rounded-lg text-[13px] font-medium shrink-0"
+                          onClick={() => handleSwitchAiProvider(opt.id)}
+                          className="h-8 px-3 rounded-md text-[12.5px] font-medium transition-colors"
+                          style={{
+                            background:
+                              aiProvider === opt.id
+                                ? "var(--collie-glass-strong)"
+                                : "transparent",
+                            color:
+                              aiProvider === opt.id
+                                ? "var(--collie-text-primary)"
+                                : "var(--collie-text-secondary)",
+                            boxShadow:
+                              aiProvider === opt.id
+                                ? "var(--collie-shadow-sm)"
+                                : "none",
+                          }}
                         >
-                          {savingApiKey ? "保存中" : "存入钥匙串"}
+                          {opt.label}
                         </button>
-                      </div>
+                      ))}
                     </div>
+                  </div>
+
+                  <div className="space-y-3 text-[12.5px]">
+                    {aiProvider === "openai" && (
+                      <>
+                        <label className="block space-y-1">
+                          <span style={{ color: "var(--collie-text-secondary)" }}>
+                            Base URL
+                          </span>
+                          <input
+                            type="text"
+                            value={draft.ai.genericBaseUrl}
+                            onChange={(e) => {
+                              setAiStatus(null);
+                              setDraft({
+                                ...draft,
+                                ai: {
+                                  ...draft.ai,
+                                  genericBaseUrl: e.target.value,
+                                },
+                              });
+                            }}
+                            placeholder="https://api.openai.com/v1"
+                            className="glass-input w-full h-9 px-3 rounded-lg font-mono text-[13px]"
+                          />
+                        </label>
+
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between">
+                            <span style={{ color: "var(--collie-text-secondary)" }}>
+                              API Key
+                            </span>
+                            {draft.ai.genericHasApiKey && (
+                              <span
+                                className="inline-flex items-center gap-1 text-[11.5px] font-medium"
+                                style={{ color: "var(--collie-success)" }}
+                              >
+                                <CheckCircle2
+                                  className="w-3.5 h-3.5"
+                                  strokeWidth={1.6}
+                                />
+                                已存钥匙串
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="password"
+                              value={genericApiKeyInput}
+                              onChange={(e) => {
+                                setAiStatus(null);
+                                setGenericApiKeyInput(e.target.value);
+                              }}
+                              placeholder={
+                                draft.ai.genericHasApiKey
+                                  ? "输入新的 API Key 覆盖钥匙串记录（留空使用已存 Key）"
+                                  : "输入 API Key"
+                              }
+                              className="glass-input flex-1 h-9 px-3 rounded-lg font-mono text-[13px]"
+                            />
+                            <button
+                              type="button"
+                              disabled={!genericApiKeyInput.trim() || savingApiKey}
+                              onClick={() => void handleSaveGenericApiKey()}
+                              className="glass-pill h-9 px-3.5 rounded-lg text-[13px] font-medium shrink-0"
+                            >
+                              {savingApiKey ? "保存中" : "存入钥匙串"}
+                            </button>
+                          </div>
+                        </div>
+                      </>
+                    )}
 
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
                         <span style={{ color: "var(--collie-text-secondary)" }}>
-                          模型（从接口拉取后选择）
+                          {aiProvider === "codex"
+                            ? "Codex 模型（从本机配置拉取后选择）"
+                            : "模型（从接口拉取后选择）"}
                         </span>
                         {fetchedModels.length > 0 && (
                           <span className="collie-mono-meta">
@@ -1130,10 +1236,11 @@ export function SettingsModal() {
                             onClick={() => {
                               if (
                                 fetchedModels.length === 0 &&
-                                draft.ai.genericBaseUrl.trim() &&
+                                (aiProvider === "codex" ||
+                                  draft.ai.genericBaseUrl.trim()) &&
                                 !fetchingModels
                               ) {
-                                void handleFetchAiModels();
+                                void handleFetchModelsForProvider(aiProvider);
                                 return;
                               }
                               setModelPickerOpen((v) => !v);
@@ -1142,14 +1249,14 @@ export function SettingsModal() {
                             style={{
                               borderColor: "var(--collie-border-strong)",
                               background: "var(--collie-input-bg)",
-                              color: draft.ai.genericModel
+                              color: selectedModel
                                 ? "var(--collie-text-primary)"
                                 : "var(--collie-text-muted)",
                             }}
                             aria-label="选择 AI 模型"
                           >
                             <span className="truncate font-mono">
-                              {draft.ai.genericModel ||
+                              {selectedModel ||
                                 (fetchedModels.length > 0
                                   ? "请选择模型"
                                   : "请先点击右侧「拉取模型」")}
@@ -1208,7 +1315,9 @@ export function SettingsModal() {
                                     className="py-5 px-3 text-center text-[12.5px]"
                                     style={{ color: "var(--collie-text-muted)" }}
                                   >
-                                    暂无模型列表，请先填写 Base URL 并点击「拉取模型」
+                                    {aiProvider === "codex"
+                                      ? "暂无模型列表，请点击「拉取模型」读取本机 Codex 模型"
+                                      : "暂无模型列表，请先填写 Base URL 并点击「拉取模型」"}
                                   </div>
                                 ) : filteredModels.length === 0 ? (
                                   <div
@@ -1219,8 +1328,7 @@ export function SettingsModal() {
                                   </div>
                                 ) : (
                                   filteredModels.map((modelId) => {
-                                    const isSelected =
-                                      draft.ai.genericModel === modelId;
+                                    const isSelected = selectedModel === modelId;
                                     return (
                                       <button
                                         key={modelId}
@@ -1230,10 +1338,16 @@ export function SettingsModal() {
                                             prev
                                               ? {
                                                   ...prev,
-                                                  ai: {
-                                                    ...prev.ai,
-                                                    genericModel: modelId,
-                                                  },
+                                                  ai:
+                                                    aiProvider === "codex"
+                                                      ? {
+                                                          ...prev.ai,
+                                                          codexModel: modelId,
+                                                        }
+                                                      : {
+                                                          ...prev.ai,
+                                                          genericModel: modelId,
+                                                        },
                                                 }
                                               : prev
                                           );
@@ -1271,9 +1385,13 @@ export function SettingsModal() {
                         <button
                           type="button"
                           disabled={
-                            !draft.ai.genericBaseUrl.trim() || fetchingModels
+                            (aiProvider === "openai" &&
+                              !draft.ai.genericBaseUrl.trim()) ||
+                            fetchingModels
                           }
-                          onClick={() => void handleFetchAiModels()}
+                          onClick={() =>
+                            void handleFetchModelsForProvider(aiProvider)
+                          }
                           className="glass-pill h-9 px-3.5 rounded-lg text-[13px] font-medium inline-flex items-center gap-1.5 shrink-0"
                         >
                           {fetchingModels ? (
@@ -1290,7 +1408,9 @@ export function SettingsModal() {
                         <button
                           type="button"
                           disabled={
-                            !draft.ai.genericBaseUrl.trim() || testingAi
+                            (aiProvider === "openai" &&
+                              !draft.ai.genericBaseUrl.trim()) ||
+                            testingAi
                           }
                           onClick={() => void handleTestAiConnection()}
                           className="glass-pill h-9 px-3.5 rounded-lg text-[13px] font-medium inline-flex items-center gap-1.5 shrink-0"

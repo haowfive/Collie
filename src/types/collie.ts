@@ -29,11 +29,16 @@ export interface ProjectConfig {
   enabled: boolean;
 }
 
+export type AiProvider = "openai" | "codex";
+
 export interface AiConfig {
+  provider?: AiProvider;
   genericBaseUrl: string;
   genericModel: string;
   genericHasApiKey: boolean;
   availableModels?: string[];
+  codexModel?: string;
+  codexAvailableModels?: string[];
   genericCliCommand?: string | null;
 }
 
@@ -259,6 +264,7 @@ export interface WeeklyMaterialItem {
   title: string;
   statusTag: string;
   timeSpentHuman?: string | null;
+  timeSpentSeconds?: number;
   updatedAt: string;
   webUrl: string;
   selected: boolean;
@@ -274,6 +280,6 @@ export interface WeeklyReportRequest {
 }
 
 export interface WeeklyReportResult {
-  mode: "ai" | "local";
+  mode: "ai" | "codex" | "local";
   content: string;
 }

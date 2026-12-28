@@ -73,6 +73,11 @@ export const collieApi = {
       apiKey: apiKey ?? null,
       model: model ?? null,
     }),
+  fetchCodexModels: () => call<string[]>("fetch_codex_models"),
+  testCodexConnection: (model?: string | null) =>
+    call<AiConnectionTestResult>("test_codex_connection", {
+      model: model ?? null,
+    }),
 
   // Sync & Cache (Zero polling: cache-first + on-demand refresh)
   getCachedOverview: () => call<OverviewSnapshot | null>("get_cached_overview"),

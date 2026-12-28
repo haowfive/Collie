@@ -64,9 +64,15 @@ fn default_true() -> bool {
     true
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+fn default_ai_provider() -> String {
+    "openai".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AiConfig {
+    #[serde(default = "default_ai_provider")]
+    pub provider: String, // "openai" | "codex"
     #[serde(default)]
     pub generic_base_url: String,
     #[serde(default)]
@@ -75,7 +81,26 @@ pub struct AiConfig {
     pub generic_has_api_key: bool,
     #[serde(default)]
     pub available_models: Vec<String>,
+    #[serde(default)]
+    pub codex_model: String,
+    #[serde(default)]
+    pub codex_available_models: Vec<String>,
     pub generic_cli_command: Option<String>,
+}
+
+impl Default for AiConfig {
+    fn default() -> Self {
+        Self {
+            provider: default_ai_provider(),
+            generic_base_url: String::new(),
+            generic_model: String::new(),
+            generic_has_api_key: false,
+            available_models: Vec::new(),
+            codex_model: String::new(),
+            codex_available_models: Vec::new(),
+            generic_cli_command: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -116,6 +141,10 @@ fn default_lookback_days() -> i64 {
     7
 }
 
+pub const LEGACY_PERSONAL_WEEKLY_TEMPLATE: &str = "## 本周完成\n- [项目名] 事项描述（耗时）\n\n## 进行中\n- [项目名] 当前进展与风险\n\n## 下周计划\n- 计划推进事项";
+
+pub const DEFAULT_PERSONAL_WEEKLY_TEMPLATE: &str = "## 本周完成\n项目名称【X人日】\n1、功能模块或工作主题\n1）具体交付与优化内容（#Issue号）\n2）具体交付与优化内容（#Issue号）\n2、功能模块或工作主题\n1）具体交付与优化内容（#Issue号）\n\n其他：\n补充事项内容（无则省略）\n\n## 进行中\n- [项目名] 当前进展与风险\n\n## 下周计划\n- 计划推进事项";
+
 impl Default for WeeklyReportConfig {
     fn default() -> Self {
         Self {
@@ -125,7 +154,7 @@ impl Default for WeeklyReportConfig {
                 WeeklyTemplate {
                     id: "personal-default".to_string(),
                     name: "个人周报标准模板".to_string(),
-                    content: "## 本周完成\n- [项目名] 事项描述（耗时）\n\n## 进行中\n- [项目名] 当前进展与风险\n\n## 下周计划\n- 计划推进事项".to_string(),
+                    content: DEFAULT_PERSONAL_WEEKLY_TEMPLATE.to_string(),
                 },
                 WeeklyTemplate {
                     id: "manager-default".to_string(),
@@ -417,6 +446,8 @@ pub struct WeeklyMaterialItem {
     pub title: String,
     pub status_tag: String,
     pub time_spent_human: Option<String>,
+    #[serde(default)]
+    pub time_spent_seconds: i64,
     pub updated_at: String,
     pub web_url: String,
     pub selected: bool,

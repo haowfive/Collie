@@ -494,6 +494,18 @@ async fn test_ai_connection(
 }
 
 #[tauri::command]
+fn fetch_codex_models() -> Result<Vec<String>, String> {
+    ai_runner::fetch_codex_models().map_err(err_str)
+}
+
+#[tauri::command]
+async fn test_codex_connection(model: Option<String>) -> Result<AiConnectionTestResult, String> {
+    ai_runner::test_codex_connection(model.as_deref())
+        .await
+        .map_err(err_str)
+}
+
+#[tauri::command]
 fn get_cached_overview(state: State<'_, AppState>) -> Result<Option<OverviewSnapshot>, String> {
     if state.is_demo_context(None)? {
         let demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
@@ -1449,6 +1461,8 @@ pub fn run() {
             save_generic_ai_key,
             fetch_ai_models,
             test_ai_connection,
+            fetch_codex_models,
+            test_codex_connection,
             get_cached_overview,
             sync_overview,
             get_cached_project_snapshot,
