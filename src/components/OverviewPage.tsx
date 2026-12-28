@@ -436,16 +436,6 @@ export function OverviewPage() {
                               </div>
 
                               <div className="flex items-center gap-2 shrink-0">
-                                {issue.labels
-                                  .filter((l) => l.name !== columnTitle)
-                                  .slice(0, 1)
-                                  .map((lbl) => (
-                                    <LabelChip
-                                      key={lbl.name}
-                                      label={lbl}
-                                      compact
-                                    />
-                                  ))}
                                 {columnTitle && (
                                   <LabelChip
                                     label={{
@@ -454,23 +444,6 @@ export function OverviewPage() {
                                     }}
                                     compact
                                   />
-                                )}
-                                {issue.hasMentionForMe && (
-                                  <span
-                                    className="inline-flex items-center gap-1 px-1.5 py-1 rounded-md text-[11.5px] font-medium leading-none"
-                                    style={{
-                                      background: "var(--collie-danger-soft)",
-                                      color: "var(--collie-danger)",
-                                    }}
-                                  >
-                                    <span
-                                      className="w-1.5 h-1.5 rounded-full"
-                                      style={{
-                                        background: "var(--collie-danger)",
-                                      }}
-                                    />
-                                    @我
-                                  </span>
                                 )}
                                 {missingTime && (
                                   <span
