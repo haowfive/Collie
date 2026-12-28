@@ -21,7 +21,7 @@ import {
   isMissingTimeReminderForUser,
 } from "../utils/boardHelpers";
 import { CollieMark } from "./CollieMark";
-import { SlidingSegmented, SlidingUnderlineTabs } from "./SlidingTabs";
+import { SlidingUnderlineTabs } from "./SlidingTabs";
 
 export function TopBar() {
   const settings = useCollieStore((s) => s.settings);
@@ -29,7 +29,6 @@ export function TopBar() {
   const activeProjectId = useCollieStore((s) => s.activeProjectId);
   const activeTab = useCollieStore((s) => s.activeTab);
   const activeBoardIds = useCollieStore((s) => s.activeBoardIds);
-  const scopeFilter = useCollieStore((s) => s.scopeFilter);
   const overview = useCollieStore((s) => s.overview);
   const snapshots = useCollieStore((s) => s.snapshots);
   const pinned = useCollieStore((s) => s.pinned);
@@ -40,7 +39,6 @@ export function TopBar() {
   const selectProject = useCollieStore((s) => s.selectProject);
   const setActiveTab = useCollieStore((s) => s.setActiveTab);
   const setActiveBoardId = useCollieStore((s) => s.setActiveBoardId);
-  const setScopeFilter = useCollieStore((s) => s.setScopeFilter);
   const syncActive = useCollieStore((s) => s.syncActive);
   const togglePinned = useCollieStore((s) => s.togglePinned);
   const setWindowMode = useCollieStore((s) => s.setWindowMode);
@@ -511,20 +509,6 @@ export function TopBar() {
           <FileText className="w-4 h-4" strokeWidth={1.6} />
           <span>周报</span>
         </button>
-
-        {/* Scope Segmented Switch (我的 | 全部) with Magpie-style sliding pill */}
-        {activeView === "project" && (
-          <SlidingSegmented
-            value={scopeFilter}
-            onChange={(next) => setScopeFilter(next)}
-            size="sm"
-            className="ml-1"
-            options={[
-              { value: "mine", label: "我的" },
-              { value: "all", label: "全部" },
-            ]}
-          />
-        )}
 
         <span
           className="h-4 w-px mx-1.5 shrink-0"

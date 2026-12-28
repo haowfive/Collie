@@ -238,7 +238,7 @@ export function SlidingUnderlineTabs<T extends string>({
             role="tab"
             aria-selected={active}
             onClick={() => onChange(item.value)}
-            className={`relative transition-colors duration-150 ${item.className ?? ""}`}
+            className={`relative whitespace-nowrap shrink-0 transition-colors duration-150 ${item.className ?? ""}`}
             style={{
               color: active
                 ? "var(--collie-text-primary)"

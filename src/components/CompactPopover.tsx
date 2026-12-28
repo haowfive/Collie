@@ -84,14 +84,12 @@ export function CompactPopover() {
   const activeView = useCollieStore((s) => s.activeView);
   const activeProjectId = useCollieStore((s) => s.activeProjectId);
   const activeBoardIds = useCollieStore((s) => s.activeBoardIds);
-  const scopeFilter = useCollieStore((s) => s.scopeFilter);
   const overview = useCollieStore((s) => s.overview);
   const snapshots = useCollieStore((s) => s.snapshots);
   const syncing = useCollieStore((s) => s.syncing);
 
   const selectOverview = useCollieStore((s) => s.selectOverview);
   const selectProject = useCollieStore((s) => s.selectProject);
-  const setScopeFilter = useCollieStore((s) => s.setScopeFilter);
   const syncActive = useCollieStore((s) => s.syncActive);
   const setWindowMode = useCollieStore((s) => s.setWindowMode);
   const hideWindow = useCollieStore((s) => s.hideWindow);
@@ -105,6 +103,7 @@ export function CompactPopover() {
   const enableDemoMode = useCollieStore((s) => s.enableDemoMode);
 
   const [compactTab, setCompactTab] = useState<CompactTab>("board");
+  const [compactScope, setCompactScope] = useState<"mine" | "all">("mine");
   const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   const [collapsedLanes, setCollapsedLanes] = useState<Record<string, boolean>>(
     {}
@@ -185,7 +184,7 @@ export function CompactPopover() {
       const board =
         snap.boards.find((b) => b.id === boardId) ?? snap.boards[0] ?? null;
       const filteredIssues = snap.issues.filter((i) =>
-        scopeFilter === "mine"
+        compactScope === "mine"
           ? isIssueAssignedToUser(i, acc?.userId, acc?.username)
           : true
       );
@@ -224,7 +223,7 @@ export function CompactPopover() {
       const items = (snap?.issues ?? [])
         .filter((i) => i.state === "opened" && !isIssueCompleted(i, board, proj.doneLabels))
         .filter((i) =>
-          scopeFilter === "mine"
+          compactScope === "mine"
             ? isIssueAssignedToUser(i, acc?.userId, acc?.username)
             : true
         )
@@ -242,7 +241,7 @@ export function CompactPopover() {
     snapshots,
     accountsById,
     activeBoardIds,
-    scopeFilter,
+    compactScope,
   ]);
 
   const compactMrs = useMemo(() => {
@@ -254,7 +253,7 @@ export function CompactPopover() {
       for (const mr of snap.mergeRequests) {
         if (mr.state !== "opened") continue;
         if (
-          scopeFilter === "mine" &&
+          compactScope === "mine" &&
           !isMrRelevantToUser(mr, acc?.userId, acc?.username)
         ) {
           continue;
@@ -263,7 +262,7 @@ export function CompactPopover() {
       }
     }
     return out;
-  }, [targetProjects, snapshots, accountsById, scopeFilter]);
+  }, [targetProjects, snapshots, accountsById, compactScope]);
 
   const needsOnboarding =
     !settings?.demoMode && (settings?.accounts.length ?? 0) === 0;
@@ -276,10 +275,10 @@ export function CompactPopover() {
       {/* Quiet Borderless Header (no macOS traffic lights in compact popover) */}
       <header
         data-tauri-drag-region
-        className="h-12 px-3.5 flex items-center justify-between gap-1.5 border-b shrink-0 relative z-30"
+        className="h-12 px-4 flex items-center justify-between gap-1.5 border-b shrink-0 relative z-30"
         style={{ borderColor: "var(--collie-border)" }}
       >
-        <div className="flex items-center gap-2 min-w-0 relative" ref={pickerRef}>
+        <div className="flex items-center gap-1.5 min-w-0 flex-1 relative" ref={pickerRef}>
           <span
             className="flex items-center justify-center shrink-0"
             style={{ color: "var(--collie-text-primary)" }}
@@ -290,14 +289,14 @@ export function CompactPopover() {
           <button
             type="button"
             onClick={() => setProjectPickerOpen((v) => !v)}
-            className="collie-ghost h-8 px-2 rounded-lg flex items-center gap-1.5 text-[14px] font-semibold min-w-0 max-w-[220px]"
+            className="collie-ghost h-8 px-2 rounded-lg flex items-center gap-1 text-[13.5px] font-semibold min-w-0 max-w-[168px]"
             style={{ color: "var(--collie-text-primary)" }}
           >
             <span className="truncate">
               {activeProject ? activeProject.name : "全项目总览"}
             </span>
             <ChevronDown
-              className="w-4 h-4 shrink-0"
+              className="w-3.5 h-3.5 shrink-0"
               strokeWidth={1.6}
               style={{ color: "var(--collie-text-muted)" }}
             />
@@ -382,64 +381,64 @@ export function CompactPopover() {
           <button
             type="button"
             onClick={() => setShowQuickSearch(true)}
-            className="collie-ghost w-8 h-8 rounded-lg flex items-center justify-center"
+            className="collie-ghost w-7 h-7 rounded-lg flex items-center justify-center"
             title="搜索 Issue / MR (⌘K)"
             aria-label="搜索"
           >
-            <Search className="w-4 h-4" strokeWidth={1.6} />
+            <Search className="w-3.5 h-3.5" strokeWidth={1.6} />
           </button>
           <button
             type="button"
             onClick={() => void syncActive(true)}
             disabled={syncing}
-            className="collie-ghost w-8 h-8 rounded-lg flex items-center justify-center"
+            className="collie-ghost w-7 h-7 rounded-lg flex items-center justify-center"
             title="同步刷新 (⌘R)"
             aria-label="同步刷新"
           >
             <RefreshCw
-              className={`w-4 h-4 ${syncing ? "animate-spin" : ""}`}
+              className={`w-3.5 h-3.5 ${syncing ? "animate-spin" : ""}`}
               strokeWidth={1.6}
             />
           </button>
           <button
             type="button"
             onClick={() => void setWindowMode("expanded")}
-            className="collie-ghost w-8 h-8 rounded-lg flex items-center justify-center"
+            className="collie-ghost w-7 h-7 rounded-lg flex items-center justify-center"
             title="展开完整看板"
             aria-label="展开完整看板"
           >
-            <Maximize2 className="w-4 h-4" strokeWidth={1.6} />
+            <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.6} />
           </button>
           <button
             type="button"
             onClick={() => setShowSettings(true)}
-            className="collie-ghost w-8 h-8 rounded-lg flex items-center justify-center"
+            className="collie-ghost w-7 h-7 rounded-lg flex items-center justify-center"
             title="设置"
             aria-label="设置"
           >
-            <Settings className="w-4 h-4" strokeWidth={1.6} />
+            <Settings className="w-3.5 h-3.5" strokeWidth={1.6} />
           </button>
           <button
             type="button"
             onClick={() => void hideWindow()}
-            className="collie-ghost w-8 h-8 rounded-lg flex items-center justify-center"
+            className="collie-ghost w-7 h-7 rounded-lg flex items-center justify-center"
             title="收起到菜单栏 (Esc)"
             aria-label="收起到菜单栏"
           >
-            <ChevronUp className="w-4 h-4" strokeWidth={1.6} />
+            <ChevronUp className="w-3.5 h-3.5" strokeWidth={1.6} />
           </button>
         </div>
       </header>
 
-      {/* Clean Underline Tab Bar with sliding indicator */}
+      {/* Clean Underline Tab Bar with sliding indicator + Scope Toggle */}
       <div
-        className="px-5 flex items-center justify-between gap-2 border-b shrink-0"
+        className="px-4 h-10 flex items-center justify-between gap-2 border-b shrink-0"
         style={{ borderColor: "var(--collie-border)" }}
       >
         <SlidingUnderlineTabs
           value={compactTab}
           onChange={setCompactTab}
-          className="items-center gap-5"
+          className="items-center gap-4 h-full"
           items={(
             [
               { id: "board", label: "看板", count: null },
@@ -451,7 +450,7 @@ export function CompactPopover() {
             return {
               value: item.id,
               className:
-                "py-2.5 text-[13.5px] font-medium inline-flex items-center gap-1.5",
+                "h-full text-[13px] font-medium inline-flex items-center gap-1",
               content: (
                 <>
                   <span>{item.label}</span>
@@ -473,55 +472,20 @@ export function CompactPopover() {
           })}
         />
 
-        <div className="flex items-center gap-1.5">
-          <SlidingSegmented
-            value={scopeFilter}
-            onChange={(next) => setScopeFilter(next)}
-            size="xs"
-            options={[
-              { value: "mine", label: "我的" },
-              { value: "all", label: "全部" },
-            ]}
-          />
-          <button
-            type="button"
-            onClick={() => setShowMissingTime(true)}
-            className="collie-ghost h-7 px-2 rounded-lg inline-flex items-center gap-1 text-[12.5px] font-medium"
-            style={
-              missingTimeCount > 0
-                ? {
-                    color: "var(--collie-warning)",
-                    background: "var(--collie-warning-soft)",
-                  }
-                : undefined
-            }
-            title="补录我的工时"
-          >
-            <Clock className="w-3.5 h-3.5" strokeWidth={1.6} />
-            <span>工时</span>
-            {missingTimeCount > 0 && (
-              <span
-                className="collie-mono-meta"
-                style={{ color: "var(--collie-warning)", fontWeight: 600 }}
-              >
-                {missingTimeCount}
-              </span>
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowWeeklyReport(true)}
-            className="collie-ghost h-7 px-2 rounded-lg inline-flex items-center gap-1 text-[12.5px] font-medium"
-            title="周报"
-          >
-            <FileText className="w-3.5 h-3.5" strokeWidth={1.6} />
-            <span>周报</span>
-          </button>
-        </div>
+        <SlidingSegmented
+          value={compactScope}
+          onChange={setCompactScope}
+          size="xs"
+          className="shrink-0"
+          options={[
+            { value: "mine", label: "我的" },
+            { value: "all", label: "全部" },
+          ]}
+        />
       </div>
 
       {/* Main Scrollable Open List Content */}
-      <div className="flex-1 min-h-0 overflow-y-auto collie-scroll px-5 py-4">
+      <div className="flex-1 min-h-0 overflow-y-auto collie-scroll px-4 py-3">
         {needsOnboarding ? (
           <div className="py-14 px-4 text-center space-y-5">
             <div
@@ -777,20 +741,55 @@ export function CompactPopover() {
         )}
       </div>
 
-      {/* Quiet Footer */}
+      {/* Quiet Footer: 工时 + 周报 + 展开完整看板 */}
       <footer
-        className="h-11 px-5 border-t flex items-center justify-between shrink-0"
-        style={{ borderColor: "var(--collie-border)" }}
+        className="h-11 px-4 border-t flex items-center justify-between gap-2 shrink-0"
+        style={{
+          borderColor: "var(--collie-border)",
+          background: "var(--collie-glass-subtle)",
+        }}
       >
-        <span className="collie-mono-meta">
-          {overview?.syncedAt
-            ? `已同步 · ${formatRelativeTime(overview.syncedAt)}`
-            : "就绪"}
-        </span>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowMissingTime(true)}
+            className="collie-ghost h-7 px-2 rounded-lg inline-flex items-center gap-1 text-[12.5px] font-medium whitespace-nowrap"
+            style={
+              missingTimeCount > 0
+                ? {
+                    color: "var(--collie-warning)",
+                    background: "var(--collie-warning-soft)",
+                  }
+                : undefined
+            }
+            title="补录我的工时"
+          >
+            <Clock className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
+            <span>工时</span>
+            {missingTimeCount > 0 && (
+              <span
+                className="collie-mono-meta"
+                style={{ color: "var(--collie-warning)", fontWeight: 600 }}
+              >
+                {missingTimeCount}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowWeeklyReport(true)}
+            className="collie-ghost h-7 px-2 rounded-lg inline-flex items-center gap-1 text-[12.5px] font-medium whitespace-nowrap"
+            title="生成周报"
+          >
+            <FileText className="w-3.5 h-3.5 shrink-0" strokeWidth={1.6} />
+            <span>周报</span>
+          </button>
+        </div>
+
         <button
           type="button"
           onClick={() => void setWindowMode("expanded")}
-          className="text-[13px] font-medium hover:underline transition-colors"
+          className="text-[12.5px] font-medium whitespace-nowrap shrink-0 hover:underline transition-colors"
           style={{ color: "var(--collie-accent-text)" }}
         >
           展开完整看板

@@ -6,7 +6,6 @@ import type {
   IssueItem,
   MergeRequestItem,
   OverviewSnapshot,
-  ProjectConfig,
   ProjectSnapshot,
   TimeSuggestion,
   TodoItem,
@@ -166,7 +165,7 @@ export const useCollieStore = create<CollieState>((set, get) => ({
   activeProjectId: null,
   activeTab: "overview",
   activeBoardIds: {},
-  scopeFilter: "mine",
+  scopeFilter: "all",
   milestoneFilter: null,
   memberFilter: null,
   mrReviewFilter: "all",
@@ -265,17 +264,14 @@ export const useCollieStore = create<CollieState>((set, get) => ({
   },
 
   selectProject: (projectId, preferredTab) => {
-    const { settings, activeTab } = get();
-    const project: ProjectConfig | undefined = settings?.projects.find(
-      (p) => p.id === projectId
-    );
+    const { activeTab } = get();
     const nextTab: ActiveTab =
       preferredTab ?? (activeTab === "overview" ? "board" : activeTab);
     set({
       activeView: "project",
       activeProjectId: projectId,
       activeTab: nextTab,
-      scopeFilter: project?.role === "manager" ? "all" : "mine",
+      scopeFilter: "all",
       milestoneFilter: null,
       memberFilter: null,
       mrReviewFilter: "all",

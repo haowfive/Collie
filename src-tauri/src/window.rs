@@ -30,19 +30,51 @@ fn is_compact_mode(state: &AppState) -> bool {
     current_window_mode(state) != "expanded"
 }
 
+#[cfg(target_os = "macos")]
+fn set_macos_fullscreen_behavior(window: &WebviewWindow, allow_fullscreen: bool) {
+    use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
+
+    let win_clone = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        let Ok(ptr) = win_clone.ns_window() else {
+            return;
+        };
+        // SAFETY: running on macOS main thread with a live NSWindow owned by Tauri.
+        let ns_window: &NSWindow = unsafe { &*(ptr as *const NSWindow) };
+        let mut behavior = ns_window.collectionBehavior();
+        behavior.remove(NSWindowCollectionBehavior::FullScreenNone);
+        if allow_fullscreen {
+            behavior.remove(NSWindowCollectionBehavior::FullScreenAuxiliary);
+            behavior.insert(NSWindowCollectionBehavior::FullScreenPrimary);
+        } else {
+            behavior.remove(NSWindowCollectionBehavior::FullScreenPrimary);
+            behavior.insert(NSWindowCollectionBehavior::FullScreenAuxiliary);
+        }
+        ns_window.setCollectionBehavior(behavior);
+    });
+}
+
 fn apply_window_chrome(window: &WebviewWindow, mode: &str, pinned: bool) {
     if mode == "expanded" {
         let _ = window.set_decorations(true);
+        let _ = window.set_resizable(true);
+        let _ = window.set_maximizable(true);
+        let _ = window.set_always_on_top(pinned);
         #[cfg(target_os = "macos")]
         {
             let _ = window.set_title_bar_style(tauri::TitleBarStyle::Overlay);
-            // Triggers tao's reapply_traffic_light_inset to restore configured (14, 19) position.
+            // Triggers tao's reapply_traffic_light_inset to restore configured traffic light position.
             let _ = window.set_title("");
+            // Native green Full Screen button (⤢) when not pinned always-on-top.
+            set_macos_fullscreen_behavior(window, !pinned);
         }
-        let _ = window.set_always_on_top(pinned);
     } else {
         let _ = window.set_decorations(false);
         let _ = window.set_always_on_top(true);
+        #[cfg(target_os = "macos")]
+        {
+            set_macos_fullscreen_behavior(window, false);
+        }
     }
 }
 
@@ -166,7 +198,14 @@ pub fn setup_tray_and_window(app: &App, shortcut_str: &str) -> Result<()> {
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
                 if let Some(win) = app_handle.get_webview_window(MAIN_WINDOW_LABEL) {
+                    if win.is_fullscreen().unwrap_or(false) {
+                        let _ = win.set_fullscreen(false);
+                    }
                     let _ = win.hide();
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    let _ = app_handle.set_activation_policy(tauri::ActivationPolicy::Accessory);
                 }
             }
             _ => {}
@@ -268,6 +307,12 @@ pub fn show_main_window(app: &AppHandle) {
 
     #[cfg(target_os = "macos")]
     {
+        let policy = if compact {
+            tauri::ActivationPolicy::Accessory
+        } else {
+            tauri::ActivationPolicy::Regular
+        };
+        let _ = app.set_activation_policy(policy);
         set_macos_window_alpha(&window, 1.0, 0.0);
         let _ = app.show();
     }
@@ -294,7 +339,14 @@ pub fn toggle_main_window(app: &AppHandle) {
 
 pub fn hide_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        if window.is_fullscreen().unwrap_or(false) {
+            let _ = window.set_fullscreen(false);
+        }
         let _ = window.hide();
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
     }
 }
 
@@ -417,6 +469,20 @@ pub fn set_window_mode(app: &AppHandle, state: &AppState, mode: &str) -> Result<
         let anchor_x = state.tray_anchor_x.lock().ok().and_then(|g| *g);
         let should_transition = was_visible && prev_mode != normalized;
 
+        if normalized == "compact" && window.is_fullscreen().unwrap_or(false) {
+            let _ = window.set_fullscreen(false);
+        }
+
+        #[cfg(target_os = "macos")]
+        {
+            let policy = if normalized == "expanded" {
+                tauri::ActivationPolicy::Regular
+            } else {
+                tauri::ActivationPolicy::Accessory
+            };
+            let _ = app.set_activation_policy(policy);
+        }
+
         #[cfg(target_os = "macos")]
         if should_transition {
             // Smooth GPU alpha dissolve avoids 20x live WKWebView layout reflows during resize:
@@ -480,6 +546,8 @@ pub fn set_window_pinned(app: &AppHandle, state: &AppState, pinned: bool) -> boo
             let _ = window.set_always_on_top(true);
         } else {
             let _ = window.set_always_on_top(pinned);
+            #[cfg(target_os = "macos")]
+            set_macos_fullscreen_behavior(&window, !pinned);
         }
     }
     pinned
