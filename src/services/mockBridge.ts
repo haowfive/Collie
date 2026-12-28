@@ -844,6 +844,16 @@ export const mockBridge = {
     return structuredClone(updated);
   },
 
+  async getIssueDetail(projectId: string, issueIid: number): Promise<IssueItem> {
+    const found = mockSnapshots[projectId]?.issues.find((i) => i.iid === issueIid);
+    if (!found) throw new Error(`未找到 Issue #${issueIid}`);
+    return structuredClone(found);
+  },
+  async getMrDetail(projectId: string, mrIid: number): Promise<MergeRequestItem> {
+    const found = mockSnapshots[projectId]?.mergeRequests.find((m) => m.iid === mrIid);
+    if (!found) throw new Error(`未找到 MR !${mrIid}`);
+    return structuredClone(found);
+  },
   async getIssueNotes(projectId: string, issueIid: number): Promise<NoteItem[]> {
     return structuredClone(mockNotes[`issue:${projectId}:${issueIid}`] ?? []);
   },

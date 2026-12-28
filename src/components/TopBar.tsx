@@ -50,7 +50,7 @@ export function TopBar() {
   const setShowSettings = useCollieStore((s) => s.setShowSettings);
   const setShowQuickSearch = useCollieStore((s) => s.setShowQuickSearch);
   const setShowMentionsPopover = useCollieStore((s) => s.setShowMentionsPopover);
-  const openDetail = useCollieStore((s) => s.openDetail);
+  const openTodoDetail = useCollieStore((s) => s.openTodoDetail);
   const markTodoDone = useCollieStore((s) => s.markTodoDone);
 
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
@@ -460,19 +460,7 @@ export function TopBar() {
                       key={todo.id}
                       className="px-2 py-3 rounded-lg hover:bg-[var(--collie-glass-subtle)] transition-colors cursor-pointer group"
                       style={{ borderColor: "var(--collie-border)" }}
-                      onClick={() => {
-                        if (todo.projectId) {
-                          openDetail({
-                            kind:
-                              todo.targetType === "MergeRequest"
-                                ? "mr"
-                                : "issue",
-                            projectId: todo.projectId,
-                            iid: todo.targetIid,
-                            todoId: todo.id,
-                          });
-                        }
-                      }}
+                      onClick={() => openTodoDetail(todo)}
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0 flex-1 space-y-1">

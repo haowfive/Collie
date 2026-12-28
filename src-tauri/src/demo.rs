@@ -1077,6 +1077,22 @@ impl DemoStore {
         self.snapshots.get(project_id).cloned()
     }
 
+    pub fn get_issue_detail(&self, project_id: &str, issue_iid: u64) -> Result<IssueItem> {
+        self.snapshots
+            .get(project_id)
+            .and_then(|s| s.issues.iter().find(|i| i.iid == issue_iid))
+            .cloned()
+            .ok_or_else(|| anyhow!("Demo Issue #{issue_iid} 不存在"))
+    }
+
+    pub fn get_mr_detail(&self, project_id: &str, mr_iid: u64) -> Result<MergeRequestItem> {
+        self.snapshots
+            .get(project_id)
+            .and_then(|s| s.merge_requests.iter().find(|m| m.iid == mr_iid))
+            .cloned()
+            .ok_or_else(|| anyhow!("Demo MR !{mr_iid} 不存在"))
+    }
+
     pub fn move_issue_column(
         &mut self,
         project_id: &str,

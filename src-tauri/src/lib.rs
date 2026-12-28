@@ -12,9 +12,9 @@ use chrono::Utc;
 use demo::DemoStore;
 use models::{
     AccountStatus, AppSettings, IssueItem, MergeMergeRequestRequest, MergeRequestItem,
-    MoveIssueColumnRequest, NoteItem, OverviewSnapshot, ProjectConfig, ProjectSnapshot,
-    ProviderKind, RemoteProjectOption, SourceAccount, TimeSuggestion, WeeklyMaterialItem,
-    WeeklyReportRequest, WeeklyReportResult,
+    MoveIssueColumnRequest, NoteItem, OverviewSnapshot, ProjectConfig, ProjectRole,
+    ProjectSnapshot, ProviderKind, RemoteProjectOption, SourceAccount, TimeSuggestion,
+    WeeklyMaterialItem, WeeklyReportRequest, WeeklyReportResult,
 };
 use providers::gitlab;
 use reqwest::Client;
@@ -117,23 +117,64 @@ impl AppState {
         project_id: &str,
     ) -> Result<(ProjectConfig, SourceAccount, String), String> {
         let settings = self.load_persisted_settings()?;
-        let project = settings
-            .projects
-            .iter()
-            .find(|p| p.id == project_id)
-            .cloned()
-            .ok_or_else(|| format!("未找到项目配置: {project_id}"))?;
-        let account = settings
-            .accounts
-            .iter()
-            .find(|a| a.id == project.account_id)
-            .cloned()
-            .ok_or_else(|| format!("未找到项目关联的账号: {}", project.account_id))?;
-        let token = secrets::get_secret(&secrets::account_token_key(&account.id))
-            .map_err(|e| format!("{e:#}"))?
-            .filter(|t| !t.trim().is_empty())
-            .ok_or_else(|| format!("账号「{}」未配置 Access Token", account.name))?;
-        Ok((project, account, token))
+        if let Some(project) = settings.projects.iter().find(|p| p.id == project_id).cloned() {
+            let account = settings
+                .accounts
+                .iter()
+                .find(|a| a.id == project.account_id)
+                .cloned()
+                .ok_or_else(|| format!("未找到项目关联的账号: {}", project.account_id))?;
+            let token = secrets::get_secret(&secrets::account_token_key(&account.id))
+                .map_err(|e| format!("{e:#}"))?
+                .filter(|t| !t.trim().is_empty())
+                .ok_or_else(|| format!("账号「{}」未配置 Access Token", account.name))?;
+            return Ok((project, account, token));
+        }
+
+        // Support on-demand viewing/replying for @me todos from unconfigured GitLab projects
+        // encoded as `remote:{account_id}:{remote_project_id}`.
+        if let Some((account_id, remote_project_id)) = parse_remote_project_id(project_id) {
+            if let Some(existing) = settings
+                .projects
+                .iter()
+                .find(|p| p.account_id == account_id && p.remote_project_id == remote_project_id)
+                .cloned()
+            {
+                let (account, token) = self.resolve_account_and_token(&existing.account_id)?;
+                return Ok((existing, account, token));
+            }
+            let (account, token) = self.resolve_account_and_token(account_id)?;
+            let fallback_name = self
+                .cache
+                .lock()
+                .ok()
+                .and_then(|db| db.get_overview().ok().flatten())
+                .and_then(|ov| {
+                    ov.todos
+                        .into_iter()
+                        .find(|t| {
+                            t.account_id == account_id && t.remote_project_id == remote_project_id
+                        })
+                        .map(|t| t.project_name)
+                })
+                .unwrap_or_else(|| format!("项目 #{remote_project_id}"));
+            let synthetic = ProjectConfig {
+                id: project_id.to_string(),
+                account_id: account.id.clone(),
+                remote_project_id,
+                name: fallback_name,
+                path_with_namespace: String::new(),
+                web_url: account.base_url.clone(),
+                role: ProjectRole::Participant,
+                default_board_id: None,
+                review_label_prefix: "review::".to_string(),
+                review_labels: vec![],
+                enabled: false,
+            };
+            return Ok((synthetic, account, token));
+        }
+
+        Err(format!("未找到项目配置: {project_id}"))
     }
 
     fn resolve_account_and_token(&self, account_id: &str) -> Result<(SourceAccount, String), String> {
@@ -150,6 +191,16 @@ impl AppState {
             .ok_or_else(|| format!("账号「{}」未配置 Access Token", account.name))?;
         Ok((account, token))
     }
+}
+
+fn parse_remote_project_id(project_id: &str) -> Option<(&str, u64)> {
+    let rest = project_id.strip_prefix("remote:")?;
+    let (account_id, pid_str) = rest.rsplit_once(':')?;
+    if account_id.is_empty() {
+        return None;
+    }
+    let remote_pid = pid_str.parse::<u64>().ok()?;
+    Some((account_id, remote_pid))
 }
 
 fn err_str(e: anyhow::Error) -> String {
@@ -656,6 +707,110 @@ async fn move_issue_column(
 }
 
 #[tauri::command]
+async fn get_issue_detail(
+    state: State<'_, AppState>,
+    project_id: String,
+    issue_iid: u64,
+) -> Result<IssueItem, String> {
+    if state.is_demo_context(Some(&project_id))? {
+        let demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
+        return demo.get_issue_detail(&project_id, issue_iid).map_err(err_str);
+    }
+
+    let (project, account, token) = state.resolve_project_and_account(&project_id)?;
+    let (snapshot_labels, todo_id) = {
+        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+        let labels = db
+            .get_project_snapshot(&project_id)
+            .ok()
+            .flatten()
+            .map(|s| s.labels)
+            .unwrap_or_default();
+        let tid = db
+            .get_overview()
+            .ok()
+            .flatten()
+            .and_then(|ov| {
+                ov.todos
+                    .into_iter()
+                    .find(|t| {
+                        t.account_id == account.id
+                            && t.remote_project_id == project.remote_project_id
+                            && t.target_type == "Issue"
+                            && t.target_iid == issue_iid
+                    })
+                    .map(|t| t.id)
+            });
+        (labels, tid)
+    };
+
+    let client = state.http_client_for_account(&account)?;
+    gitlab::get_issue_detail(
+        &client,
+        &account,
+        &token,
+        &project,
+        issue_iid,
+        &snapshot_labels,
+        todo_id,
+    )
+    .await
+    .map_err(err_str)
+}
+
+#[tauri::command]
+async fn get_mr_detail(
+    state: State<'_, AppState>,
+    project_id: String,
+    mr_iid: u64,
+) -> Result<MergeRequestItem, String> {
+    if state.is_demo_context(Some(&project_id))? {
+        let demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
+        return demo.get_mr_detail(&project_id, mr_iid).map_err(err_str);
+    }
+
+    let (project, account, token) = state.resolve_project_and_account(&project_id)?;
+    let (snapshot_labels, todo_id) = {
+        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+        let labels = db
+            .get_project_snapshot(&project_id)
+            .ok()
+            .flatten()
+            .map(|s| s.labels)
+            .unwrap_or_default();
+        let tid = db
+            .get_overview()
+            .ok()
+            .flatten()
+            .and_then(|ov| {
+                ov.todos
+                    .into_iter()
+                    .find(|t| {
+                        t.account_id == account.id
+                            && t.remote_project_id == project.remote_project_id
+                            && t.target_type == "MergeRequest"
+                            && t.target_iid == mr_iid
+                    })
+                    .map(|t| t.id)
+            });
+        (labels, tid)
+    };
+
+    let client = state.http_client_for_account(&account)?;
+    gitlab::get_mr_detail(
+        &client,
+        &account,
+        &token,
+        &project,
+        mr_iid,
+        &snapshot_labels,
+        todo_id,
+    )
+    .await
+    .map_err(err_str)
+}
+
+#[tauri::command]
 async fn get_issue_notes(
     state: State<'_, AppState>,
     project_id: String,
@@ -920,20 +1075,33 @@ async fn add_spent_time(
     .await
     .map_err(err_str)?;
 
-    let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
-    if let Ok(Some(mut snap)) = db.get_project_snapshot(&project_id) {
-        if let Some(issue) = snap.issues.iter_mut().find(|i| i.iid == issue_iid) {
-            issue.time_stats = stats;
-            issue.updated_at = Utc::now().to_rfc3339();
-            let updated_issue = issue.clone();
-            let _ = db.save_project_snapshot(&snap);
-            return Ok(updated_issue);
+    let snapshot_labels = {
+        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+        if let Ok(Some(mut snap)) = db.get_project_snapshot(&project_id) {
+            if let Some(issue) = snap.issues.iter_mut().find(|i| i.iid == issue_iid) {
+                issue.time_stats = stats;
+                issue.updated_at = Utc::now().to_rfc3339();
+                let updated_issue = issue.clone();
+                let _ = db.save_project_snapshot(&snap);
+                return Ok(updated_issue);
+            }
+            snap.labels
+        } else {
+            vec![]
         }
-    }
+    };
 
-    Err(format!(
-        "工时已写入 GitLab，但本地缓存未找到 Issue #{issue_iid}，请刷新项目"
-    ))
+    gitlab::get_issue_detail(
+        &client,
+        &account,
+        &token,
+        &project,
+        issue_iid,
+        &snapshot_labels,
+        None,
+    )
+    .await
+    .map_err(err_str)
 }
 
 #[tauri::command]
@@ -1116,6 +1284,8 @@ pub fn run() {
             get_cached_project_snapshot,
             sync_project,
             move_issue_column,
+            get_issue_detail,
+            get_mr_detail,
             get_issue_notes,
             add_issue_note,
             get_mr_notes,
@@ -1143,4 +1313,20 @@ pub fn run() {
             #[cfg(not(target_os = "macos"))]
             let _ = (app, event);
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_synthetic_remote_project_id() {
+        assert_eq!(
+            parse_remote_project_id("remote:acc-company-gitlab:53"),
+            Some(("acc-company-gitlab", 53))
+        );
+        assert_eq!(parse_remote_project_id("proj-company-122"), None);
+        assert_eq!(parse_remote_project_id("remote::53"), None);
+        assert_eq!(parse_remote_project_id("remote:acc:abc"), None);
+    }
 }

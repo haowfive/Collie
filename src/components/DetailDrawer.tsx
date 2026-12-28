@@ -131,6 +131,11 @@ export function DetailDrawer() {
   const [removeSourceBranch, setRemoveSourceBranch] = useState(false);
   const [squashMerge, setSquashMerge] = useState(false);
   const [merging, setMerging] = useState(false);
+  const [fetchedIssue, setFetchedIssue] = useState<IssueItem | null>(null);
+  const [fetchedMr, setFetchedMr] = useState<MergeRequestItem | null>(null);
+  const [loadingTarget, setLoadingTarget] = useState(false);
+  const [targetError, setTargetError] = useState<string | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
 
   useEffect(() => {
     const mq = window.matchMedia("(min-width: 1360px)");
@@ -150,15 +155,35 @@ export function DetailDrawer() {
 
   const snapshot = selectedItem ? snapshots[selectedItem.projectId] ?? null : null;
 
-  const issue: IssueItem | null = useMemo(() => {
+  const snapshotIssue: IssueItem | null = useMemo(() => {
     if (!selectedItem || selectedItem.kind !== "issue" || !snapshot) return null;
     return snapshot.issues.find((i) => i.iid === selectedItem.iid) ?? null;
   }, [selectedItem, snapshot]);
 
-  const mr: MergeRequestItem | null = useMemo(() => {
+  const snapshotMr: MergeRequestItem | null = useMemo(() => {
     if (!selectedItem || selectedItem.kind !== "mr" || !snapshot) return null;
     return snapshot.mergeRequests.find((m) => m.iid === selectedItem.iid) ?? null;
   }, [selectedItem, snapshot]);
+
+  const issue: IssueItem | null =
+    snapshotIssue ??
+    (fetchedIssue &&
+    selectedItem?.kind === "issue" &&
+    fetchedIssue.projectId === selectedItem.projectId &&
+    fetchedIssue.iid === selectedItem.iid
+      ? fetchedIssue
+      : null);
+
+  const mr: MergeRequestItem | null =
+    snapshotMr ??
+    (fetchedMr &&
+    selectedItem?.kind === "mr" &&
+    fetchedMr.projectId === selectedItem.projectId &&
+    fetchedMr.iid === selectedItem.iid
+      ? fetchedMr
+      : null);
+
+  const hasSnapshotTarget = Boolean(snapshotIssue || snapshotMr);
 
   const activeBoard = useMemo(() => {
     if (!snapshot || !selectedItem) return null;
@@ -170,6 +195,61 @@ export function DetailDrawer() {
     if (!issue || !activeBoard) return null;
     return findPrimaryListForIssue(activeBoard, issue);
   }, [issue, activeBoard]);
+
+  // On-demand detail fetch for older issues, merged/closed MRs, or todos from unconfigured projects.
+  useEffect(() => {
+    if (!selectedItem) {
+      setFetchedIssue(null);
+      setFetchedMr(null);
+      setLoadingTarget(false);
+      setTargetError(null);
+      return;
+    }
+    if (hasSnapshotTarget) {
+      setLoadingTarget(false);
+      setTargetError(null);
+      return;
+    }
+
+    let cancelled = false;
+    setFetchedIssue(null);
+    setFetchedMr(null);
+    setLoadingTarget(true);
+    setTargetError(null);
+
+    const req =
+      selectedItem.kind === "issue"
+        ? api
+            .getIssueDetail(selectedItem.projectId, selectedItem.iid)
+            .then((item) => {
+              if (!cancelled) setFetchedIssue(item);
+            })
+        : api
+            .getMrDetail(selectedItem.projectId, selectedItem.iid)
+            .then((item) => {
+              if (!cancelled) setFetchedMr(item);
+            });
+
+    req
+      .catch((err) => {
+        if (!cancelled) {
+          setTargetError(err instanceof Error ? err.message : String(err));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingTarget(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    selectedItem?.kind,
+    selectedItem?.projectId,
+    selectedItem?.iid,
+    hasSnapshotTarget,
+    retryNonce,
+  ]);
 
   useEffect(() => {
     if (!selectedItem) return;
@@ -200,26 +280,32 @@ export function DetailDrawer() {
     return () => {
       cancelled = true;
     };
-  }, [selectedItem?.kind, selectedItem?.projectId, selectedItem?.iid]);
+  }, [selectedItem?.kind, selectedItem?.projectId, selectedItem?.iid, retryNonce]);
 
   if (!selectedItem) return null;
 
   const isDocked = isWide;
   const target = issue ?? mr;
+  const displayProjectName =
+    project?.name ?? target?.projectName ?? selectedItem.projectName ?? "";
+  const displayWebUrl = target?.webUrl ?? selectedItem.webUrl ?? null;
   const targetTypeName = selectedItem.kind === "mr" ? "MergeRequest" : "Issue";
   const matchingTodos = (overview?.todos ?? []).filter(
     (t) =>
       t.targetType === targetTypeName &&
       t.targetIid === selectedItem.iid &&
       (t.projectId === selectedItem.projectId ||
-        (project != null && t.remoteProjectId === project.remoteProjectId))
+        (project != null && t.remoteProjectId === project.remoteProjectId) ||
+        (selectedItem.remoteProjectId != null &&
+          t.remoteProjectId === selectedItem.remoteProjectId))
   );
   const fallbackTodoId = selectedItem.todoId ?? target?.todoId ?? null;
+  const fallbackAccountId = project?.accountId ?? selectedItem.accountId ?? null;
   const pendingTodoRefs: Array<{ accountId: string; id: number }> =
     matchingTodos.length > 0
       ? matchingTodos.map((t) => ({ accountId: t.accountId, id: t.id }))
-      : fallbackTodoId && project
-        ? [{ accountId: project.accountId, id: fallbackTodoId }]
+      : fallbackTodoId && fallbackAccountId
+        ? [{ accountId: fallbackAccountId, id: fallbackTodoId }]
         : [];
   const hasPendingMention = pendingTodoRefs.length > 0;
   const offline = Boolean(snapshot?.offline);
@@ -287,7 +373,10 @@ export function DetailDrawer() {
     if (!issue || loggingDuration) return;
     setLoggingDuration(dur);
     try {
-      await logSpentTime(issue.projectId, issue.iid, dur);
+      const updated = await logSpentTime(issue.projectId, issue.iid, dur);
+      if (updated && !snapshotIssue) {
+        setFetchedIssue(updated);
+      }
     } finally {
       setLoggingDuration(null);
     }
@@ -302,6 +391,9 @@ export function DetailDrawer() {
         shouldRemoveSourceBranch: removeSourceBranch,
       });
       if (merged) {
+        if (!snapshotMr) {
+          setFetchedMr(merged);
+        }
         setConfirmMergeOpen(false);
       }
     } finally {
@@ -328,7 +420,7 @@ export function DetailDrawer() {
         <div className="min-w-0 space-y-1.5">
           <div className="flex items-center gap-2 collie-mono-meta">
             <span className="truncate font-sans text-[12px] font-medium" style={{ color: "var(--collie-text-secondary)" }}>
-              {project?.name ?? target?.projectName ?? ""}
+              {displayProjectName}
             </span>
             <span>·</span>
             <span>
@@ -341,7 +433,7 @@ export function DetailDrawer() {
                 <span
                   style={{
                     color:
-                      target.state === "closed"
+                      target.state === "closed" || target.state === "merged"
                         ? "var(--collie-success)"
                         : "var(--collie-text-muted)",
                   }}
@@ -352,15 +444,15 @@ export function DetailDrawer() {
             )}
           </div>
           <h2 className="text-[16px] font-semibold leading-[1.45] tracking-[-0.01em]">
-            {target?.title ?? "正在加载详情"}
+            {target?.title ?? selectedItem.fallbackTitle ?? "正在加载详情"}
           </h2>
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0">
-          {target?.webUrl && (
+          {displayWebUrl && (
             <button
               type="button"
-              onClick={() => void api.openExternalUrl(target.webUrl)}
+              onClick={() => void api.openExternalUrl(displayWebUrl)}
               className="collie-ghost w-8 h-8 rounded-lg flex items-center justify-center"
               title="在浏览器打开原文"
               aria-label="在浏览器打开原文"
@@ -383,12 +475,45 @@ export function DetailDrawer() {
       {/* Scrollable Body */}
       <div className="flex-1 min-h-0 overflow-y-auto collie-scroll px-6 py-5 space-y-6">
         {!target ? (
-          <div
-            className="py-14 text-center text-[13.5px]"
-            style={{ color: "var(--collie-text-muted)" }}
-          >
-            正在同步详情
-          </div>
+          loadingTarget ? (
+            <div
+              className="py-14 flex items-center justify-center gap-2 text-[13.5px]"
+              style={{ color: "var(--collie-text-muted)" }}
+            >
+              <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.6} />
+              <span>正在拉取详情</span>
+            </div>
+          ) : (
+            <div className="py-12 px-4 text-center space-y-3">
+              <p
+                className="text-[13.5px] leading-[1.6]"
+                style={{ color: "var(--collie-text-secondary)" }}
+              >
+                {targetError
+                  ? `拉取详情失败：${targetError}`
+                  : "未能读取到该条目详情"}
+              </p>
+              <div className="flex items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setRetryNonce((n) => n + 1)}
+                  className="glass-btn-primary h-8 px-3.5 rounded-lg text-[13px] font-medium"
+                >
+                  重试
+                </button>
+                {displayWebUrl && (
+                  <button
+                    type="button"
+                    onClick={() => void api.openExternalUrl(displayWebUrl)}
+                    className="glass-pill h-8 px-3.5 rounded-lg text-[13px] font-medium inline-flex items-center gap-1.5"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.6} />
+                    在浏览器打开
+                  </button>
+                )}
+              </div>
+            </div>
+          )
         ) : (
           <>
             {/* Open Metadata Block */}
@@ -764,7 +889,7 @@ export function DetailDrawer() {
       </div>
 
       {/* Bottom Reply Footer */}
-      {target && (
+      {(target || displayWebUrl || hasPendingMention) && (
         <div
           className="px-6 py-4 border-t space-y-3 shrink-0"
           style={{
@@ -800,14 +925,16 @@ export function DetailDrawer() {
                   消除 @我
                 </button>
               )}
-              <button
-                type="button"
-                onClick={() => void api.openExternalUrl(target.webUrl)}
-                className="collie-ghost h-8 px-2.5 rounded-lg text-[13px] inline-flex items-center gap-1"
-              >
-                <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.6} />
-                原文
-              </button>
+              {displayWebUrl && (
+                <button
+                  type="button"
+                  onClick={() => void api.openExternalUrl(displayWebUrl)}
+                  className="collie-ghost h-8 px-2.5 rounded-lg text-[13px] inline-flex items-center gap-1"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.6} />
+                  原文
+                </button>
+              )}
             </div>
 
             <button

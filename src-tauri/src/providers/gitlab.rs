@@ -920,6 +920,62 @@ pub async fn move_issue_column(
     Ok(map_issue(raw, project, &label_catalog, &todos))
 }
 
+pub async fn get_issue_detail(
+    client: &Client,
+    account: &SourceAccount,
+    token: &str,
+    project: &ProjectConfig,
+    issue_iid: u64,
+    snapshot_labels: &[LabelInfo],
+    todo_id: Option<u64>,
+) -> Result<IssueItem> {
+    let url = api_url(
+        account,
+        &format!(
+            "/projects/{}/issues/{issue_iid}?with_labels_details=true",
+            project.remote_project_id
+        ),
+    );
+    let raw: RawGitLabIssue = get_json(client, &url, token).await?;
+    let label_catalog: HashMap<String, LabelInfo> = snapshot_labels
+        .iter()
+        .map(|l| (l.name.clone(), l.clone()))
+        .collect();
+    let mut todos = HashMap::new();
+    if let Some(tid) = todo_id {
+        todos.insert(raw.iid, tid);
+    }
+    Ok(map_issue(raw, project, &label_catalog, &todos))
+}
+
+pub async fn get_mr_detail(
+    client: &Client,
+    account: &SourceAccount,
+    token: &str,
+    project: &ProjectConfig,
+    mr_iid: u64,
+    snapshot_labels: &[LabelInfo],
+    todo_id: Option<u64>,
+) -> Result<MergeRequestItem> {
+    let url = api_url(
+        account,
+        &format!(
+            "/projects/{}/merge_requests/{mr_iid}?with_labels_details=true",
+            project.remote_project_id
+        ),
+    );
+    let raw: RawGitLabMr = get_json(client, &url, token).await?;
+    let label_catalog: HashMap<String, LabelInfo> = snapshot_labels
+        .iter()
+        .map(|l| (l.name.clone(), l.clone()))
+        .collect();
+    let mut todos = HashMap::new();
+    if let Some(tid) = todo_id {
+        todos.insert(raw.iid, tid);
+    }
+    Ok(map_mr(raw, project, &label_catalog, &todos))
+}
+
 pub async fn get_issue_notes(
     client: &Client,
     account: &SourceAccount,
@@ -1206,18 +1262,23 @@ pub async fn proxy_gitlab_image(
     let candidate_urls = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
         vec![trimmed.to_string()]
     } else if trimmed.starts_with("/uploads/") {
-        vec![
-            format!("{base}/{}{trimmed}", project.path_with_namespace.trim_matches('/')),
-            format!("{base}/-/project/{}{trimmed}", project.remote_project_id),
-            format!("{base}{trimmed}"),
-        ]
+        let mut urls = Vec::new();
+        let ns = project.path_with_namespace.trim_matches('/');
+        if !ns.is_empty() {
+            urls.push(format!("{base}/{ns}{trimmed}"));
+        }
+        urls.push(format!("{base}/-/project/{}{trimmed}", project.remote_project_id));
+        urls.push(format!("{base}{trimmed}"));
+        urls
     } else if trimmed.starts_with('/') {
         vec![format!("{base}{trimmed}")]
     } else {
-        vec![format!(
-            "{base}/{}/{trimmed}",
-            project.path_with_namespace.trim_matches('/')
-        )]
+        let ns = project.path_with_namespace.trim_matches('/');
+        if !ns.is_empty() {
+            vec![format!("{base}/{ns}/{trimmed}")]
+        } else {
+            vec![format!("{base}/-/project/{}/{trimmed}", project.remote_project_id)]
+        }
     };
 
     let base_host = Url::parse(&base).ok().and_then(|u| u.host_str().map(str::to_string));

@@ -23,6 +23,7 @@ export function OverviewPage() {
 
   const selectProject = useCollieStore((s) => s.selectProject);
   const openDetail = useCollieStore((s) => s.openDetail);
+  const openTodoDetail = useCollieStore((s) => s.openTodoDetail);
   const syncActive = useCollieStore((s) => s.syncActive);
   const markTodoDone = useCollieStore((s) => s.markTodoDone);
   const setShowSettings = useCollieStore((s) => s.setShowSettings);
@@ -310,19 +311,7 @@ export function OverviewPage() {
                   {todos.map((todo) => (
                     <div
                       key={todo.id}
-                      onClick={() => {
-                        if (todo.projectId) {
-                          openDetail({
-                            kind:
-                              todo.targetType === "MergeRequest"
-                                ? "mr"
-                                : "issue",
-                            projectId: todo.projectId,
-                            iid: todo.targetIid,
-                            todoId: todo.id,
-                          });
-                        }
-                      }}
+                      onClick={() => openTodoDetail(todo)}
                       className="py-3.5 px-3 -mx-3 rounded-xl flex items-start justify-between gap-4 cursor-pointer group transition-colors hover:bg-[var(--collie-glass-subtle)]"
                       style={{ borderColor: "var(--collie-border)" }}
                     >

@@ -93,6 +93,7 @@ export function CompactPopover() {
   const setWindowMode = useCollieStore((s) => s.setWindowMode);
   const hideWindow = useCollieStore((s) => s.hideWindow);
   const openDetail = useCollieStore((s) => s.openDetail);
+  const openTodoDetail = useCollieStore((s) => s.openTodoDetail);
   const markTodoDone = useCollieStore((s) => s.markTodoDone);
   const setShowMissingTime = useCollieStore((s) => s.setShowMissingTime);
   const setShowWeeklyReport = useCollieStore((s) => s.setShowWeeklyReport);
@@ -682,17 +683,7 @@ export function CompactPopover() {
               {todos.map((todo) => (
                 <div
                   key={todo.id}
-                  onClick={() => {
-                    if (todo.projectId) {
-                      openDetail({
-                        kind:
-                          todo.targetType === "MergeRequest" ? "mr" : "issue",
-                        projectId: todo.projectId,
-                        iid: todo.targetIid,
-                        todoId: todo.id,
-                      });
-                    }
-                  }}
+                  onClick={() => openTodoDetail(todo)}
                   className="py-3.5 px-2.5 -mx-2.5 rounded-lg cursor-pointer group transition-colors hover:bg-[var(--collie-glass-subtle)] space-y-1.5"
                   style={{ borderColor: "var(--collie-border)" }}
                 >

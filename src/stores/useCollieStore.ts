@@ -8,6 +8,7 @@ import type {
   ProjectConfig,
   ProjectSnapshot,
   TimeSuggestion,
+  TodoItem,
 } from "../types/collie";
 import {
   applyOptimisticMove,
@@ -24,6 +25,11 @@ export interface SelectedItem {
   projectId: string;
   iid: number;
   todoId?: number | null;
+  accountId?: string | null;
+  remoteProjectId?: number | null;
+  projectName?: string | null;
+  fallbackTitle?: string | null;
+  webUrl?: string | null;
 }
 
 export interface MissingTimeBubbleState {
@@ -124,6 +130,7 @@ export interface CollieState {
   ) => void;
 
   openDetail: (item: SelectedItem) => void;
+  openTodoDetail: (todo: TodoItem) => void;
   closeDetail: () => void;
   setShowMissingTime: (open: boolean) => void;
   setShowWeeklyReport: (open: boolean) => void;
@@ -661,9 +668,24 @@ export const useCollieStore = create<CollieState>((set, get) => ({
       void get().setWindowMode("expanded");
     }
     set({ selectedItem: item, showMentionsPopover: false });
-    if (!get().snapshots[item.projectId]) {
+    if (!item.projectId.startsWith("remote:") && !get().snapshots[item.projectId]) {
       void get().syncProject(item.projectId, true);
     }
+  },
+  openTodoDetail: (todo) => {
+    const projectId =
+      todo.projectId || `remote:${todo.accountId}:${todo.remoteProjectId}`;
+    get().openDetail({
+      kind: todo.targetType === "MergeRequest" ? "mr" : "issue",
+      projectId,
+      iid: todo.targetIid,
+      todoId: todo.id,
+      accountId: todo.accountId,
+      remoteProjectId: todo.remoteProjectId,
+      projectName: todo.projectName,
+      fallbackTitle: todo.targetTitle,
+      webUrl: todo.targetUrl,
+    });
   },
   closeDetail: () => set({ selectedItem: null }),
   setShowMissingTime: (showMissingTime) => {
