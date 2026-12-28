@@ -1374,9 +1374,16 @@ async fn generate_weekly_report(
     req: WeeklyReportRequest,
 ) -> Result<WeeklyReportResult, String> {
     let settings = state.effective_settings()?;
-    let api_key = secrets::get_secret(secrets::generic_ai_key_name())
-        .ok()
-        .flatten();
+    let using_codex = settings.ai.provider.eq_ignore_ascii_case("codex")
+        && ai_runner::find_codex_binary().is_ok();
+    let needs_openai_key = !using_codex && !settings.ai.generic_base_url.trim().is_empty();
+    let api_key = if needs_openai_key {
+        secrets::get_secret(secrets::generic_ai_key_name())
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
     let bypass = gitlab::is_private_or_local_url(&settings.ai.generic_base_url);
     let client = state.http_client(90, false, bypass)?;
     ai_runner::generate_weekly_report(&client, &settings, api_key.as_deref(), &req)

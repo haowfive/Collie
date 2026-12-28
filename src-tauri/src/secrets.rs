@@ -21,74 +21,81 @@ pub fn collie_home_dir() -> Result<PathBuf> {
     Ok(dir)
 }
 
-fn default_fallback_path() -> Result<PathBuf> {
+fn default_secrets_path() -> Result<PathBuf> {
     Ok(collie_home_dir()?.join(".secrets.json"))
 }
 
 pub fn set_secret(key: &str, value: &str) -> Result<()> {
-    let fallback = default_fallback_path()?;
-    set_secret_with_fallback(key, value, &fallback, true)
+    let path = default_secrets_path()?;
+    set_secret_with_fallback(key, value, &path, true)
 }
 
 pub fn get_secret(key: &str) -> Result<Option<String>> {
-    let fallback = default_fallback_path()?;
-    get_secret_with_fallback(key, &fallback, true)
+    let path = default_secrets_path()?;
+    get_secret_with_fallback(key, &path, true)
 }
 
 pub fn delete_secret(key: &str) -> Result<()> {
-    let fallback = default_fallback_path()?;
-    delete_secret_with_fallback(key, &fallback, true)
+    let path = default_secrets_path()?;
+    delete_secret_with_fallback(key, &path, true)
 }
 
+/// Persist secrets in the owner-only (`0600`) local file `~/.collie/.secrets.json`.
+///
+/// Ad-hoc signed macOS apps (`codesign --sign -`) do not have a stable Team ID
+/// designated requirement, so macOS Keychain ACLs ("Always Allow") repeatedly
+/// prompt for the login password across launches and rebuilds. Storing in a
+/// `0600` local file avoids repeated prompts while still migrating any legacy
+/// Keychain entry automatically on first read.
 pub(crate) fn set_secret_with_fallback(
     key: &str,
     value: &str,
-    fallback_path: &Path,
-    use_keychain: bool,
+    secrets_path: &Path,
+    cleanup_legacy_keychain: bool,
 ) -> Result<()> {
-    if use_keychain {
-        if let Ok(entry) = keyring::Entry::new(SERVICE_NAME, key) {
-            if entry.set_password(value).is_ok() {
-                let _ = remove_from_fallback_file(fallback_path, key);
-                return Ok(());
-            }
-        }
-    }
-    write_to_fallback_file(fallback_path, key, value)
-}
-
-pub(crate) fn get_secret_with_fallback(
-    key: &str,
-    fallback_path: &Path,
-    use_keychain: bool,
-) -> Result<Option<String>> {
-    if use_keychain {
-        if let Ok(entry) = keyring::Entry::new(SERVICE_NAME, key) {
-            match entry.get_password() {
-                Ok(secret) => return Ok(Some(secret)),
-                Err(keyring::Error::NoEntry) => {
-                    // Fall through to fallback file in case secret was stored when keychain errored.
-                }
-                Err(_) => {
-                    // Keychain unavailable in headless/sandbox environment; use fallback file.
-                }
-            }
-        }
-    }
-    read_from_fallback_file(fallback_path, key)
-}
-
-pub(crate) fn delete_secret_with_fallback(
-    key: &str,
-    fallback_path: &Path,
-    use_keychain: bool,
-) -> Result<()> {
-    if use_keychain {
+    write_to_fallback_file(secrets_path, key, value)?;
+    if cleanup_legacy_keychain {
         if let Ok(entry) = keyring::Entry::new(SERVICE_NAME, key) {
             let _ = entry.delete_credential();
         }
     }
-    remove_from_fallback_file(fallback_path, key)
+    Ok(())
+}
+
+pub(crate) fn get_secret_with_fallback(
+    key: &str,
+    secrets_path: &Path,
+    migrate_legacy_keychain: bool,
+) -> Result<Option<String>> {
+    if let Some(secret) = read_from_fallback_file(secrets_path, key)? {
+        return Ok(Some(secret));
+    }
+
+    if migrate_legacy_keychain {
+        if let Ok(entry) = keyring::Entry::new(SERVICE_NAME, key) {
+            if let Ok(secret) = entry.get_password() {
+                if !secret.trim().is_empty() {
+                    let _ = write_to_fallback_file(secrets_path, key, &secret);
+                    let _ = entry.delete_credential();
+                    return Ok(Some(secret));
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+pub(crate) fn delete_secret_with_fallback(
+    key: &str,
+    secrets_path: &Path,
+    cleanup_legacy_keychain: bool,
+) -> Result<()> {
+    if cleanup_legacy_keychain {
+        if let Ok(entry) = keyring::Entry::new(SERVICE_NAME, key) {
+            let _ = entry.delete_credential();
+        }
+    }
+    remove_from_fallback_file(secrets_path, key)
 }
 
 fn read_fallback_map(path: &Path) -> Result<HashMap<String, String>> {
@@ -96,12 +103,12 @@ fn read_fallback_map(path: &Path) -> Result<HashMap<String, String>> {
         return Ok(HashMap::new());
     }
     let raw = fs::read_to_string(path)
-        .with_context(|| format!("读取备用密钥文件失败: {}", path.display()))?;
+        .with_context(|| format!("读取本地密钥文件失败: {}", path.display()))?;
     if raw.trim().is_empty() {
         return Ok(HashMap::new());
     }
     let map: HashMap<String, String> = serde_json::from_str(&raw)
-        .with_context(|| format!("解析备用密钥文件失败: {}", path.display()))?;
+        .with_context(|| format!("解析本地密钥文件失败: {}", path.display()))?;
     Ok(map)
 }
 
@@ -111,7 +118,7 @@ fn save_fallback_map(path: &Path, map: &HashMap<String, String>) -> Result<()> {
     }
     let payload = serde_json::to_string_pretty(map)?;
     fs::write(path, payload)
-        .with_context(|| format!("写入备用密钥文件失败: {}", path.display()))?;
+        .with_context(|| format!("写入本地密钥文件失败: {}", path.display()))?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

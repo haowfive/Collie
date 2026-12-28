@@ -329,7 +329,7 @@ export function SettingsModal() {
       setRemoteProjects([]);
       setEditingAccount(null);
       setAccountTokenInput("");
-      showToast("账号已保存，Token 已存入钥匙串", "success");
+      showToast("账号已保存，Token 已本地安全存储", "success");
     } catch (err) {
       showToast(
         `保存账号失败：${err instanceof Error ? err.message : String(err)}`,
@@ -484,7 +484,7 @@ export function SettingsModal() {
           : prev
       );
       setGenericApiKeyInput("");
-      showToast("API Key 已存入钥匙串", "success");
+      showToast("API Key 已安全保存", "success");
     } catch (err) {
       showToast(
         `保存 API Key 失败：${err instanceof Error ? err.message : String(err)}`,
@@ -851,7 +851,7 @@ export function SettingsModal() {
                                   }}
                                 >
                                   <KeyRound className="w-3 h-3" strokeWidth={1.6} />
-                                  已存钥匙串
+                                  已安全保存
                                 </span>
                               )}
                             </div>
@@ -942,7 +942,7 @@ export function SettingsModal() {
                         onChange={(e) => setAccountTokenInput(e.target.value)}
                         placeholder={
                           editingAccount.hasToken
-                            ? "PAT 已存钥匙串（留空保持不变）"
+                            ? "PAT 已保存（留空保持不变）"
                             : "输入 Personal Access Token（需 api 权限）"
                         }
                         className="glass-input w-full h-9 px-3 rounded-lg text-[13px] font-mono"
@@ -1437,7 +1437,7 @@ export function SettingsModal() {
                                   className="w-3.5 h-3.5"
                                   strokeWidth={1.6}
                                 />
-                                已存钥匙串
+                                已安全保存
                               </span>
                             )}
                           </div>
@@ -1462,7 +1462,7 @@ export function SettingsModal() {
                               onClick={() => void handleSaveGenericApiKey()}
                               className="glass-pill h-9 px-3.5 rounded-lg text-[13px] font-medium shrink-0"
                             >
-                              {savingApiKey ? "保存中" : "存入钥匙串"}
+                              {savingApiKey ? "保存中" : "保存 Key"}
                             </button>
                           </div>
                         </div>
