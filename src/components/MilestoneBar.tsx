@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Flag,
   Search,
+  User,
   Users,
   UserX,
   X,
@@ -132,6 +133,35 @@ export function MilestoneBar({ project, snapshot, board }: MilestoneBarProps) {
         : snapshot.issues.filter((i) => i.milestone?.id === milestoneFilter);
     return scoped.filter((i) => i.assignees.length === 0).length;
   }, [snapshot.issues, milestoneFilter]);
+
+  const hasCurrentUser = Boolean(account?.userId != null || account?.username);
+
+  const myIssueCount = useMemo(() => {
+    if (!hasCurrentUser) return 0;
+    const scoped =
+      milestoneFilter === null
+        ? snapshot.issues
+        : snapshot.issues.filter((i) => i.milestone?.id === milestoneFilter);
+    return scoped.filter((i) =>
+      isIssueAssignedToUser(i, account?.userId, account?.username)
+    ).length;
+  }, [snapshot.issues, milestoneFilter, hasCurrentUser, account]);
+
+  const isMyIssuesActive =
+    (scopeFilter === "mine" && memberFilter === null) ||
+    (memberFilter !== null &&
+      account?.userId != null &&
+      memberFilter === account.userId);
+
+  const toggleMyIssues = () => {
+    if (!hasCurrentUser) return;
+    if (isMyIssuesActive) {
+      setMemberFilter(null);
+      setScopeFilter("all");
+    } else {
+      setScopeFilter("mine");
+    }
+  };
 
   const memberCounts = useMemo(() => {
     const scoped =
@@ -335,8 +365,51 @@ export function MilestoneBar({ project, snapshot, board }: MilestoneBarProps) {
         </div>
       </div>
 
-      {/* Right Controls: Sort Mode Picker + Compact Searchable Member Picker */}
+      {/* Right Controls: Quick "我的" Toggle + Sort Mode Picker + Compact Searchable Member Picker */}
       <div className="ml-auto flex items-center gap-2 shrink-0">
+        {hasCurrentUser && (
+          <button
+            type="button"
+            onClick={toggleMyIssues}
+            className="h-8 px-2.5 rounded-lg text-[13px] font-medium inline-flex items-center gap-1.5 transition-colors hover:bg-[var(--collie-glass-hover)]"
+            style={{
+              background: isMyIssuesActive
+                ? "var(--collie-accent-soft)"
+                : "var(--collie-glass-subtle)",
+              color: isMyIssuesActive
+                ? "var(--collie-accent-text)"
+                : "var(--collie-text-primary)",
+            }}
+            title={
+              isMyIssuesActive
+                ? "当前仅看指派给我的 Issue（再次点击恢复全员）"
+                : "快捷切换：仅看指派给我的 Issue"
+            }
+            aria-pressed={isMyIssuesActive}
+          >
+            <User
+              className="w-3.5 h-3.5 shrink-0"
+              strokeWidth={1.7}
+              style={{
+                color: isMyIssuesActive
+                  ? "var(--collie-accent-text)"
+                  : "var(--collie-text-muted)",
+              }}
+            />
+            <span>我的</span>
+            <span
+              className="collie-mono-meta"
+              style={
+                isMyIssuesActive
+                  ? { color: "var(--collie-accent-text)" }
+                  : undefined
+              }
+            >
+              {myIssueCount}
+            </span>
+          </button>
+        )}
+
         <div className="relative shrink-0" ref={sortMenuRef}>
           <button
             type="button"
@@ -454,9 +527,7 @@ export function MilestoneBar({ project, snapshot, board }: MilestoneBarProps) {
                     strokeWidth={1.6}
                     style={{ color: "var(--collie-text-muted)" }}
                   />
-                  <span>
-                    {scopeFilter === "mine" ? "仅看我的" : "全员"}
-                  </span>
+                  <span>全员</span>
                   <span className="collie-mono-meta">{memberCounts.length}人</span>
                 </>
               )}
