@@ -1,8 +1,6 @@
 pub mod ai_runner;
 pub mod cache;
 pub mod demo;
-pub mod git;
-pub mod launchers;
 pub mod models;
 pub mod providers;
 pub mod secrets;
@@ -13,10 +11,10 @@ use cache::CacheDb;
 use chrono::Utc;
 use demo::DemoStore;
 use models::{
-    AccountStatus, AppSettings, GitRepoStatus, IssueItem, LaunchIssueRequest, LaunchIssueResult,
-    LinkedThreadInfo, MoveIssueColumnRequest, NoteItem, OverviewSnapshot, ProjectConfig,
-    ProjectSnapshot, ProviderKind, RemoteProjectOption, SourceAccount, TimeSuggestion,
-    WeeklyMaterialItem, WeeklyReportRequest, WeeklyReportResult,
+    AccountStatus, AppSettings, IssueItem, MergeMergeRequestRequest, MergeRequestItem,
+    MoveIssueColumnRequest, NoteItem, OverviewSnapshot, ProjectConfig, ProjectSnapshot,
+    ProviderKind, RemoteProjectOption, SourceAccount, TimeSuggestion, WeeklyMaterialItem,
+    WeeklyReportRequest, WeeklyReportResult,
 };
 use providers::gitlab;
 use reqwest::Client;
@@ -566,9 +564,8 @@ async fn sync_project(
         return Err("Phase 1 仅支持 GitLab 项目同步".to_string());
     }
 
-    let (linked_threads, pending_todos, cached_snapshot) = {
+    let (pending_todos, cached_snapshot) = {
         let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
-        let threads = db.get_project_threads(&project_id).unwrap_or_default();
         let todos = db
             .get_overview()
             .ok()
@@ -576,13 +573,11 @@ async fn sync_project(
             .map(|o| o.todos)
             .unwrap_or_default();
         let cached = db.get_project_snapshot(&project_id).ok().flatten();
-        (threads, todos, cached)
+        (todos, cached)
     };
 
     let client = state.http_client_for_account(&account)?;
-    match gitlab::sync_project(&client, &account, &token, &project, &linked_threads, &pending_todos)
-        .await
-    {
+    match gitlab::sync_project(&client, &account, &token, &project, &pending_todos).await {
         Ok(snapshot) => {
             let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
             db.save_project_snapshot(&snapshot).map_err(err_str)?;
@@ -741,6 +736,59 @@ async fn add_mr_note(
 }
 
 #[tauri::command]
+async fn merge_merge_request(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    req: MergeMergeRequestRequest,
+) -> Result<MergeRequestItem, String> {
+    if state.is_demo_context(Some(&req.project_id))? {
+        let (merged, remaining) = {
+            let mut demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
+            let merged = demo
+                .merge_merge_request(&req.project_id, req.mr_iid)
+                .map_err(err_str)?;
+            (merged, demo.overview.todos.len())
+        };
+        let _ = window::update_tray_badge(&app, remaining);
+        return Ok(merged);
+    }
+
+    let (project, account, token) = state.resolve_project_and_account(&req.project_id)?;
+    let snapshot_labels = {
+        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+        db.get_project_snapshot(&req.project_id)
+            .ok()
+            .flatten()
+            .map(|s| s.labels)
+            .unwrap_or_default()
+    };
+
+    let client = state.http_client_for_account(&account)?;
+    let merged = gitlab::merge_merge_request(
+        &client,
+        &account,
+        &token,
+        &project,
+        &req,
+        &snapshot_labels,
+    )
+    .await
+    .map_err(err_str)?;
+
+    {
+        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
+        if let Ok(Some(mut snap)) = db.get_project_snapshot(&req.project_id) {
+            if let Some(slot) = snap.merge_requests.iter_mut().find(|m| m.iid == merged.iid) {
+                *slot = merged.clone();
+            }
+            let _ = db.save_project_snapshot(&snap);
+        }
+    }
+
+    Ok(merged)
+}
+
+#[tauri::command]
 async fn mark_todo_done(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -826,49 +874,20 @@ fn estimate_issue_time(
         return Ok(demo.estimate_issue_time(&project_id, issue_iid));
     }
 
-    let settings = state.load_persisted_settings()?;
-    let project = settings.projects.iter().find(|p| p.id == project_id).cloned();
-
-    let (linked, mut thread_timestamps) = {
+    let time_estimate = {
         let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
-        let linked = db
-            .get_issue_thread(&project_id, issue_iid)
-            .map_err(err_str)?;
-        let ts = match &linked {
-            Some(th) => db.get_thread_activity(&th.thread_id).unwrap_or_default(),
-            None => vec![],
-        };
-        (linked, ts)
+        db.get_project_snapshot(&project_id)
+            .ok()
+            .flatten()
+            .and_then(|snap| snap.issues.into_iter().find(|i| i.iid == issue_iid))
+            .map(|i| i.time_stats.time_estimate)
+            .unwrap_or(0)
     };
 
-    if let Some(th) = &linked {
-        if let Some(updated) = th.updated_at.as_deref() {
-            if let Ok(dt) = chrono::DateTime::parse_from_rfc3339(updated) {
-                thread_timestamps.push(dt.timestamp());
-            }
-        }
-    }
-
-    let git_timestamps = match (
-        linked
-            .as_ref()
-            .map(|th| th.repo_path.as_str())
-            .or_else(|| project.as_ref().and_then(|p| p.local_repo_path.as_deref())),
-        linked.as_ref().and_then(|th| th.branch_name.as_deref()),
-        linked
-            .as_ref()
-            .and_then(|th| th.base_branch.as_deref())
-            .or_else(|| project.as_ref().map(|p| p.default_base_branch.as_str())),
-    ) {
-        (Some(repo), branch, base) => git::collect_branch_commit_timestamps(repo, branch, base),
-        _ => vec![],
-    };
-
-    Ok(time_tracker::estimate_issue_time(
+    Ok(time_tracker::suggest_issue_time(
         &project_id,
         issue_iid,
-        &thread_timestamps,
-        &git_timestamps,
+        time_estimate,
     ))
 }
 
@@ -915,288 +934,6 @@ async fn add_spent_time(
     Err(format!(
         "工时已写入 GitLab，但本地缓存未找到 Issue #{issue_iid}，请刷新项目"
     ))
-}
-
-#[tauri::command]
-fn inspect_git_repo(repo_path: String) -> Result<GitRepoStatus, String> {
-    git::inspect_git_repo(&repo_path).map_err(err_str)
-}
-
-#[tauri::command]
-async fn launch_issue(
-    state: State<'_, AppState>,
-    req: LaunchIssueRequest,
-) -> Result<LaunchIssueResult, String> {
-    if state.is_demo_context(Some(&req.project_id))? {
-        let mut demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
-        return demo.launch_issue(&req).map_err(err_str);
-    }
-
-    let settings = state.load_persisted_settings()?;
-    let (project, account, token) = state.resolve_project_and_account(&req.project_id)?;
-    let snapshot = {
-        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
-        db.get_project_snapshot(&req.project_id)
-            .map_err(err_str)?
-            .ok_or_else(|| "尚未同步该项目数据，请先刷新项目".to_string())?
-    };
-    let issue = snapshot
-        .issues
-        .iter()
-        .find(|i| i.iid == req.issue_iid)
-        .cloned()
-        .ok_or_else(|| format!("未找到 Issue #{}", req.issue_iid))?;
-
-    // Best-effort recent comments so launch never blocks on transient note failure.
-    let notes = if let Ok(client) = state.http_client_for_account(&account) {
-        gitlab::get_issue_notes(&client, &account, &token, &project, req.issue_iid)
-            .await
-            .unwrap_or_default()
-    } else {
-        vec![]
-    };
-
-    let outcome =
-        launchers::execute_launch(&settings, &project, &issue, &notes, &req).map_err(err_str)?;
-
-    {
-        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
-        db.save_issue_thread(&req.project_id, req.issue_iid, &outcome.linked_thread)
-            .map_err(err_str)?;
-        let _ = db.record_thread_activities(
-            &outcome.linked_thread.thread_id,
-            &outcome.activity_timestamps,
-        );
-        if let Ok(Some(mut snap)) = db.get_project_snapshot(&req.project_id) {
-            if let Some(item) = snap.issues.iter_mut().find(|i| i.iid == req.issue_iid) {
-                item.linked_thread = Some(outcome.linked_thread.clone());
-            }
-            let _ = db.save_project_snapshot(&snap);
-        }
-    }
-
-    let mut message = outcome.message;
-    if let Some(to_list_id) = req
-        .move_to_list_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        let board_id = req
-            .board_id
-            .or(snapshot.active_board_id)
-            .or_else(|| snapshot.boards.first().map(|b| b.id))
-            .unwrap_or(0);
-        let from_list_id = req.from_list_id.clone().unwrap_or_else(|| {
-            snapshot
-                .boards
-                .iter()
-                .find(|b| b.id == board_id)
-                .map(|b| providers::infer_issue_list_id(b, &issue))
-                .unwrap_or_else(|| "backlog".to_string())
-        });
-        if from_list_id != to_list_id {
-            if let Ok(client) = state.http_client_for_account(&account) {
-                let move_req = MoveIssueColumnRequest {
-                    project_id: req.project_id.clone(),
-                    issue_iid: req.issue_iid,
-                    board_id,
-                    from_list_id,
-                    to_list_id: to_list_id.to_string(),
-                };
-                match gitlab::move_issue_column(
-                    &client, &account, &token, &project, &snapshot, &move_req,
-                )
-                .await
-                {
-                    Ok(mut moved_issue) => {
-                        moved_issue.linked_thread = Some(outcome.linked_thread.clone());
-                        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
-                        if let Ok(Some(mut snap)) = db.get_project_snapshot(&req.project_id) {
-                            if let Some(slot) = snap.issues.iter_mut().find(|i| i.iid == moved_issue.iid)
-                            {
-                                *slot = moved_issue;
-                            }
-                            let _ = db.save_project_snapshot(&snap);
-                        }
-                        message.push_str("，并已自动流转看板列");
-                    }
-                    Err(err) => {
-                        message.push_str(&format!("（注意：看板列自动流转失败：{err}）"));
-                    }
-                }
-            }
-        }
-    }
-
-    Ok(LaunchIssueResult {
-        linked_thread: Some(outcome.linked_thread),
-        message,
-        copied_to_clipboard: outcome.copied_to_clipboard,
-    })
-}
-
-#[tauri::command]
-fn refresh_linked_thread(
-    state: State<'_, AppState>,
-    project_id: String,
-    issue_iid: u64,
-) -> Result<Option<LinkedThreadInfo>, String> {
-    if state.is_demo_context(Some(&project_id))? {
-        let mut demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
-        return Ok(demo.refresh_linked_thread(&project_id, issue_iid));
-    }
-
-    let settings = state.load_persisted_settings()?;
-    let existing = {
-        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
-        db.get_issue_thread(&project_id, issue_iid)
-            .map_err(err_str)?
-    };
-    let Some(mut info) = existing else {
-        return Ok(None);
-    };
-
-    if info.launcher_id != "t3code" {
-        return Ok(Some(info));
-    }
-
-    let t3_bin = launchers::resolve_t3_bin(&settings.ai.t3_cli_path);
-    let live = launchers::show_t3_thread(&t3_bin, &info.thread_id).map_err(err_str)?;
-    info.status = live.status;
-    info.waiting_for_input = live.waiting_for_input;
-    if live.last_reply.is_some() {
-        info.last_reply = live.last_reply;
-    }
-    if live.updated_at.is_some() {
-        info.updated_at = live.updated_at;
-    }
-    if live.link.is_some() {
-        info.link = live.link;
-    }
-    if live.branch_name.is_some() {
-        info.branch_name = live.branch_name;
-    }
-    if live.worktree_path.is_some() {
-        info.worktree_path = live.worktree_path;
-    }
-
-    {
-        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
-        db.save_issue_thread(&project_id, issue_iid, &info)
-            .map_err(err_str)?;
-        let _ = db.record_thread_activities(&info.thread_id, &live.activity_timestamps);
-        if let Ok(Some(mut snap)) = db.get_project_snapshot(&project_id) {
-            if let Some(item) = snap.issues.iter_mut().find(|i| i.iid == issue_iid) {
-                item.linked_thread = Some(info.clone());
-            }
-            let _ = db.save_project_snapshot(&snap);
-        }
-    }
-
-    Ok(Some(info))
-}
-
-#[tauri::command]
-fn send_thread_followup(
-    state: State<'_, AppState>,
-    project_id: String,
-    issue_iid: u64,
-    message: String,
-) -> Result<LinkedThreadInfo, String> {
-    if message.trim().is_empty() {
-        return Err("续聊消息不能为空".to_string());
-    }
-    if state.is_demo_context(Some(&project_id))? {
-        let mut demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
-        return demo
-            .send_thread_followup(&project_id, issue_iid, &message)
-            .map_err(err_str);
-    }
-
-    let settings = state.load_persisted_settings()?;
-    let mut info = {
-        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
-        db.get_issue_thread(&project_id, issue_iid)
-            .map_err(err_str)?
-            .ok_or_else(|| "该 Issue 尚未关联 T3 Code 会话".to_string())?
-    };
-
-    if info.launcher_id != "t3code" {
-        return Err("仅 T3 Code 会话支持直接发送续聊消息".to_string());
-    }
-
-    let t3_bin = launchers::resolve_t3_bin(&settings.ai.t3_cli_path);
-    launchers::send_t3_followup(&t3_bin, &info.thread_id, message.trim()).map_err(err_str)?;
-
-    info.status = "running".to_string();
-    info.waiting_for_input = false;
-    info.updated_at = Some(Utc::now().to_rfc3339());
-
-    {
-        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
-        db.save_issue_thread(&project_id, issue_iid, &info)
-            .map_err(err_str)?;
-        let _ = db.record_thread_activity(&info.thread_id, Utc::now().timestamp());
-        if let Ok(Some(mut snap)) = db.get_project_snapshot(&project_id) {
-            if let Some(item) = snap.issues.iter_mut().find(|i| i.iid == issue_iid) {
-                item.linked_thread = Some(info.clone());
-            }
-            let _ = db.save_project_snapshot(&snap);
-        }
-    }
-
-    Ok(info)
-}
-
-#[tauri::command]
-fn open_in_t3_code(state: State<'_, AppState>, repo_path: String) -> Result<(), String> {
-    let settings = state.load_persisted_settings()?;
-    let t3_bin = launchers::resolve_t3_bin(&settings.ai.t3_cli_path);
-    launchers::open_in_t3_code(&t3_bin, &repo_path).map_err(err_str)
-}
-
-#[tauri::command]
-fn cleanup_collie_worktree(
-    state: State<'_, AppState>,
-    project_id: String,
-    issue_iid: u64,
-) -> Result<(), String> {
-    if state.is_demo_context(Some(&project_id))? {
-        let mut demo = state.demo.lock().map_err(|_| "Demo 锁异常".to_string())?;
-        return demo.cleanup_worktree(&project_id, issue_iid).map_err(err_str);
-    }
-
-    let mut info = {
-        let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
-        db.get_issue_thread(&project_id, issue_iid)
-            .map_err(err_str)?
-            .ok_or_else(|| "该 Issue 没有关联的 Worktree 记录".to_string())?
-    };
-
-    if !info.managed_by_collie {
-        return Err("该 Worktree 由 T3 Code 托管，请在 T3 Code 中清理".to_string());
-    }
-    let wt_path = info
-        .worktree_path
-        .as_deref()
-        .filter(|s| !s.trim().is_empty())
-        .ok_or_else(|| "Worktree 路径为空或已清理".to_string())?;
-
-    git::cleanup_worktree(&info.repo_path, wt_path).map_err(err_str)?;
-    info.worktree_path = None;
-    info.managed_by_collie = false;
-
-    let db = state.cache.lock().map_err(|_| "数据库锁异常".to_string())?;
-    db.save_issue_thread(&project_id, issue_iid, &info)
-        .map_err(err_str)?;
-    if let Ok(Some(mut snap)) = db.get_project_snapshot(&project_id) {
-        if let Some(item) = snap.issues.iter_mut().find(|i| i.iid == issue_iid) {
-            item.linked_thread = Some(info);
-        }
-        let _ = db.save_project_snapshot(&snap);
-    }
-    Ok(())
 }
 
 #[tauri::command]
@@ -1383,16 +1120,11 @@ pub fn run() {
             add_issue_note,
             get_mr_notes,
             add_mr_note,
+            merge_merge_request,
             mark_todo_done,
             proxy_gitlab_image,
             estimate_issue_time,
             add_spent_time,
-            inspect_git_repo,
-            launch_issue,
-            refresh_linked_thread,
-            send_thread_followup,
-            open_in_t3_code,
-            cleanup_collie_worktree,
             collect_weekly_materials,
             generate_weekly_report,
             set_window_mode,

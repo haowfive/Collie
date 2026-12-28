@@ -230,7 +230,7 @@ export function MissingTimeModal() {
                     >
                       {suggestion
                         ? suggestion.basisSummary
-                        : "正在估算活跃时长"}
+                        : "正在读取参考工时"}
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 pt-0.5">

@@ -1,20 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
   AlertTriangle,
   AtSign,
-  Bot,
   Check,
-  ChevronDown,
   Clock,
   ExternalLink,
   GitBranch,
-  Play,
-  Plus,
-  RefreshCw,
-  Send,
-  Trash2,
+  GitMerge,
+  Loader2,
   X,
 } from "lucide-react";
 import { api } from "../services/bridge";
@@ -27,7 +22,7 @@ import {
   getEffectiveMrReviewLabels,
   getVisibleBoardLists,
 } from "../utils/boardHelpers";
-import { LabelChip, ThreadStatusBadge, UserAvatar } from "./CollieMark";
+import { LabelChip, UserAvatar } from "./CollieMark";
 
 const imageCache = new Map<string, string>();
 const QUICK_DURATIONS = ["30m", "1h", "1.5h", "2h"];
@@ -117,11 +112,10 @@ export function DetailDrawer() {
   const activeBoardIds = useCollieStore((s) => s.activeBoardIds);
 
   const closeDetail = useCollieStore((s) => s.closeDetail);
-  const openLaunchModal = useCollieStore((s) => s.openLaunchModal);
   const logSpentTime = useCollieStore((s) => s.logSpentTime);
+  const mergeMergeRequest = useCollieStore((s) => s.mergeMergeRequest);
   const moveIssue = useCollieStore((s) => s.moveIssue);
   const markTodoDone = useCollieStore((s) => s.markTodoDone);
-  const updateLinkedThread = useCollieStore((s) => s.updateLinkedThread);
   const incrementNoteCount = useCollieStore((s) => s.incrementNoteCount);
   const showToast = useCollieStore((s) => s.showToast);
 
@@ -132,13 +126,11 @@ export function DetailDrawer() {
   const [loadingNotes, setLoadingNotes] = useState(false);
   const [replyText, setReplyText] = useState("");
   const [submittingReply, setSubmittingReply] = useState(false);
-  const [followupText, setFollowupText] = useState("");
-  const [sendingFollowup, setSendingFollowup] = useState(false);
-  const [refreshingThread, setRefreshingThread] = useState(false);
-  const [threadMenuOpen, setThreadMenuOpen] = useState(false);
-  const [cleaningWorktree, setCleaningWorktree] = useState(false);
   const [loggingDuration, setLoggingDuration] = useState<string | null>(null);
-  const threadMenuRef = useRef<HTMLDivElement>(null);
+  const [confirmMergeOpen, setConfirmMergeOpen] = useState(false);
+  const [removeSourceBranch, setRemoveSourceBranch] = useState(false);
+  const [squashMerge, setSquashMerge] = useState(false);
+  const [merging, setMerging] = useState(false);
 
   useEffect(() => {
     const mq = window.matchMedia("(min-width: 1360px)");
@@ -146,19 +138,6 @@ export function DetailDrawer() {
     onChange();
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
-  }, []);
-
-  useEffect(() => {
-    const onOutside = (e: MouseEvent) => {
-      if (
-        threadMenuRef.current &&
-        !threadMenuRef.current.contains(e.target as Node)
-      ) {
-        setThreadMenuOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", onOutside);
-    return () => document.removeEventListener("mousedown", onOutside);
   }, []);
 
   const project = useMemo(
@@ -198,7 +177,9 @@ export function DetailDrawer() {
     setLoadingNotes(true);
     setNotes([]);
     setReplyText("");
-    setFollowupText("");
+    setConfirmMergeOpen(false);
+    setRemoveSourceBranch(false);
+    setSquashMerge(false);
 
     const loader =
       selectedItem.kind === "issue"
@@ -216,26 +197,10 @@ export function DetailDrawer() {
         if (!cancelled) setLoadingNotes(false);
       });
 
-    if (selectedItem.kind === "issue") {
-      api
-        .refreshLinkedThread(selectedItem.projectId, selectedItem.iid)
-        .then((thread) => {
-          if (!cancelled && thread) {
-            updateLinkedThread(selectedItem.projectId, selectedItem.iid, thread);
-          }
-        })
-        .catch(() => {});
-    }
-
     return () => {
       cancelled = true;
     };
-  }, [
-    selectedItem?.kind,
-    selectedItem?.projectId,
-    selectedItem?.iid,
-    updateLinkedThread,
-  ]);
+  }, [selectedItem?.kind, selectedItem?.projectId, selectedItem?.iid]);
 
   if (!selectedItem) return null;
 
@@ -318,63 +283,6 @@ export function DetailDrawer() {
     }
   };
 
-  const handleSendFollowup = async () => {
-    const msg = followupText.trim();
-    if (!msg || !issue || sendingFollowup) return;
-    setSendingFollowup(true);
-    try {
-      const updated = await api.sendThreadFollowup(
-        issue.projectId,
-        issue.iid,
-        msg
-      );
-      updateLinkedThread(issue.projectId, issue.iid, updated);
-      setFollowupText("");
-      showToast("已发送续聊指令到 T3 Code 会话", "success");
-    } catch (err) {
-      showToast(
-        `续聊失败：${err instanceof Error ? err.message : String(err)}`,
-        "error"
-      );
-    } finally {
-      setSendingFollowup(false);
-    }
-  };
-
-  const handleRefreshThread = async () => {
-    if (!issue || refreshingThread) return;
-    setRefreshingThread(true);
-    try {
-      const updated = await api.refreshLinkedThread(issue.projectId, issue.iid);
-      updateLinkedThread(issue.projectId, issue.iid, updated);
-    } finally {
-      setRefreshingThread(false);
-    }
-  };
-
-  const handleCleanupWorktree = async () => {
-    if (!issue || cleaningWorktree) return;
-    setCleaningWorktree(true);
-    try {
-      await api.cleanupCollieWorktree(issue.projectId, issue.iid);
-      if (issue.linkedThread) {
-        updateLinkedThread(issue.projectId, issue.iid, {
-          ...issue.linkedThread,
-          worktreePath: null,
-          managedByCollie: false,
-        });
-      }
-      showToast("已清理 Collie 托管 Worktree", "success");
-    } catch (err) {
-      showToast(
-        `清理失败：${err instanceof Error ? err.message : String(err)}`,
-        "error"
-      );
-    } finally {
-      setCleaningWorktree(false);
-    }
-  };
-
   const handleQuickLogTime = async (dur: string) => {
     if (!issue || loggingDuration) return;
     setLoggingDuration(dur);
@@ -382,6 +290,22 @@ export function DetailDrawer() {
       await logSpentTime(issue.projectId, issue.iid, dur);
     } finally {
       setLoggingDuration(null);
+    }
+  };
+
+  const handleConfirmMerge = async () => {
+    if (!mr || merging) return;
+    setMerging(true);
+    try {
+      const merged = await mergeMergeRequest(mr.projectId, mr.iid, {
+        squash: squashMerge,
+        shouldRemoveSourceBranch: removeSourceBranch,
+      });
+      if (merged) {
+        setConfirmMergeOpen(false);
+      }
+    } finally {
+      setMerging(false);
     }
   };
 
@@ -602,181 +526,132 @@ export function DetailDrawer() {
               )}
             </div>
 
-            {/* T3 Code Linked Thread */}
-            {issue && (
+            {/* MR Merge Action Block */}
+            {mr && (
               <div
                 className="rounded-xl p-4 space-y-3"
                 style={{ background: "var(--collie-glass-subtle)" }}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Bot
-                      className="w-4 h-4"
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <GitMerge
+                      className="w-4 h-4 shrink-0"
                       strokeWidth={1.6}
-                      style={{ color: "var(--collie-accent)" }}
+                      style={{
+                        color:
+                          mr.state === "merged"
+                            ? "var(--collie-success)"
+                            : mr.hasConflicts || mr.draft
+                            ? "var(--collie-warning)"
+                            : "var(--collie-accent)",
+                      }}
                     />
                     <span className="text-[13.5px] font-semibold">
-                      T3 Code 会话
+                      {mr.state === "merged"
+                        ? "已合并"
+                        : mr.state === "closed"
+                        ? "已关闭"
+                        : mr.draft
+                        ? "Draft（暂不可合并）"
+                        : mr.hasConflicts
+                        ? "存在代码冲突"
+                        : "准备合入目标分支"}
                     </span>
-                    {issue.linkedThread && (
-                      <ThreadStatusBadge thread={issue.linkedThread} compact />
-                    )}
                   </div>
-                  {issue.linkedThread && (
+
+                  {mr.state === "merged" ? (
+                    <span
+                      className="collie-mono-meta shrink-0"
+                      style={{ color: "var(--collie-success)" }}
+                    >
+                      {mr.mergedAt ? formatRelativeTime(mr.mergedAt) : "Merged"}
+                    </span>
+                  ) : mr.state === "opened" && !confirmMergeOpen ? (
                     <button
                       type="button"
-                      onClick={() => void handleRefreshThread()}
-                      disabled={refreshingThread}
-                      className="collie-ghost w-7 h-7 rounded-lg flex items-center justify-center"
-                      title="刷新会话状态"
+                      disabled={offline || mr.draft || mr.hasConflicts}
+                      onClick={() => setConfirmMergeOpen(true)}
+                      className="glass-btn-primary h-8 px-3.5 rounded-lg text-[13px] font-medium inline-flex items-center gap-1.5 shrink-0 disabled:opacity-45 disabled:cursor-not-allowed"
+                      title={
+                        offline
+                          ? "当前离线，无法合并"
+                          : mr.draft
+                          ? "Draft MR 需先取消 Draft 状态"
+                          : mr.hasConflicts
+                          ? "请先解决分支冲突"
+                          : `将 ${mr.sourceBranch} 合并到 ${mr.targetBranch}`
+                      }
                     >
-                      <RefreshCw
-                        className={`w-3.5 h-3.5 ${refreshingThread ? "animate-spin" : ""}`}
-                        strokeWidth={1.6}
-                      />
+                      <GitMerge className="w-3.5 h-3.5" strokeWidth={1.6} />
+                      合并 MR
                     </button>
-                  )}
+                  ) : null}
                 </div>
 
-                {issue.linkedThread ? (
-                  <>
-                    <div className="collie-mono-meta flex flex-wrap items-center gap-2">
-                      {issue.linkedThread.branchName && (
-                        <span className="inline-flex items-center gap-1">
-                          <GitBranch className="w-3.5 h-3.5" strokeWidth={1.6} />
-                          {issue.linkedThread.branchName}
-                        </span>
-                      )}
-                      {issue.linkedThread.updatedAt && (
-                        <span>
-                          · {formatRelativeTime(issue.linkedThread.updatedAt)}
-                        </span>
-                      )}
+                {mr.state === "opened" && confirmMergeOpen && (
+                  <div
+                    className="pt-2.5 border-t space-y-3"
+                    style={{ borderColor: "var(--collie-border)" }}
+                  >
+                    <div className="collie-mono-meta truncate">
+                      {mr.sourceBranch} → {mr.targetBranch}
                     </div>
-
-                    {issue.linkedThread.lastReply && (
-                      <div
-                        className="rounded-lg p-3 text-[13.5px] leading-[1.6]"
-                        style={{
-                          background: "var(--collie-glass-strong)",
-                          color: "var(--collie-text-secondary)",
-                        }}
-                      >
-                        {issue.linkedThread.lastReply}
-                      </div>
-                    )}
-
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        value={followupText}
-                        onChange={(e) => setFollowupText(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" && !e.shiftKey) {
-                            e.preventDefault();
-                            void handleSendFollowup();
-                          }
-                        }}
-                        placeholder="向关联会话发续聊指令"
-                        className="glass-input flex-1 h-9 px-3 rounded-lg text-[13.5px]"
-                      />
-                      <button
-                        type="button"
-                        disabled={!followupText.trim() || sendingFollowup}
-                        onClick={() => void handleSendFollowup()}
-                        className="glass-btn-primary h-9 px-3 rounded-lg text-[13px] font-medium inline-flex items-center gap-1.5"
-                      >
-                        <Send className="w-3.5 h-3.5" strokeWidth={1.6} />
-                        续聊
-                      </button>
-                    </div>
-
-                    <div className="flex items-center gap-2 pt-0.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void api
-                            .openInT3Code(issue.linkedThread!.repoPath)
-                            .then(() => showToast("已在 T3 Code 中打开", "info"))
-                        }
-                        className="glass-btn-primary flex-1 h-9 px-3 rounded-lg text-[13.5px] font-medium inline-flex items-center justify-center gap-1.5"
-                      >
-                        <Play className="w-3.5 h-3.5" strokeWidth={1.6} />
-                        打开 T3 Code
-                      </button>
-
-                      <div className="relative" ref={threadMenuRef}>
-                        <button
-                          type="button"
-                          onClick={() => setThreadMenuOpen((v) => !v)}
-                          className="glass-pill h-9 px-2.5 rounded-lg inline-flex items-center justify-center"
-                          title="更多会话操作"
-                        >
-                          <ChevronDown className="w-4 h-4" strokeWidth={1.6} />
-                        </button>
-                        {threadMenuOpen && (
-                          <div className="glass-popover absolute right-0 top-10 w-36 rounded-xl p-1.5 z-30">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setThreadMenuOpen(false);
-                                openLaunchModal({
-                                  projectId: issue.projectId,
-                                  issueIid: issue.iid,
-                                  boardId: activeBoard?.id,
-                                  fromListId: currentBoardList?.id,
-                                });
-                              }}
-                              className="collie-ghost w-full px-2.5 py-2 rounded-lg text-[13px] text-left flex items-center gap-1.5"
-                              style={{ color: "var(--collie-text-primary)" }}
-                            >
-                              <Plus className="w-3.5 h-3.5" strokeWidth={1.6} />
-                              新建会话
-                            </button>
-                          </div>
-                        )}
-                      </div>
-
-                      {issue.linkedThread.managedByCollie &&
-                        issue.linkedThread.worktreePath &&
-                        issue.state === "closed" && (
-                          <button
-                            type="button"
-                            disabled={cleaningWorktree}
-                            onClick={() => void handleCleanupWorktree()}
-                            className="glass-pill h-9 px-3 rounded-lg text-[13px] inline-flex items-center gap-1.5"
-                            style={{ color: "var(--collie-danger)" }}
-                            title={issue.linkedThread.worktreePath}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" strokeWidth={1.6} />
-                            清理
-                          </button>
-                        )}
-                    </div>
-                  </>
-                ) : (
-                  <div className="flex items-center justify-between gap-3">
-                    <span
-                      className="text-[13px]"
+                    <div
+                      className="flex flex-wrap items-center gap-4 text-[12.5px]"
                       style={{ color: "var(--collie-text-secondary)" }}
                     >
-                      尚未关联会话
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        openLaunchModal({
-                          projectId: issue.projectId,
-                          issueIid: issue.iid,
-                          boardId: activeBoard?.id,
-                          fromListId: currentBoardList?.id,
-                        })
-                      }
-                      className="glass-btn-primary h-8 px-3.5 rounded-lg text-[13px] font-medium inline-flex items-center gap-1.5 shrink-0"
-                    >
-                      <Play className="w-3.5 h-3.5" strokeWidth={1.6} />
-                      去处理
-                    </button>
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={removeSourceBranch}
+                          onChange={(e) =>
+                            setRemoveSourceBranch(e.target.checked)
+                          }
+                          className="rounded accent-[var(--collie-accent)]"
+                        />
+                        删除源分支
+                      </label>
+                      <label className="inline-flex items-center gap-1.5 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={squashMerge}
+                          onChange={(e) => setSquashMerge(e.target.checked)}
+                          className="rounded accent-[var(--collie-accent)]"
+                        />
+                        Squash 提交
+                      </label>
+                    </div>
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        disabled={merging}
+                        onClick={() => setConfirmMergeOpen(false)}
+                        className="glass-pill h-8 px-3 rounded-lg text-[13px]"
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        disabled={merging || offline}
+                        onClick={() => void handleConfirmMerge()}
+                        className="glass-btn-primary h-8 px-3.5 rounded-lg text-[13px] font-medium inline-flex items-center gap-1.5"
+                      >
+                        {merging ? (
+                          <>
+                            <Loader2
+                              className="w-3.5 h-3.5 animate-spin"
+                              strokeWidth={1.6}
+                            />
+                            合并中
+                          </>
+                        ) : (
+                          <>
+                            <GitMerge className="w-3.5 h-3.5" strokeWidth={1.6} />
+                            确认合并
+                          </>
+                        )}
+                      </button>
+                    </div>
                   </div>
                 )}
               </div>

@@ -431,7 +431,6 @@ mod tests {
             closed_at: None,
             has_mention_for_me: false,
             todo_id: None,
-            linked_thread: None,
         }
     }
 

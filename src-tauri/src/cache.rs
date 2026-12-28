@@ -1,9 +1,8 @@
-use crate::models::{AppSettings, LinkedThreadInfo, OverviewSnapshot, ProjectSnapshot};
+use crate::models::{AppSettings, OverviewSnapshot, ProjectSnapshot};
 use crate::secrets::collie_home_dir;
 use anyhow::{Context, Result};
 use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
-use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
@@ -53,20 +52,6 @@ impl CacheDb {
                 snapshot_json TEXT NOT NULL,
                 synced_at TEXT NOT NULL
             );
-            CREATE TABLE IF NOT EXISTS issue_threads (
-                project_id TEXT NOT NULL,
-                issue_iid INTEGER NOT NULL,
-                thread_json TEXT NOT NULL,
-                updated_at TEXT NOT NULL,
-                PRIMARY KEY (project_id, issue_iid)
-            );
-            CREATE TABLE IF NOT EXISTS thread_activity (
-                thread_id TEXT NOT NULL,
-                observed_at INTEGER NOT NULL,
-                PRIMARY KEY (thread_id, observed_at)
-            );
-            CREATE INDEX IF NOT EXISTS idx_thread_activity_thread
-                ON thread_activity (thread_id, observed_at);
             ",
         )?;
         Ok(())
@@ -165,96 +150,6 @@ impl CacheDb {
         }
         Ok(snapshots)
     }
-
-    pub fn get_issue_thread(
-        &self,
-        project_id: &str,
-        issue_iid: u64,
-    ) -> Result<Option<LinkedThreadInfo>> {
-        let raw: Option<String> = self
-            .conn
-            .query_row(
-                "SELECT thread_json FROM issue_threads WHERE project_id = ?1 AND issue_iid = ?2",
-                params![project_id, issue_iid as i64],
-                |row| row.get(0),
-            )
-            .optional()?;
-        match raw {
-            Some(json) => Ok(Some(serde_json::from_str(&json)?)),
-            None => Ok(None),
-        }
-    }
-
-    pub fn get_project_threads(&self, project_id: &str) -> Result<HashMap<u64, LinkedThreadInfo>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT issue_iid, thread_json FROM issue_threads WHERE project_id = ?1")?;
-        let rows = stmt.query_map(params![project_id], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
-        })?;
-        let mut out = HashMap::new();
-        for row in rows {
-            let (iid, json) = row?;
-            if let Ok(info) = serde_json::from_str::<LinkedThreadInfo>(&json) {
-                out.insert(iid as u64, info);
-            }
-        }
-        Ok(out)
-    }
-
-    pub fn save_issue_thread(
-        &self,
-        project_id: &str,
-        issue_iid: u64,
-        info: &LinkedThreadInfo,
-    ) -> Result<()> {
-        let json = serde_json::to_string(info)?;
-        let now = Utc::now().to_rfc3339();
-        self.conn.execute(
-            "INSERT INTO issue_threads (project_id, issue_iid, thread_json, updated_at)
-             VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT(project_id, issue_iid) DO UPDATE SET
-                thread_json = excluded.thread_json,
-                updated_at = excluded.updated_at",
-            params![project_id, issue_iid as i64, json, now],
-        )?;
-        Ok(())
-    }
-
-    pub fn delete_issue_thread(&self, project_id: &str, issue_iid: u64) -> Result<()> {
-        self.conn.execute(
-            "DELETE FROM issue_threads WHERE project_id = ?1 AND issue_iid = ?2",
-            params![project_id, issue_iid as i64],
-        )?;
-        Ok(())
-    }
-
-    pub fn record_thread_activity(&self, thread_id: &str, observed_at: i64) -> Result<()> {
-        self.conn.execute(
-            "INSERT OR IGNORE INTO thread_activity (thread_id, observed_at) VALUES (?1, ?2)",
-            params![thread_id, observed_at],
-        )?;
-        Ok(())
-    }
-
-    pub fn record_thread_activities(&self, thread_id: &str, timestamps: &[i64]) -> Result<()> {
-        for &ts in timestamps {
-            self.record_thread_activity(thread_id, ts)?;
-        }
-        Ok(())
-    }
-
-    pub fn get_thread_activity(&self, thread_id: &str) -> Result<Vec<i64>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT observed_at FROM thread_activity WHERE thread_id = ?1 ORDER BY observed_at ASC",
-        )?;
-        let rows = stmt.query_map(params![thread_id], |row| row.get::<_, i64>(0))?;
-        let mut out = Vec::new();
-        for row in rows {
-            out.push(row?);
-        }
-        Ok(out)
-    }
 }
 
 #[cfg(test)]
@@ -263,7 +158,7 @@ mod tests {
     use crate::models::AccountStatus;
 
     #[test]
-    fn cache_db_roundtrips_settings_overview_snapshots_threads_and_activity() {
+    fn cache_db_roundtrips_settings_overview_and_snapshots() {
         let db = CacheDb::open_in_memory().unwrap();
 
         let settings = AppSettings {
@@ -307,34 +202,61 @@ mod tests {
         db.save_project_snapshot(&snap).unwrap();
         let loaded_snap = db.get_project_snapshot("proj-1").unwrap().unwrap();
         assert_eq!(loaded_snap.active_board_id, Some(7));
+    }
 
-        let thread = LinkedThreadInfo {
-            thread_id: "th-123".to_string(),
-            launcher_id: "t3code".to_string(),
-            repo_path: "/tmp/repo".to_string(),
-            branch_name: Some("feat/issue-42".to_string()),
-            base_branch: Some("origin/develop".to_string()),
-            worktree_path: None,
-            managed_by_collie: false,
-            status: "running".to_string(),
-            waiting_for_input: false,
-            last_reply: Some("Investigating".to_string()),
-            updated_at: Some("2026-12-27T08:10:00Z".to_string()),
-            link: None,
-        };
-        db.save_issue_thread("proj-1", 42, &thread).unwrap();
-        let loaded_thread = db.get_issue_thread("proj-1", 42).unwrap().unwrap();
-        assert_eq!(loaded_thread.thread_id, "th-123");
-        assert_eq!(db.get_project_threads("proj-1").unwrap().len(), 1);
-
-        db.record_thread_activities("th-123", &[1_700_000_600, 1_700_000_000, 1_700_000_600])
-            .unwrap();
-        assert_eq!(
-            db.get_thread_activity("th-123").unwrap(),
-            vec![1_700_000_000, 1_700_000_600]
-        );
-
-        db.delete_issue_thread("proj-1", 42).unwrap();
-        assert!(db.get_issue_thread("proj-1", 42).unwrap().is_none());
+    #[test]
+    fn settings_deserialize_ignores_legacy_t3_and_launcher_fields() {
+        let legacy_json = r###"{
+            "shortcut": "Alt+Shift+K",
+            "theme": "light",
+            "demoMode": false,
+            "accounts": [],
+            "projects": [{
+                "id": "proj-1",
+                "accountId": "acc-1",
+                "remoteProjectId": 122,
+                "name": "Demo",
+                "pathWithNamespace": "g/demo",
+                "webUrl": "http://10.52.3.188/g/demo",
+                "role": "manager",
+                "defaultBoardId": null,
+                "localRepoPath": "/tmp/repo",
+                "defaultBaseBranch": "origin/develop",
+                "branchTemplate": "feat/issue-{iid}",
+                "bugBranchTemplate": "fix/issue-{iid}",
+                "defaultWorkspaceMode": "worktree",
+                "defaultLauncherId": "t3code",
+                "reviewLabelPrefix": "review::",
+                "reviewLabels": ["review::approved"],
+                "allowMergeInApp": false,
+                "enabled": true
+            }],
+            "ai": {
+                "defaultWeeklyChannel": "t3code",
+                "t3CliPath": "/Users/ahao/.local/bin/t3",
+                "t3WeeklyProjectPath": "/tmp/repo",
+                "genericBaseUrl": "https://api.openai.com/v1",
+                "genericModel": "gpt-4.1-mini",
+                "genericHasApiKey": true,
+                "genericCliCommand": null
+            },
+            "weeklyReport": {
+                "defaultMode": "lookback_days",
+                "lookbackDays": 7,
+                "templates": [{
+                    "id": "personal-default",
+                    "name": "个人周报",
+                    "content": "## 本周完成",
+                    "writeToDingtalk": true
+                }],
+                "lastProjectIds": ["proj-1"]
+            },
+            "customLaunchers": []
+        }"###;
+        let parsed: AppSettings = serde_json::from_str(legacy_json).unwrap();
+        assert_eq!(parsed.projects.len(), 1);
+        assert_eq!(parsed.projects[0].remote_project_id, 122);
+        assert_eq!(parsed.ai.generic_model, "gpt-4.1-mini");
+        assert_eq!(parsed.weekly_report.templates.len(), 1);
     }
 }

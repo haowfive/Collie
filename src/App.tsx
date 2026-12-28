@@ -4,7 +4,6 @@ import { AlertCircle, CheckCircle2, Info, Loader2, X } from "lucide-react";
 import { CompactPopover } from "./components/CompactPopover";
 import { DetailDrawer } from "./components/DetailDrawer";
 import { IssueBoard } from "./components/IssueBoard";
-import { LaunchModal } from "./components/LaunchModal";
 import { MilestoneBar } from "./components/MilestoneBar";
 import { MissingTimeModal } from "./components/MissingTimeModal";
 import { MissingTimeToast } from "./components/MissingTimeToast";
@@ -209,7 +208,6 @@ export function App() {
 
       {/* Modals & Floating Notifications */}
       <QuickSearchModal />
-      <LaunchModal />
       <MissingTimeModal />
       <WeeklyReportModal />
       <SettingsModal />

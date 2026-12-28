@@ -8,7 +8,6 @@ import {
   RefreshCw,
   Search,
   Sliders,
-  Terminal,
   Trash2,
   X,
 } from "lucide-react";
@@ -16,26 +15,13 @@ import { api } from "../services/bridge";
 import { useCollieStore } from "../stores/useCollieStore";
 import type {
   AppSettings,
-  CustomLauncher,
   ProjectConfig,
   RemoteProjectOption,
   SourceAccount,
   WeeklyTemplate,
 } from "../types/collie";
 
-type SettingsTab = "accounts" | "ai" | "launchers" | "general";
-
-const LAUNCHER_VAR_HINTS = [
-  "{repo_path}",
-  "{worktree_path}",
-  "{base_branch}",
-  "{new_branch}",
-  "{issue_iid}",
-  "{issue_title}",
-  "{issue_url}",
-  "{prompt_file}",
-  "{prompt_text}",
-];
+type SettingsTab = "accounts" | "ai" | "general";
 
 export function SettingsModal() {
   const showSettings = useCollieStore((s) => s.showSettings);
@@ -280,14 +266,6 @@ export function SettingsModal() {
       webUrl: remote.webUrl,
       role: "participant",
       defaultBoardId: null,
-      localRepoPath: null,
-      defaultBaseBranch: remote.defaultBranch
-        ? `origin/${remote.defaultBranch}`
-        : "origin/develop",
-      branchTemplate: "feat/issue-{iid}",
-      bugBranchTemplate: "fix/issue-{iid}",
-      defaultWorkspaceMode: "worktree",
-      defaultLauncherId: "t3code",
       reviewLabelPrefix: "review::",
       reviewLabels: [
         "review::pending",
@@ -295,7 +273,6 @@ export function SettingsModal() {
         "review::changes-requested",
         "review::approved",
       ],
-      allowMergeInApp: false,
       enabled: true,
     };
     setDraft((prev) =>
@@ -365,7 +342,6 @@ export function SettingsModal() {
       id: `tpl-${Date.now().toString(36)}`,
       name: "自定义周报模板",
       content: "## 本周完成\n- \n\n## 下周计划\n- ",
-      writeToDingtalk: false,
     };
     setDraft((prev) =>
       prev
@@ -379,34 +355,6 @@ export function SettingsModal() {
         : prev
     );
     setSelectedTemplateId(created.id);
-  };
-
-  const addCustomLauncher = () => {
-    const created: CustomLauncher = {
-      id: `launcher-${Date.now().toString(36)}`,
-      name: "自定义执行器",
-      kind: "custom",
-      commandTemplate: 'open -a Terminal "{worktree_path}"',
-      terminalApp: null,
-    };
-    setDraft((prev) =>
-      prev
-        ? { ...prev, customLaunchers: [...prev.customLaunchers, created] }
-        : prev
-    );
-  };
-
-  const updateLauncher = (id: string, patch: Partial<CustomLauncher>) => {
-    setDraft((prev) =>
-      prev
-        ? {
-            ...prev,
-            customLaunchers: prev.customLaunchers.map((l) =>
-              l.id === id ? { ...l, ...patch } : l
-            ),
-          }
-        : prev
-    );
   };
 
   return (
@@ -450,7 +398,6 @@ export function SettingsModal() {
               [
                 { id: "accounts", label: "账号与项目", Icon: FolderGit2 },
                 { id: "ai", label: "AI 与周报", Icon: Cpu },
-                { id: "launchers", label: "执行器", Icon: Terminal },
                 { id: "general", label: "通用", Icon: Sliders },
               ] as const
             ).map(({ id, label, Icon }) => (
@@ -857,89 +804,6 @@ export function SettingsModal() {
 
                           <label className="space-y-1">
                             <span style={{ color: "var(--collie-text-secondary)" }}>
-                              默认执行器
-                            </span>
-                            <select
-                              value={proj.defaultLauncherId}
-                              onChange={(e) =>
-                                updateProject(proj.id, {
-                                  defaultLauncherId: e.target.value,
-                                })
-                              }
-                              className="glass-input w-full h-9 px-2.5 rounded-lg text-[13px]"
-                            >
-                              <option value="t3code">T3 Code</option>
-                              {draft.customLaunchers.map((l) => (
-                                <option key={l.id} value={l.id}>
-                                  {l.name}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-
-                          <label className="space-y-1 col-span-2">
-                            <span style={{ color: "var(--collie-text-secondary)" }}>
-                              本地仓库路径
-                            </span>
-                            <input
-                              type="text"
-                              value={proj.localRepoPath ?? ""}
-                              onChange={(e) =>
-                                updateProject(proj.id, {
-                                  localRepoPath: e.target.value || null,
-                                })
-                              }
-                              placeholder="/Users/ahao/ai-hub/..."
-                              className="glass-input w-full h-9 px-3 rounded-lg text-[13px] font-mono"
-                            />
-                          </label>
-
-                          <label className="space-y-1">
-                            <span style={{ color: "var(--collie-text-secondary)" }}>
-                              默认基准分支
-                            </span>
-                            <input
-                              type="text"
-                              value={proj.defaultBaseBranch}
-                              onChange={(e) =>
-                                updateProject(proj.id, {
-                                  defaultBaseBranch: e.target.value,
-                                })
-                              }
-                              className="glass-input w-full h-9 px-2.5 rounded-lg text-[13px] font-mono"
-                            />
-                          </label>
-
-                          <label className="space-y-1">
-                            <span style={{ color: "var(--collie-text-secondary)" }}>
-                              分支模板 / Bug 模板
-                            </span>
-                            <div className="grid grid-cols-2 gap-1.5">
-                              <input
-                                type="text"
-                                value={proj.branchTemplate}
-                                onChange={(e) =>
-                                  updateProject(proj.id, {
-                                    branchTemplate: e.target.value,
-                                  })
-                                }
-                                className="glass-input h-9 px-2 rounded-lg text-[12px] font-mono"
-                              />
-                              <input
-                                type="text"
-                                value={proj.bugBranchTemplate}
-                                onChange={(e) =>
-                                  updateProject(proj.id, {
-                                    bugBranchTemplate: e.target.value,
-                                  })
-                                }
-                                className="glass-input h-9 px-2 rounded-lg text-[12px] font-mono"
-                              />
-                            </div>
-                          </label>
-
-                          <label className="space-y-1">
-                            <span style={{ color: "var(--collie-text-secondary)" }}>
                               MR 审核标签前缀
                             </span>
                             <input
@@ -954,7 +818,7 @@ export function SettingsModal() {
                             />
                           </label>
 
-                          <label className="space-y-1">
+                          <label className="space-y-1 col-span-2">
                             <span style={{ color: "var(--collie-text-secondary)" }}>
                               审核标签列表（逗号分隔）
                             </span>
@@ -977,58 +841,21 @@ export function SettingsModal() {
             {tab === "ai" && (
               <div className="space-y-6">
                 <section className="space-y-3">
-                  <h3 className="text-[15px] font-semibold">T3 Code 连接</h3>
-                  <div className="grid grid-cols-2 gap-3 text-[12.5px]">
-                    <label className="space-y-1">
-                      <span style={{ color: "var(--collie-text-secondary)" }}>
-                        CLI 路径
-                      </span>
-                      <input
-                        type="text"
-                        value={draft.ai.t3CliPath}
-                        onChange={(e) =>
-                          setDraft({
-                            ...draft,
-                            ai: { ...draft.ai, t3CliPath: e.target.value },
-                          })
-                        }
-                        className="glass-input w-full h-9 px-3 rounded-lg font-mono text-[13px]"
-                      />
-                    </label>
-                    <label className="space-y-1">
-                      <span style={{ color: "var(--collie-text-secondary)" }}>
-                        默认周报项目目录
-                      </span>
-                      <input
-                        type="text"
-                        value={draft.ai.t3WeeklyProjectPath ?? ""}
-                        onChange={(e) =>
-                          setDraft({
-                            ...draft,
-                            ai: {
-                              ...draft.ai,
-                              t3WeeklyProjectPath: e.target.value || null,
-                            },
-                          })
-                        }
-                        placeholder="/Users/ahao/ai-hub/..."
-                        className="glass-input w-full h-9 px-3 rounded-lg font-mono text-[13px]"
-                      />
-                    </label>
-                  </div>
-                </section>
-
-                <section
-                  className="pt-5 border-t space-y-3"
-                  style={{ borderColor: "var(--collie-border)" }}
-                >
                   <div className="flex items-center justify-between">
-                    <h3 className="text-[15px] font-semibold">
-                      OpenAI 兼容接口
-                    </h3>
+                    <div>
+                      <h3 className="text-[15px] font-semibold">
+                        OpenAI 兼容接口（可选）
+                      </h3>
+                      <p
+                        className="text-[12.5px] mt-0.5"
+                        style={{ color: "var(--collie-text-muted)" }}
+                      >
+                        用于周报润色；留空时仍可按模板直接生成本地结构化周报
+                      </p>
+                    </div>
                     {draft.ai.genericHasApiKey && (
                       <span
-                        className="inline-flex items-center gap-1 text-[12px] font-medium"
+                        className="inline-flex items-center gap-1 text-[12px] font-medium shrink-0"
                         style={{ color: "var(--collie-success)" }}
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" strokeWidth={1.6} />
@@ -1113,31 +940,7 @@ export function SettingsModal() {
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-3 gap-3 text-[12.5px]">
-                    <label className="space-y-1">
-                      <span style={{ color: "var(--collie-text-secondary)" }}>
-                        默认通道
-                      </span>
-                      <select
-                        value={draft.ai.defaultWeeklyChannel}
-                        onChange={(e) =>
-                          setDraft({
-                            ...draft,
-                            ai: {
-                              ...draft.ai,
-                              defaultWeeklyChannel: e.target.value as
-                                | "t3code"
-                                | "generic",
-                            },
-                          })
-                        }
-                        className="glass-input w-full h-9 px-2.5 rounded-lg text-[13px]"
-                      >
-                        <option value="t3code">T3 Code</option>
-                        <option value="generic">通用接口</option>
-                      </select>
-                    </label>
-
+                  <div className="grid grid-cols-2 gap-3 text-[12.5px]">
                     <label className="space-y-1">
                       <span style={{ color: "var(--collie-text-secondary)" }}>
                         默认范围
@@ -1221,21 +1024,6 @@ export function SettingsModal() {
                           }
                           className="glass-input flex-1 h-9 px-3 rounded-lg text-[13.5px]"
                         />
-                        <label
-                          className="inline-flex items-center gap-1.5 text-[13px] shrink-0"
-                          style={{ color: "var(--collie-text-secondary)" }}
-                        >
-                          <input
-                            type="checkbox"
-                            checked={activeTemplate.writeToDingtalk}
-                            onChange={(e) =>
-                              updateTemplate(activeTemplate.id, {
-                                writeToDingtalk: e.target.checked,
-                              })
-                            }
-                          />
-                          默认写回钉钉
-                        </label>
                         {draft.weeklyReport.templates.length > 1 && (
                           <button
                             type="button"
@@ -1278,158 +1066,7 @@ export function SettingsModal() {
               </div>
             )}
 
-            {/* TAB 3: 执行器 */}
-            {tab === "launchers" && (
-              <section className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <h3 className="text-[15px] font-semibold">自定义执行器</h3>
-                  <button
-                    type="button"
-                    onClick={addCustomLauncher}
-                    className="collie-ghost h-8 px-3 rounded-lg inline-flex items-center gap-1.5 text-[13px] font-medium"
-                    style={{ color: "var(--collie-accent-text)" }}
-                  >
-                    <Plus className="w-4 h-4" strokeWidth={1.6} />
-                    添加执行器
-                  </button>
-                </div>
-
-                <div
-                  className="rounded-xl p-3.5 space-y-2"
-                  style={{ background: "var(--collie-glass-subtle)" }}
-                >
-                  <div
-                    className="text-[12.5px] font-medium"
-                    style={{ color: "var(--collie-text-secondary)" }}
-                  >
-                    可用模板变量
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {LAUNCHER_VAR_HINTS.map((v) => (
-                      <code
-                        key={v}
-                        className="collie-mono-meta px-2 py-0.5 rounded-md"
-                        style={{
-                          background: "var(--collie-glass-strong)",
-                          color: "var(--collie-text-secondary)",
-                        }}
-                      >
-                        {v}
-                      </code>
-                    ))}
-                  </div>
-                </div>
-
-                <div
-                  className="py-3.5 border-y flex items-center justify-between"
-                  style={{ borderColor: "var(--collie-border)" }}
-                >
-                  <div>
-                    <div className="font-semibold text-[14px]">T3 Code</div>
-                    <div
-                      className="text-[12.5px] mt-0.5"
-                      style={{ color: "var(--collie-text-muted)" }}
-                    >
-                      直连会话，支持状态同步与抽屉续聊
-                    </div>
-                  </div>
-                  <span
-                    className="px-2 py-1 rounded-md text-[12px] font-medium"
-                    style={{
-                      background: "var(--collie-accent-soft)",
-                      color: "var(--collie-accent-text)",
-                    }}
-                  >
-                    内置
-                  </span>
-                </div>
-
-                <div className="space-y-3">
-                  {draft.customLaunchers.map((launcher) => (
-                    <div
-                      key={launcher.id}
-                      className="rounded-xl p-4 space-y-2.5"
-                      style={{ background: "var(--collie-glass-subtle)" }}
-                    >
-                      <div className="grid grid-cols-3 gap-2.5">
-                        <input
-                          type="text"
-                          value={launcher.name}
-                          onChange={(e) =>
-                            updateLauncher(launcher.id, { name: e.target.value })
-                          }
-                          placeholder="名称"
-                          className="glass-input h-9 px-3 rounded-lg text-[13px]"
-                        />
-                        <select
-                          value={launcher.kind}
-                          onChange={(e) =>
-                            updateLauncher(launcher.id, {
-                              kind: e.target.value as CustomLauncher["kind"],
-                            })
-                          }
-                          className="glass-input h-9 px-2.5 rounded-lg text-[13px]"
-                        >
-                          <option value="terminal_cli">终端 CLI</option>
-                          <option value="editor">编辑器 / IDE</option>
-                          <option value="custom">自定义命令</option>
-                        </select>
-                        <div className="flex items-center gap-1.5">
-                          {launcher.kind === "terminal_cli" ? (
-                            <input
-                              type="text"
-                              value={launcher.terminalApp ?? ""}
-                              onChange={(e) =>
-                                updateLauncher(launcher.id, {
-                                  terminalApp: e.target.value || null,
-                                })
-                              }
-                              placeholder="终端应用"
-                              className="glass-input flex-1 h-9 px-2.5 rounded-lg text-[13px]"
-                            />
-                          ) : (
-                            <div className="flex-1" />
-                          )}
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setDraft((prev) =>
-                                prev
-                                  ? {
-                                      ...prev,
-                                      customLaunchers:
-                                        prev.customLaunchers.filter(
-                                          (l) => l.id !== launcher.id
-                                        ),
-                                    }
-                                  : prev
-                              )
-                            }
-                            className="collie-ghost h-9 w-9 rounded-lg inline-flex items-center justify-center shrink-0"
-                            style={{ color: "var(--collie-danger)" }}
-                          >
-                            <Trash2 className="w-4 h-4" strokeWidth={1.6} />
-                          </button>
-                        </div>
-                      </div>
-                      <input
-                        type="text"
-                        value={launcher.commandTemplate}
-                        onChange={(e) =>
-                          updateLauncher(launcher.id, {
-                            commandTemplate: e.target.value,
-                          })
-                        }
-                        placeholder='codex "$(cat {prompt_file})"'
-                        className="glass-input w-full h-9 px-3 rounded-lg font-mono text-[13px]"
-                      />
-                    </div>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* TAB 4: 通用 */}
+            {/* TAB 3: 通用 */}
             {tab === "general" && (
               <section
                 className="divide-y"

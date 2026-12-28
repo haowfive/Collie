@@ -1,6 +1,5 @@
 export type ProviderKind = "gitlab" | "github";
 export type ProjectRole = "participant" | "manager";
-export type WorkspaceMode = "worktree" | "current";
 
 export interface SourceAccount {
   id: string;
@@ -24,22 +23,12 @@ export interface ProjectConfig {
   webUrl: string;
   role: ProjectRole;
   defaultBoardId?: number | null;
-  localRepoPath?: string | null;
-  defaultBaseBranch: string;
-  branchTemplate: string;
-  bugBranchTemplate: string;
-  defaultWorkspaceMode: WorkspaceMode;
-  defaultLauncherId: string;
   reviewLabelPrefix: string;
   reviewLabels: string[];
-  allowMergeInApp: boolean;
   enabled: boolean;
 }
 
 export interface AiConfig {
-  defaultWeeklyChannel: "t3code" | "generic";
-  t3CliPath: string;
-  t3WeeklyProjectPath?: string | null;
   genericBaseUrl: string;
   genericModel: string;
   genericHasApiKey: boolean;
@@ -50,7 +39,6 @@ export interface WeeklyTemplate {
   id: string;
   name: string;
   content: string;
-  writeToDingtalk: boolean;
 }
 
 export interface WeeklyReportConfig {
@@ -58,14 +46,6 @@ export interface WeeklyReportConfig {
   lookbackDays: number;
   templates: WeeklyTemplate[];
   lastProjectIds: string[];
-}
-
-export interface CustomLauncher {
-  id: string;
-  name: string;
-  kind: "terminal_cli" | "editor" | "custom";
-  commandTemplate: string;
-  terminalApp?: string | null;
 }
 
 export interface AppSettings {
@@ -76,7 +56,6 @@ export interface AppSettings {
   projects: ProjectConfig[];
   ai: AiConfig;
   weeklyReport: WeeklyReportConfig;
-  customLaunchers: CustomLauncher[];
 }
 
 export interface RemoteProjectOption {
@@ -135,21 +114,6 @@ export interface BoardInfo {
   lists: BoardList[];
 }
 
-export interface LinkedThreadInfo {
-  threadId: string;
-  launcherId: string;
-  repoPath: string;
-  branchName?: string | null;
-  baseBranch?: string | null;
-  worktreePath?: string | null;
-  managedByCollie: boolean;
-  status: "running" | "waiting" | "completed" | "idle" | "unknown";
-  waitingForInput: boolean;
-  lastReply?: string | null;
-  updatedAt?: string | null;
-  link?: string | null;
-}
-
 export interface IssueItem {
   id: number;
   iid: number;
@@ -172,7 +136,6 @@ export interface IssueItem {
   closedAt?: string | null;
   hasMentionForMe: boolean;
   todoId?: number | null;
-  linkedThread?: LinkedThreadInfo | null;
 }
 
 export interface MergeRequestItem {
@@ -255,40 +218,11 @@ export interface OverviewSnapshot {
   accountStatuses: AccountStatus[];
 }
 
-export interface GitBranchInfo {
-  name: string;
-  isRemote: boolean;
-  isCurrent: boolean;
-}
-
-export interface GitRepoStatus {
-  isGitRepo: boolean;
-  isDirty: boolean;
-  currentBranch?: string | null;
-  branches: GitBranchInfo[];
-}
-
-export interface LaunchIssueRequest {
+export interface MergeMergeRequestInput {
   projectId: string;
-  issueIid: number;
-  launcherId: string;
-  baseBranch: string;
-  newBranch: string;
-  fetchFirst: boolean;
-  workspaceMode: WorkspaceMode;
-  userNote: string;
-  moveToListId?: string | null;
-  boardId?: number | null;
-  fromListId?: string | null;
-  provider?: string | null;
-  model?: string | null;
-  modelOption?: string | null;
-}
-
-export interface LaunchIssueResult {
-  linkedThread?: LinkedThreadInfo | null;
-  message: string;
-  copiedToClipboard: boolean;
+  mrIid: number;
+  squash?: boolean;
+  shouldRemoveSourceBranch?: boolean;
 }
 
 export interface TimeSuggestion {
@@ -296,9 +230,6 @@ export interface TimeSuggestion {
   issueIid: number;
   suggestedSeconds: number;
   suggestedLabel: string;
-  threadActiveSeconds: number;
-  gitActiveSeconds: number;
-  commitCount: number;
   basisSummary: string;
 }
 
@@ -320,16 +251,12 @@ export interface WeeklyReportRequest {
   startDate: string;
   endDate: string;
   perspective: "personal" | "manager";
-  channel: "t3code" | "generic";
   templateContent: string;
   items: WeeklyMaterialItem[];
   extraNotes: string;
-  writeToDingtalk: boolean;
 }
 
 export interface WeeklyReportResult {
-  channel: string;
+  mode: "ai" | "local";
   content: string;
-  threadId?: string | null;
-  threadLink?: string | null;
 }

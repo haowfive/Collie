@@ -23,7 +23,7 @@ import {
   isMissingActualTime,
   isMrRelevantToUser,
 } from "../utils/boardHelpers";
-import { CollieMark, LabelChip, ThreadStatusBadge } from "./CollieMark";
+import { CollieMark, LabelChip } from "./CollieMark";
 
 type CompactTab = "board" | "mentions" | "mrs";
 
@@ -68,18 +68,6 @@ function buildQuietRowMeta(issue: IssueItem, visibleLabels: LabelInfo[]): ReactN
     );
   }
 
-  if (signals.length < 2 && issue.linkedThread) {
-    const badge = <ThreadStatusBadge key="thread" thread={issue.linkedThread} compact />;
-    if (
-      issue.linkedThread.waitingForInput ||
-      issue.linkedThread.status === "waiting" ||
-      issue.linkedThread.status === "running" ||
-      issue.linkedThread.status === "completed"
-    ) {
-      signals.push(badge);
-    }
-  }
-
   for (const lb of visibleLabels) {
     if (signals.length >= 2) break;
     signals.push(<LabelChip key={`lb-${lb.name}`} label={lb} compact />);
@@ -105,7 +93,6 @@ export function CompactPopover() {
   const setWindowMode = useCollieStore((s) => s.setWindowMode);
   const hideWindow = useCollieStore((s) => s.hideWindow);
   const openDetail = useCollieStore((s) => s.openDetail);
-  const openLaunchModal = useCollieStore((s) => s.openLaunchModal);
   const markTodoDone = useCollieStore((s) => s.markTodoDone);
   const setShowMissingTime = useCollieStore((s) => s.setShowMissingTime);
   const setShowWeeklyReport = useCollieStore((s) => s.setShowWeeklyReport);
@@ -560,7 +547,7 @@ export function CompactPopover() {
                 className="text-[13.5px] leading-[1.6]"
                 style={{ color: "var(--collie-text-secondary)" }}
               >
-                同步项目看板与 MR 状态，一键准备分支并启动会话。
+                原样同步项目看板、MR 审核合并与周报汇总。
               </p>
             </div>
             <div className="flex items-center justify-center gap-2.5 pt-1">
@@ -662,23 +649,6 @@ export function CompactPopover() {
                                   </span>
                                   {issue.title}
                                 </p>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    openLaunchModal({
-                                      projectId: issue.projectId,
-                                      issueIid: issue.iid,
-                                    });
-                                  }}
-                                  className="h-7 px-2.5 rounded-lg text-[12.5px] font-medium shrink-0 opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
-                                  style={{
-                                    background: "var(--collie-accent-soft)",
-                                    color: "var(--collie-accent-text)",
-                                  }}
-                                >
-                                  {issue.linkedThread ? "继续" : "处理"}
-                                </button>
                               </div>
 
                               {rowMeta.length > 0 && (

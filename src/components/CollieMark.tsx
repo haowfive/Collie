@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { LabelInfo, LinkedThreadInfo, UserRef } from "../types/collie";
+import type { LabelInfo, UserRef } from "../types/collie";
 import collieBodyUrl from "../assets/collie-body.png";
 import collieTailUrl from "../assets/collie-tail.png";
 
@@ -113,58 +113,6 @@ export function LabelChip({
         style={{ backgroundColor: dotColor }}
       />
       <span className="truncate">{label.name}</span>
-    </span>
-  );
-}
-
-export function ThreadStatusBadge({
-  thread,
-  compact = false,
-}: {
-  thread: LinkedThreadInfo;
-  compact?: boolean;
-}) {
-  let dotColor = "";
-  let bg = "";
-  let fg = "";
-  let label = "";
-  let title = "";
-
-  if (thread.waitingForInput || thread.status === "waiting") {
-    dotColor = "var(--collie-warning)";
-    bg = "var(--collie-warning-soft)";
-    fg = "var(--collie-warning)";
-    label = "等回复";
-    title = "T3 Code 会话等待回复";
-  } else if (thread.status === "running") {
-    dotColor = "var(--collie-accent)";
-    bg = "var(--collie-accent-soft)";
-    fg = "var(--collie-accent-text)";
-    label = "运行中";
-    title = "T3 Code 会话运行中";
-  } else if (thread.status === "completed") {
-    dotColor = "var(--collie-success)";
-    bg = "var(--collie-success-soft)";
-    fg = "var(--collie-success)";
-    label = "已完成";
-    title = "关联会话已完成";
-  } else {
-    return null;
-  }
-
-  return (
-    <span
-      className={`inline-flex items-center gap-1.5 rounded-md font-medium leading-none shrink-0 ${
-        compact ? "px-1.5 py-1 text-[11.5px]" : "px-2 py-1 text-[12px]"
-      }`}
-      style={{ background: bg, color: fg }}
-      title={title}
-    >
-      <span
-        className="w-1.5 h-1.5 rounded-full shrink-0"
-        style={{ backgroundColor: dotColor }}
-      />
-      {label}
     </span>
   );
 }

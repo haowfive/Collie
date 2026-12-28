@@ -1,10 +1,8 @@
 import type {
   AppSettings,
-  GitRepoStatus,
   IssueItem,
-  LaunchIssueRequest,
-  LaunchIssueResult,
-  LinkedThreadInfo,
+  MergeMergeRequestInput,
+  MergeRequestItem,
   NoteItem,
   OverviewSnapshot,
   ProjectSnapshot,
@@ -80,12 +78,6 @@ let mockSettings: AppSettings = {
       webUrl: "http://10.52.3.188/energy/carbon-dispatch",
       role: "manager",
       defaultBoardId: 101,
-      localRepoPath: "/Users/ahao/ai-hub/carbon-dispatch",
-      defaultBaseBranch: "origin/develop",
-      branchTemplate: "feat/issue-{iid}",
-      bugBranchTemplate: "fix/issue-{iid}",
-      defaultWorkspaceMode: "worktree",
-      defaultLauncherId: "t3code",
       reviewLabelPrefix: "review::",
       reviewLabels: [
         "review::pending",
@@ -93,7 +85,6 @@ let mockSettings: AppSettings = {
         "review::changes-requested",
         "review::approved",
       ],
-      allowMergeInApp: false,
       enabled: true,
     },
     {
@@ -105,24 +96,14 @@ let mockSettings: AppSettings = {
       webUrl: "http://10.52.3.188/iot/edge-gateway",
       role: "participant",
       defaultBoardId: 201,
-      localRepoPath: "/Users/ahao/ai-hub/edge-gateway",
-      defaultBaseBranch: "origin/main",
-      branchTemplate: "feat/issue-{iid}",
-      bugBranchTemplate: "fix/issue-{iid}",
-      defaultWorkspaceMode: "worktree",
-      defaultLauncherId: "t3code",
       reviewLabelPrefix: "review::",
       reviewLabels: ["review::pending", "review::approved"],
-      allowMergeInApp: false,
       enabled: true,
     },
   ],
   ai: {
-    defaultWeeklyChannel: "t3code",
-    t3CliPath: "/Users/ahao/.local/bin/t3",
-    t3WeeklyProjectPath: "/Users/ahao/ai-hub/Collie",
-    genericBaseUrl: "https://api.openai.com/v1",
-    genericModel: "gpt-4.1-mini",
+    genericBaseUrl: "",
+    genericModel: "",
     genericHasApiKey: false,
     genericCliCommand: null,
   },
@@ -135,34 +116,16 @@ let mockSettings: AppSettings = {
         name: "个人周报标准模板",
         content:
           "## 本周完成\n- [项目名] 事项描述（耗时）\n\n## 进行中\n- [项目名] 当前进展与风险\n\n## 下周计划\n- 计划推进事项",
-        writeToDingtalk: true,
       },
       {
         id: "manager-default",
         name: "项目进展汇报模板（管理者）",
         content:
           "## 迭代与 Milestone 进展\n- 总体完成率与关键交付\n\n## 核心 MR 与代码质量\n- 本周合并核心改动与审核情况\n\n## 风险与下周重点\n- 阻塞项与排期安排",
-        writeToDingtalk: false,
       },
     ],
     lastProjectIds: ["proj-carbon", "proj-edge"],
   },
-  customLaunchers: [
-    {
-      id: "codex_cli",
-      name: "Codex CLI（终端）",
-      kind: "terminal_cli",
-      commandTemplate: 'codex "$(cat {prompt_file})"',
-      terminalApp: "Terminal",
-    },
-    {
-      id: "cursor",
-      name: "Cursor",
-      kind: "editor",
-      commandTemplate: "cursor {worktree_path}",
-      terminalApp: null,
-    },
-  ],
 };
 
 let mockOverview: OverviewSnapshot = {
@@ -314,21 +277,6 @@ const mockSnapshots: Record<string, ProjectSnapshot> = {
         closedAt: null,
         hasMentionForMe: true,
         todoId: 9001,
-        linkedThread: {
-          threadId: "t3-demo-142",
-          launcherId: "t3code",
-          repoPath: "/Users/ahao/ai-hub/carbon-dispatch",
-          branchName: "fix/issue-142",
-          baseBranch: "origin/develop",
-          worktreePath: "/Users/ahao/.t3/worktrees/carbon-dispatch/fix-issue-142",
-          managedByCollie: false,
-          status: "waiting",
-          waitingForInput: true,
-          lastReply:
-            "已定位 `forecastCache.ts:84` 缺少本地日期前缀，并补充了跨 0 点回归测试（3/3 通过）。是否直接更新 Redis TTL 并提交 MR？",
-          updatedAt: hoursAgo(0.4),
-          link: "t3://thread/t3-demo-142",
-        },
       },
       {
         id: 5002,
@@ -361,20 +309,6 @@ const mockSnapshots: Record<string, ProjectSnapshot> = {
         closedAt: null,
         hasMentionForMe: false,
         todoId: null,
-        linkedThread: {
-          threadId: "t3-demo-138",
-          launcherId: "t3code",
-          repoPath: "/Users/ahao/ai-hub/carbon-dispatch",
-          branchName: "feat/issue-138",
-          baseBranch: "origin/develop",
-          worktreePath: null,
-          managedByCollie: false,
-          status: "running",
-          waitingForInput: false,
-          lastReply: "正在生成 CSV 导出器与日期格式化单测...",
-          updatedAt: hoursAgo(0.1),
-          link: "t3://thread/t3-demo-138",
-        },
       },
       {
         id: 5003,
@@ -406,7 +340,6 @@ const mockSnapshots: Record<string, ProjectSnapshot> = {
         closedAt: null,
         hasMentionForMe: false,
         todoId: null,
-        linkedThread: null,
       },
       {
         id: 5004,
@@ -438,20 +371,6 @@ const mockSnapshots: Record<string, ProjectSnapshot> = {
         closedAt: null,
         hasMentionForMe: false,
         todoId: null,
-        linkedThread: {
-          threadId: "t3-demo-127",
-          launcherId: "codex_cli",
-          repoPath: "/Users/ahao/ai-hub/carbon-dispatch",
-          branchName: "feat/issue-127",
-          baseBranch: "origin/develop",
-          worktreePath: "/Users/ahao/.collie/worktrees/carbon-dispatch/feat-issue-127",
-          managedByCollie: true,
-          status: "completed",
-          waitingForInput: false,
-          lastReply: "策略切换逻辑已合并至 develop，所有回归用例通过。",
-          updatedAt: hoursAgo(8),
-          link: null,
-        },
       },
       {
         id: 5005,
@@ -483,7 +402,6 @@ const mockSnapshots: Record<string, ProjectSnapshot> = {
         closedAt: null,
         hasMentionForMe: false,
         todoId: null,
-        linkedThread: null,
       },
       {
         id: 5006,
@@ -512,20 +430,6 @@ const mockSnapshots: Record<string, ProjectSnapshot> = {
         closedAt: hoursAgo(18),
         hasMentionForMe: false,
         todoId: null,
-        linkedThread: {
-          threadId: "t3-demo-120",
-          launcherId: "codex_cli",
-          repoPath: "/Users/ahao/ai-hub/carbon-dispatch",
-          branchName: "feat/issue-120",
-          baseBranch: "origin/develop",
-          worktreePath: "/Users/ahao/.collie/worktrees/carbon-dispatch/feat-issue-120",
-          managedByCollie: true,
-          status: "completed",
-          waitingForInput: false,
-          lastReply: "索引迁移脚本已验证通过。",
-          updatedAt: hoursAgo(18),
-          link: null,
-        },
       },
     ],
     mergeRequests: [
@@ -694,7 +598,6 @@ const mockSnapshots: Record<string, ProjectSnapshot> = {
         closedAt: null,
         hasMentionForMe: false,
         todoId: null,
-        linkedThread: null,
       },
       {
         id: 6002,
@@ -723,7 +626,6 @@ const mockSnapshots: Record<string, ProjectSnapshot> = {
         closedAt: null,
         hasMentionForMe: false,
         todoId: null,
-        linkedThread: null,
       },
     ],
     mergeRequests: [
@@ -984,6 +886,26 @@ export const mockBridge = {
     if (mr) mr.userNotesCount += 1;
     return structuredClone(item);
   },
+  async mergeMergeRequest(
+    input: MergeMergeRequestInput
+  ): Promise<MergeRequestItem> {
+    const snap = mockSnapshots[input.projectId];
+    const mr = snap?.mergeRequests.find((m) => m.iid === input.mrIid);
+    if (!mr) throw new Error(`MR !${input.mrIid} 不存在`);
+    if (mr.state !== "opened") throw new Error("该 MR 已非开启状态");
+    if (mr.draft) throw new Error("Draft MR 暂不可合并，请先取消 Draft 状态");
+    if (mr.hasConflicts) throw new Error("该 MR 存在代码冲突，请先解决冲突后再合并");
+    const now = new Date().toISOString();
+    mr.state = "merged";
+    mr.mergedAt = now;
+    mr.updatedAt = now;
+    if (mr.todoId != null) {
+      mockOverview.todos = mockOverview.todos.filter((t) => t.id !== mr.todoId);
+      mr.todoId = null;
+      mr.hasMentionForMe = false;
+    }
+    return structuredClone(mr);
+  },
   async markTodoDone(_accountId: string, todoId: number): Promise<number> {
     mockOverview.todos = mockOverview.todos.filter((t) => t.id !== todoId);
     for (const snap of Object.values(mockSnapshots)) {
@@ -1013,18 +935,23 @@ export const mockBridge = {
     issueIid: number
   ): Promise<TimeSuggestion> {
     const issue = mockSnapshots[projectId]?.issues.find((i) => i.iid === issueIid);
-    const hasThread = Boolean(issue?.linkedThread);
+    const est = issue?.timeStats.timeEstimate ?? 0;
+    if (est > 0) {
+      const label = formatDurationSeconds(est);
+      return {
+        projectId,
+        issueIid,
+        suggestedSeconds: est,
+        suggestedLabel: label,
+        basisSummary: `参考预估工时 ${label}，可直接一键补录`,
+      };
+    }
     return {
       projectId,
       issueIid,
-      suggestedSeconds: hasThread ? 5400 : 3600,
-      suggestedLabel: hasThread ? "1.5h" : "1h",
-      threadActiveSeconds: hasThread ? 4800 : 0,
-      gitActiveSeconds: 2700,
-      commitCount: hasThread ? 6 : 3,
-      basisSummary: hasThread
-        ? "T3 会话活跃 1h20m · 6 commits"
-        : "Git 提交活跃 45m · 3 commits",
+      suggestedSeconds: 3600,
+      suggestedLabel: "1h",
+      basisSummary: "未设置预估工时，可直接使用下方快捷胶囊补录",
     };
   },
   async addSpentTime(
@@ -1046,104 +973,6 @@ export const mockBridge = {
     return structuredClone(issue);
   },
 
-  async inspectGitRepo(repoPath: string): Promise<GitRepoStatus> {
-    const isEdge = repoPath.includes("edge");
-    return {
-      isGitRepo: true,
-      isDirty: !isEdge,
-      currentBranch: isEdge ? "main" : "develop",
-      branches: [
-        { name: isEdge ? "origin/main" : "origin/develop", isRemote: true, isCurrent: false },
-        { name: "origin/main", isRemote: true, isCurrent: false },
-        { name: "origin/release/v1.4", isRemote: true, isCurrent: false },
-        { name: "origin/feat/tariff-tiered-constraint", isRemote: true, isCurrent: false },
-        { name: isEdge ? "main" : "develop", isRemote: false, isCurrent: true },
-        { name: "fix/issue-142", isRemote: false, isCurrent: false },
-      ],
-    };
-  },
-  async launchIssue(req: LaunchIssueRequest): Promise<LaunchIssueResult> {
-    const snap = mockSnapshots[req.projectId];
-    const issue = snap?.issues.find((i) => i.iid === req.issueIid);
-    const linked: LinkedThreadInfo = {
-      threadId: `t3-demo-${req.issueIid}-${Date.now().toString().slice(-4)}`,
-      launcherId: req.launcherId,
-      repoPath:
-        mockSettings.projects.find((p) => p.id === req.projectId)
-          ?.localRepoPath ?? "/tmp/demo-repo",
-      branchName: req.newBranch,
-      baseBranch: req.baseBranch,
-      worktreePath:
-        req.workspaceMode === "worktree"
-          ? `/Users/ahao/.collie/worktrees/${req.projectId}/${req.newBranch.replaceAll("/", "-")}`
-          : null,
-      managedByCollie: req.launcherId !== "t3code" && req.workspaceMode === "worktree",
-      status: "running",
-      waitingForInput: false,
-      lastReply: `已基于 ${req.baseBranch} 创建分支 ${req.newBranch} 并启动分析...`,
-      updatedAt: new Date().toISOString(),
-      link: req.launcherId === "t3code" ? `t3://thread/demo-${req.issueIid}` : null,
-    };
-    if (issue) {
-      issue.linkedThread = linked;
-      if (req.moveToListId && req.boardId && req.fromListId && snap) {
-        const board = snap.boards.find((b) => b.id === req.boardId);
-        if (board) {
-          const moved = applyOptimisticMove(
-            issue,
-            board,
-            req.fromListId,
-            req.moveToListId
-          );
-          Object.assign(issue, moved);
-        }
-      }
-    }
-    return {
-      linkedThread: linked,
-      message: `已通过 ${req.launcherId} 在分支 ${req.newBranch} 启动任务`,
-      copiedToClipboard: req.launcherId === "cursor",
-    };
-  },
-  async refreshLinkedThread(
-    projectId: string,
-    issueIid: number
-  ): Promise<LinkedThreadInfo | null> {
-    const issue = mockSnapshots[projectId]?.issues.find((i) => i.iid === issueIid);
-    return issue?.linkedThread ? structuredClone(issue.linkedThread) : null;
-  },
-  async sendThreadFollowup(
-    projectId: string,
-    issueIid: number,
-    message: string
-  ): Promise<LinkedThreadInfo> {
-    const issue = mockSnapshots[projectId]?.issues.find((i) => i.iid === issueIid);
-    if (!issue?.linkedThread) throw new Error("该 Issue 尚未关联会话");
-    issue.linkedThread = {
-      ...issue.linkedThread,
-      status: "running",
-      waitingForInput: false,
-      lastReply: `已收到续聊指令：「${message}」，正在执行中...`,
-      updatedAt: new Date().toISOString(),
-    };
-    return structuredClone(issue.linkedThread);
-  },
-  async openInT3Code(_repoPath: string): Promise<void> {
-    return;
-  },
-  async cleanupCollieWorktree(
-    projectId: string,
-    issueIid: number
-  ): Promise<void> {
-    const issue = mockSnapshots[projectId]?.issues.find((i) => i.iid === issueIid);
-    if (issue?.linkedThread) {
-      issue.linkedThread = {
-        ...issue.linkedThread,
-        worktreePath: null,
-        managedByCollie: false,
-      };
-    }
-  },
   async collectWeeklyMaterials(
     projectIds: string[],
     _startDate: string,
@@ -1226,17 +1055,11 @@ export const mockBridge = {
       ...(req.extraNotes.trim()
         ? ["", "## 补充事项", req.extraNotes.trim()]
         : []),
-      "",
-      req.channel === "t3code" && req.writeToDingtalk
-        ? "> 已通过 T3 Code 会话准备周报草稿，确认后可直接复用钉钉 MCP 写入。"
-        : "> 已通过通用通道直接生成 Markdown 草稿，可直接编辑或复制。",
     ].join("\n");
 
     return {
-      channel: req.channel,
+      mode: mockSettings.ai.genericBaseUrl.trim() ? "ai" : "local",
       content,
-      threadId: req.channel === "t3code" ? "t3-weekly-demo" : null,
-      threadLink: req.channel === "t3code" ? "t3://thread/t3-weekly-demo" : null,
     };
   },
 

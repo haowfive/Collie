@@ -1,9 +1,10 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
   Clock,
   FileDiff,
+  GitMerge,
   Loader2,
   MessageSquare,
   WifiOff,
@@ -48,6 +49,29 @@ export function MrList({ project, snapshot }: MrListProps) {
 
   const setMrReviewFilter = useCollieStore((s) => s.setMrReviewFilter);
   const openDetail = useCollieStore((s) => s.openDetail);
+  const syncProject = useCollieStore((s) => s.syncProject);
+  const mergeMergeRequest = useCollieStore((s) => s.mergeMergeRequest);
+
+  const [confirmMrIid, setConfirmMrIid] = useState<number | null>(null);
+  const [removeSourceBranch, setRemoveSourceBranch] = useState(false);
+  const [squashMerge, setSquashMerge] = useState(false);
+  const [mergingIid, setMergingIid] = useState<number | null>(null);
+
+  const handleConfirmMerge = async (mrIid: number) => {
+    if (mergingIid !== null) return;
+    setMergingIid(mrIid);
+    try {
+      const merged = await mergeMergeRequest(project.id, mrIid, {
+        squash: squashMerge,
+        shouldRemoveSourceBranch: removeSourceBranch,
+      });
+      if (merged) {
+        setConfirmMrIid(null);
+      }
+    } finally {
+      setMergingIid(null);
+    }
+  };
 
   const account = useMemo(
     () => settings?.accounts.find((a) => a.id === project.accountId) ?? null,
@@ -145,14 +169,29 @@ export function MrList({ project, snapshot }: MrListProps) {
       <div className="max-w-5xl mx-auto px-8 py-6 space-y-5">
         {snapshot.offline && (
           <div
-            className="rounded-xl px-4 py-3 flex items-center gap-2 text-[13px]"
+            className="rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-[13px]"
             style={{
               background: "var(--collie-warning-soft)",
               color: "var(--collie-warning)",
             }}
           >
-            <WifiOff className="w-4 h-4 shrink-0" strokeWidth={1.6} />
-            <span>暂不可用，当前显示上次缓存的 MR 列表</span>
+            <div className="flex items-center gap-2 min-w-0">
+              <WifiOff className="w-4 h-4 shrink-0" strokeWidth={1.6} />
+              <span className="truncate">
+                暂不可用，当前显示上次缓存的 MR 列表
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void syncProject(project.id, true)}
+              className="h-7 px-2.5 rounded-lg text-[12.5px] font-medium shrink-0 transition-opacity hover:opacity-80"
+              style={{
+                background: "var(--collie-glass-strong)",
+                color: "var(--collie-text-primary)",
+              }}
+            >
+              重试
+            </button>
           </div>
         )}
 
@@ -332,8 +371,122 @@ export function MrList({ project, snapshot }: MrListProps) {
                         <MessageSquare className="w-3.5 h-3.5" strokeWidth={1.6} />
                         {mr.userNotesCount}
                       </span>
+                      <button
+                        type="button"
+                        disabled={snapshot.offline || mr.draft || mr.hasConflicts}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (confirmMrIid === mr.iid) {
+                            setConfirmMrIid(null);
+                          } else {
+                            setConfirmMrIid(mr.iid);
+                            setRemoveSourceBranch(false);
+                            setSquashMerge(false);
+                          }
+                        }}
+                        className="h-7 px-2.5 rounded-lg font-sans text-[12.5px] font-medium inline-flex items-center gap-1 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                        style={{
+                          background: "var(--collie-accent-soft)",
+                          color: "var(--collie-accent-text)",
+                        }}
+                        title={
+                          snapshot.offline
+                            ? "当前离线，无法合并"
+                            : mr.draft
+                            ? "Draft MR 暂不可合并"
+                            : mr.hasConflicts
+                            ? "请先解决分支冲突"
+                            : `合并 ${mr.sourceBranch} → ${mr.targetBranch}`
+                        }
+                      >
+                        <GitMerge className="w-3.5 h-3.5" strokeWidth={1.6} />
+                        合并
+                      </button>
                     </div>
                   </div>
+
+                  {/* Inline Merge Confirmation Bar */}
+                  {confirmMrIid === mr.iid && (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="mt-2 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 border"
+                      style={{
+                        background: "var(--collie-glass-strong)",
+                        borderColor: "var(--collie-border-strong)",
+                      }}
+                    >
+                      <div className="flex flex-wrap items-center gap-3 text-[12.5px]">
+                        <span
+                          className="font-medium"
+                          style={{ color: "var(--collie-text-primary)" }}
+                        >
+                          确认合并到{" "}
+                          <code className="font-mono">{mr.targetBranch}</code>
+                        </span>
+                        <label
+                          className="inline-flex items-center gap-1.5 cursor-pointer select-none"
+                          style={{ color: "var(--collie-text-secondary)" }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={removeSourceBranch}
+                            onChange={(e) =>
+                              setRemoveSourceBranch(e.target.checked)
+                            }
+                            className="rounded accent-[var(--collie-accent)]"
+                          />
+                          删除源分支
+                        </label>
+                        <label
+                          className="inline-flex items-center gap-1.5 cursor-pointer select-none"
+                          style={{ color: "var(--collie-text-secondary)" }}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={squashMerge}
+                            onChange={(e) => setSquashMerge(e.target.checked)}
+                            className="rounded accent-[var(--collie-accent)]"
+                          />
+                          Squash 提交
+                        </label>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={mergingIid === mr.iid}
+                          onClick={() => setConfirmMrIid(null)}
+                          className="glass-pill h-7 px-2.5 rounded-lg text-[12.5px]"
+                        >
+                          取消
+                        </button>
+                        <button
+                          type="button"
+                          disabled={mergingIid === mr.iid || snapshot.offline}
+                          onClick={() => void handleConfirmMerge(mr.iid)}
+                          className="glass-btn-primary h-7 px-3 rounded-lg text-[12.5px] font-medium inline-flex items-center gap-1.5"
+                        >
+                          {mergingIid === mr.iid ? (
+                            <>
+                              <Loader2
+                                className="w-3.5 h-3.5 animate-spin"
+                                strokeWidth={1.6}
+                              />
+                              合并中
+                            </>
+                          ) : (
+                            <>
+                              <GitMerge
+                                className="w-3.5 h-3.5"
+                                strokeWidth={1.6}
+                              />
+                              确认合并
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               );
             })}

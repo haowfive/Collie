@@ -4,7 +4,6 @@ import remarkGfm from "remark-gfm";
 import {
   Check,
   Copy,
-  ExternalLink,
   Loader2,
   X,
 } from "lucide-react";
@@ -49,8 +48,6 @@ export function WeeklyReportModal() {
   const [loadingMaterials, setLoadingMaterials] = useState(false);
   const [extraNotes, setExtraNotes] = useState("");
   const [templateId, setTemplateId] = useState("");
-  const [channel, setChannel] = useState<"t3code" | "generic">("t3code");
-  const [writeToDingtalk, setWriteToDingtalk] = useState(true);
   const [generating, setGenerating] = useState(false);
   const [result, setResult] = useState<WeeklyReportResult | null>(null);
   const [editableContent, setEditableContent] = useState("");
@@ -71,12 +68,10 @@ export function WeeklyReportModal() {
       enabledIds.includes(id)
     );
     setSelectedProjectIds(remembered.length > 0 ? remembered : enabledIds);
-    setChannel(settings.ai.defaultWeeklyChannel || "t3code");
 
     const firstTpl = settings.weeklyReport.templates[0];
     if (firstTpl) {
       setTemplateId(firstTpl.id);
-      setWriteToDingtalk(firstTpl.writeToDingtalk);
     }
     setResult(null);
     setEditableContent("");
@@ -154,15 +149,16 @@ export function WeeklyReportModal() {
         startDate,
         endDate,
         perspective,
-        channel,
         templateContent: activeTemplate?.content ?? "",
         items: materials,
         extraNotes: extraNotes.trim(),
-        writeToDingtalk: channel === "t3code" && writeToDingtalk,
       });
       setResult(res);
       setEditableContent(res.content);
-      showToast("周报草稿已生成", "success");
+      showToast(
+        res.mode === "ai" ? "AI 周报草稿已生成" : "本地周报草稿已整理完成",
+        "success"
+      );
     } catch (err) {
       showToast(
         `生成周报失败：${err instanceof Error ? err.message : String(err)}`,
@@ -441,8 +437,8 @@ export function WeeklyReportModal() {
               />
             </div>
 
-            {/* Template + Dual Channel */}
-            <div className="space-y-3">
+            {/* Template */}
+            <div className="space-y-2">
               <div className="space-y-1.5">
                 <label
                   className="text-[13px] font-medium"
@@ -452,11 +448,7 @@ export function WeeklyReportModal() {
                 </label>
                 <select
                   value={templateId}
-                  onChange={(e) => {
-                    setTemplateId(e.target.value);
-                    const found = templates.find((t) => t.id === e.target.value);
-                    if (found) setWriteToDingtalk(found.writeToDingtalk);
-                  }}
+                  onChange={(e) => setTemplateId(e.target.value)}
                   className="glass-input w-full h-9 px-3 rounded-lg text-[13.5px]"
                 >
                   {templates.map((tpl) => (
@@ -467,76 +459,13 @@ export function WeeklyReportModal() {
                 </select>
               </div>
 
-              <div className="space-y-2">
-                <label
-                  className="text-[13px] font-medium"
-                  style={{ color: "var(--collie-text-secondary)" }}
-                >
-                  生成通道
-                </label>
-                <div className="grid grid-cols-2 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setChannel("t3code")}
-                    className="p-3 rounded-xl border text-left transition-colors"
-                    style={{
-                      background:
-                        channel === "t3code"
-                          ? "var(--collie-accent-soft)"
-                          : "var(--collie-glass-subtle)",
-                      borderColor:
-                        channel === "t3code"
-                          ? "var(--collie-accent)"
-                          : "transparent",
-                    }}
-                  >
-                    <div className="font-medium text-[13.5px]">T3 Code</div>
-                    <div
-                      className="text-[12px] mt-0.5"
-                      style={{ color: "var(--collie-text-muted)" }}
-                    >
-                      支持钉钉 MCP 写回
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setChannel("generic")}
-                    className="p-3 rounded-xl border text-left transition-colors"
-                    style={{
-                      background:
-                        channel === "generic"
-                          ? "var(--collie-accent-soft)"
-                          : "var(--collie-glass-subtle)",
-                      borderColor:
-                        channel === "generic"
-                          ? "var(--collie-accent)"
-                          : "transparent",
-                    }}
-                  >
-                    <div className="font-medium text-[13.5px]">通用接口</div>
-                    <div
-                      className="text-[12px] mt-0.5"
-                      style={{ color: "var(--collie-text-muted)" }}
-                    >
-                      直接生成 Markdown
-                    </div>
-                  </button>
-                </div>
-
-                {channel === "t3code" && (
-                  <label
-                    className="inline-flex items-center gap-2 pt-1 text-[13px] cursor-pointer select-none"
-                    style={{ color: "var(--collie-text-secondary)" }}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={writeToDingtalk}
-                      onChange={(e) => setWriteToDingtalk(e.target.checked)}
-                      className="rounded accent-[var(--collie-accent)]"
-                    />
-                    <span>草稿确认后在 T3 Code 中写入钉钉</span>
-                  </label>
-                )}
+              <div
+                className="text-[12px] leading-[1.5]"
+                style={{ color: "var(--collie-text-muted)" }}
+              >
+                {settings.ai.genericBaseUrl.trim()
+                  ? `将通过已配置的 AI 接口（${settings.ai.genericModel || "未填模型"}）生成周报`
+                  : "未配置 AI 接口时将按勾选素材直接整理本地 Markdown 周报，可在「设置 → AI 与周报」接入模型"}
               </div>
             </div>
 
@@ -563,12 +492,25 @@ export function WeeklyReportModal() {
             style={{ borderColor: "var(--collie-border)" }}
           >
             <div className="flex items-center justify-between gap-2">
-              <span
-                className="text-[13.5px] font-semibold"
-                style={{ color: "var(--collie-text-secondary)" }}
-              >
-                周报成稿
-              </span>
+              <div className="flex items-center gap-2">
+                <span
+                  className="text-[13.5px] font-semibold"
+                  style={{ color: "var(--collie-text-secondary)" }}
+                >
+                  周报成稿
+                </span>
+                {result && (
+                  <span
+                    className="px-2 py-0.5 rounded-md text-[11.5px] font-medium"
+                    style={{
+                      background: "var(--collie-glass-subtle)",
+                      color: "var(--collie-text-muted)",
+                    }}
+                  >
+                    {result.mode === "ai" ? "AI 生成" : "本地整理"}
+                  </span>
+                )}
+              </div>
               <div className="flex items-center gap-1.5">
                 {editableContent && (
                   <>
@@ -592,25 +534,6 @@ export function WeeklyReportModal() {
                       {copied ? "已复制" : "复制"}
                     </button>
                   </>
-                )}
-                {result?.threadLink && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const targetPath =
-                        settings.ai.t3WeeklyProjectPath ||
-                        enabledProjects[0]?.localRepoPath;
-                      if (targetPath) {
-                        void api.openInT3Code(targetPath);
-                      } else if (result.threadLink) {
-                        void api.openExternalUrl(result.threadLink);
-                      }
-                    }}
-                    className="glass-btn-primary h-8 px-3 rounded-lg text-[13px] font-medium inline-flex items-center gap-1.5"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.6} />
-                    打开 T3 会话
-                  </button>
                 )}
               </div>
             </div>

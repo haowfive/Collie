@@ -9,7 +9,6 @@ import {
   filterTodosByProject,
   isMissingActualTime,
   isTimeReminderTargetList,
-  renderBranchName,
   searchIssuesAndMrs,
 } from "./boardHelpers";
 
@@ -41,7 +40,6 @@ function makeIssue(overrides: Partial<IssueItem> = {}): IssueItem {
     closedAt: null,
     hasMentionForMe: false,
     todoId: null,
-    linkedThread: null,
     ...overrides,
   };
 }
@@ -171,7 +169,7 @@ describe("computeMilestoneProgress", () => {
 });
 
 describe("isMissingActualTime & reminder target detection", () => {
-  it("flags active, review, done, closed, and thread-linked issues with zero spent time", () => {
+  it("flags active, review, done, and closed issues with zero spent time", () => {
     expect(isMissingActualTime(makeIssue({ state: "closed" }))).toBe(true);
     expect(
       isMissingActualTime(
@@ -181,21 +179,6 @@ describe("isMissingActualTime & reminder target detection", () => {
     expect(
       isMissingActualTime(
         makeIssue({ labels: [{ name: "status::review", color: "#f59e0b" }] })
-      )
-    ).toBe(true);
-    expect(
-      isMissingActualTime(
-        makeIssue({
-          labels: [{ name: "排期中", color: "#94a3b8" }],
-          linkedThread: {
-            threadId: "t-1",
-            launcherId: "t3code",
-            repoPath: "/tmp/repo",
-            managedByCollie: false,
-            status: "running",
-            waitingForInput: false,
-          },
-        })
       )
     ).toBe(true);
   });
@@ -278,33 +261,6 @@ describe("computeDefaultWeeklyRange", () => {
   });
 });
 
-describe("renderBranchName", () => {
-  it("expands {iid} using standard template or bug template based on labels", () => {
-    const featIssue = makeIssue({
-      iid: 142,
-      labels: [{ name: "feat", color: "#2563eb" }],
-    });
-    const bugIssue = makeIssue({
-      iid: 143,
-      labels: [{ name: "type::bug", color: "#dc2626" }],
-    });
-    const zhBugIssue = makeIssue({
-      iid: 144,
-      labels: [{ name: "线上缺陷", color: "#dc2626" }],
-    });
-
-    expect(renderBranchName("feat/issue-{iid}", "fix/issue-{iid}", featIssue)).toBe(
-      "feat/issue-142"
-    );
-    expect(renderBranchName("feat/issue-{iid}", "fix/issue-{iid}", bugIssue)).toBe(
-      "fix/issue-143"
-    );
-    expect(renderBranchName("feat/issue-{iid}", "fix/issue-{iid}", zhBugIssue)).toBe(
-      "fix/issue-144"
-    );
-  });
-});
-
 describe("applyOptimisticMove", () => {
   it("swaps column label while preserving non-column labels and reopens closed issues", () => {
     const board: BoardInfo = {
@@ -373,14 +329,8 @@ describe("filterTodosByProject", () => {
       pathWithNamespace: "ai/bidmind",
       webUrl: "http://10.52.3.188/ai/bidmind",
       role: "manager",
-      defaultBaseBranch: "origin/develop",
-      branchTemplate: "feat/issue-{iid}",
-      bugBranchTemplate: "fix/issue-{iid}",
-      defaultWorkspaceMode: "worktree",
-      defaultLauncherId: "t3code",
       reviewLabelPrefix: "review::",
       reviewLabels: [],
-      allowMergeInApp: false,
       enabled: true,
     });
     expect(bidmindOnly.map((t) => t.id)).toEqual([1]);
@@ -398,14 +348,8 @@ describe("searchIssuesAndMrs", () => {
         pathWithNamespace: "ai/bidmind",
         webUrl: "http://10.52.3.188/ai/bidmind",
         role: "manager" as const,
-        defaultBaseBranch: "origin/develop",
-        branchTemplate: "feat/issue-{iid}",
-        bugBranchTemplate: "fix/issue-{iid}",
-        defaultWorkspaceMode: "worktree" as const,
-        defaultLauncherId: "t3code",
         reviewLabelPrefix: "review::",
         reviewLabels: [],
-        allowMergeInApp: false,
         enabled: true,
       },
     ];

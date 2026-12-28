@@ -3,7 +3,7 @@ import { api } from "../services/bridge";
 import type {
   AppSettings,
   IssueItem,
-  LinkedThreadInfo,
+  MergeRequestItem,
   OverviewSnapshot,
   ProjectConfig,
   ProjectSnapshot,
@@ -24,13 +24,6 @@ export interface SelectedItem {
   projectId: string;
   iid: number;
   todoId?: number | null;
-}
-
-export interface LaunchTarget {
-  projectId: string;
-  issueIid: number;
-  boardId?: number | null;
-  fromListId?: string | null;
 }
 
 export interface MissingTimeBubbleState {
@@ -77,7 +70,6 @@ export interface CollieState {
   pinned: boolean;
   syncing: boolean;
   selectedItem: SelectedItem | null;
-  launchTarget: LaunchTarget | null;
   showMissingTime: boolean;
   showWeeklyReport: boolean;
   showSettings: boolean;
@@ -114,17 +106,17 @@ export interface CollieState {
     duration: string,
     summary?: string
   ) => Promise<IssueItem | null>;
+  mergeMergeRequest: (
+    projectId: string,
+    mrIid: number,
+    options?: { squash?: boolean; shouldRemoveSourceBranch?: boolean }
+  ) => Promise<MergeRequestItem | null>;
   markTodoDone: (
     accountId: string,
     todoId: number,
     options?: { silent?: boolean }
   ) => Promise<void>;
   updateIssueInSnapshot: (projectId: string, issue: IssueItem) => void;
-  updateLinkedThread: (
-    projectId: string,
-    issueIid: number,
-    linked: LinkedThreadInfo | null
-  ) => void;
   incrementNoteCount: (
     kind: "issue" | "mr",
     projectId: string,
@@ -133,8 +125,6 @@ export interface CollieState {
 
   openDetail: (item: SelectedItem) => void;
   closeDetail: () => void;
-  openLaunchModal: (target: LaunchTarget) => void;
-  closeLaunchModal: () => void;
   setShowMissingTime: (open: boolean) => void;
   setShowWeeklyReport: (open: boolean) => void;
   setShowSettings: (open: boolean) => void;
@@ -172,7 +162,6 @@ export const useCollieStore = create<CollieState>((set, get) => ({
   pinned: false,
   syncing: false,
   selectedItem: null,
-  launchTarget: null,
   showMissingTime: false,
   showWeeklyReport: false,
   showSettings: false,
@@ -522,6 +511,53 @@ export const useCollieStore = create<CollieState>((set, get) => ({
     }
   },
 
+  mergeMergeRequest: async (projectId, mrIid, options) => {
+    try {
+      const merged = await api.mergeMergeRequest({
+        projectId,
+        mrIid,
+        squash: options?.squash ?? false,
+        shouldRemoveSourceBranch: options?.shouldRemoveSourceBranch ?? false,
+      });
+      set((state) => {
+        const snap = state.snapshots[projectId];
+        const nextSnapshots = snap
+          ? {
+              ...state.snapshots,
+              [projectId]: {
+                ...snap,
+                mergeRequests: snap.mergeRequests.map((m) =>
+                  m.iid === merged.iid ? merged : m
+                ),
+              },
+            }
+          : state.snapshots;
+        const nextTodos = (state.overview?.todos ?? []).filter(
+          (t) =>
+            !(
+              t.targetType === "MergeRequest" &&
+              t.targetIid === merged.iid &&
+              (t.projectId === projectId ||
+                t.remoteProjectId === merged.remoteProjectId)
+            )
+        );
+        return {
+          snapshots: nextSnapshots,
+          overview: state.overview
+            ? { ...state.overview, todos: nextTodos }
+            : state.overview,
+        };
+      });
+      const remaining = get().overview?.todos.length ?? 0;
+      void api.updateTrayBadge(remaining).catch(() => {});
+      get().showToast(`已合并 MR !${mrIid}`, "success");
+      return merged;
+    } catch (err) {
+      get().showToast(`合并失败：${formatError(err)}`, "error");
+      return null;
+    }
+  },
+
   markTodoDone: async (accountId, todoId, options) => {
     try {
       const serverRemaining = await api.markTodoDone(accountId, todoId);
@@ -587,24 +623,6 @@ export const useCollieStore = create<CollieState>((set, get) => ({
     });
   },
 
-  updateLinkedThread: (projectId, issueIid, linked) => {
-    set((state) => {
-      const snap = state.snapshots[projectId];
-      if (!snap) return state;
-      return {
-        snapshots: {
-          ...state.snapshots,
-          [projectId]: {
-            ...snap,
-            issues: snap.issues.map((i) =>
-              i.iid === issueIid ? { ...i, linkedThread: linked } : i
-            ),
-          },
-        },
-      };
-    });
-  },
-
   incrementNoteCount: (kind, projectId, iid) => {
     set((state) => {
       const snap = state.snapshots[projectId];
@@ -648,13 +666,6 @@ export const useCollieStore = create<CollieState>((set, get) => ({
     }
   },
   closeDetail: () => set({ selectedItem: null }),
-  openLaunchModal: (launchTarget) => {
-    if (get().windowMode === "compact") {
-      void get().setWindowMode("expanded");
-    }
-    set({ launchTarget });
-  },
-  closeLaunchModal: () => set({ launchTarget: null }),
   setShowMissingTime: (showMissingTime) => {
     if (showMissingTime && get().windowMode === "compact") {
       void get().setWindowMode("expanded");
@@ -780,10 +791,6 @@ export const useCollieStore = create<CollieState>((set, get) => ({
     }
     if (state.showMentionsPopover) {
       set({ showMentionsPopover: false });
-      return;
-    }
-    if (state.launchTarget) {
-      set({ launchTarget: null });
       return;
     }
     if (state.showMissingTime) {

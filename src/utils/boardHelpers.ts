@@ -101,8 +101,6 @@ const TIME_REMINDER_KEYWORDS = [
   "closed",
 ];
 
-const BUG_KEYWORDS = ["bug", "fix", "bugfix", "defect", "hotfix", "缺陷", "故障"];
-
 const DEFAULT_LIST_COLORS: Record<BoardList["listType"], string> = {
   backlog: "#94a3b8",
   label: "#3b82f6",
@@ -342,9 +340,6 @@ export function isMissingActualTime(issue: IssueItem): boolean {
   if (issue.state === "closed") {
     return true;
   }
-  if (issue.linkedThread) {
-    return true;
-  }
 
   const hasActiveOrDoneLabel = issue.labels.some((l) =>
     matchesAnyKeyword(l.name, ACTIVE_OR_DONE_KEYWORDS)
@@ -421,23 +416,6 @@ export function computeWeeklyPresetRange(
       };
     }
   }
-}
-
-export function renderBranchName(
-  template: string,
-  bugTemplate: string,
-  issue: IssueItem
-): string {
-  const isBug = issue.labels.some((l) =>
-    matchesAnyKeyword(l.name, BUG_KEYWORDS)
-  );
-  const chosenTemplate =
-    (isBug ? bugTemplate.trim() : template.trim()) ||
-    template.trim() ||
-    "feat/issue-{iid}";
-  return chosenTemplate
-    .replaceAll("{iid}", String(issue.iid))
-    .replaceAll("{id}", String(issue.id));
 }
 
 export function getContrastingTextColor(

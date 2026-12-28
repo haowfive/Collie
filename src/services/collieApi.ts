@@ -1,11 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   AppSettings,
-  GitRepoStatus,
   IssueItem,
-  LaunchIssueRequest,
-  LaunchIssueResult,
-  LinkedThreadInfo,
+  MergeMergeRequestInput,
+  MergeRequestItem,
   NoteItem,
   OverviewSnapshot,
   ProjectSnapshot,
@@ -67,7 +65,7 @@ export const collieApi = {
   syncProject: (projectId: string) =>
     call<ProjectSnapshot>("sync_project", { projectId }),
 
-  // Issue & Board mutations
+  // Issue, Board & MR mutations
   moveIssueColumn: (input: MoveIssueInput) =>
     call<IssueItem>("move_issue_column", { req: input }),
   getIssueNotes: (projectId: string, issueIid: number) =>
@@ -78,6 +76,15 @@ export const collieApi = {
     call<NoteItem[]>("get_mr_notes", { projectId, mrIid }),
   addMrNote: (projectId: string, mrIid: number, body: string) =>
     call<NoteItem>("add_mr_note", { projectId, mrIid, body }),
+  mergeMergeRequest: (input: MergeMergeRequestInput) =>
+    call<MergeRequestItem>("merge_merge_request", {
+      req: {
+        projectId: input.projectId,
+        mrIid: input.mrIid,
+        squash: Boolean(input.squash),
+        shouldRemoveSourceBranch: Boolean(input.shouldRemoveSourceBranch),
+      },
+    }),
   markTodoDone: (accountId: string, todoId: number) =>
     call<number>("mark_todo_done", { accountId, todoId }),
 
@@ -101,32 +108,7 @@ export const collieApi = {
       summary: summary ?? null,
     }),
 
-  // Git & Launchers & T3 Code L2
-  inspectGitRepo: (repoPath: string) =>
-    call<GitRepoStatus>("inspect_git_repo", { repoPath }),
-  launchIssue: (req: LaunchIssueRequest) =>
-    call<LaunchIssueResult>("launch_issue", { req }),
-  refreshLinkedThread: (projectId: string, issueIid: number) =>
-    call<LinkedThreadInfo | null>("refresh_linked_thread", {
-      projectId,
-      issueIid,
-    }),
-  sendThreadFollowup: (
-    projectId: string,
-    issueIid: number,
-    message: string
-  ) =>
-    call<LinkedThreadInfo>("send_thread_followup", {
-      projectId,
-      issueIid,
-      message,
-    }),
-  openInT3Code: (repoPath: string) =>
-    call<void>("open_in_t3_code", { repoPath }),
-  cleanupCollieWorktree: (projectId: string, issueIid: number) =>
-    call<void>("cleanup_collie_worktree", { projectId, issueIid }),
-
-  // Weekly Report & Dual-Channel AI
+  // Weekly Report
   collectWeeklyMaterials: (
     projectIds: string[],
     startDate: string,

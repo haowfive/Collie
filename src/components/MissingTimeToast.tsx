@@ -70,7 +70,7 @@ export function MissingTimeToast() {
         style={{ color: "var(--collie-text-secondary)" }}
       >
         {bubble.loadingSuggestion
-          ? "正在估算活跃时长"
+          ? "正在读取参考工时"
           : bubble.suggestion
           ? bubble.suggestion.basisSummary
           : "一键补录本次工时"}

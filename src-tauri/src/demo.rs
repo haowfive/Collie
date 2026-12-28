@@ -1,13 +1,12 @@
 use crate::ai_runner;
 use crate::models::{
-    AccountStatus, BoardInfo, BoardList, IssueItem, LabelInfo, LaunchIssueRequest,
-    LaunchIssueResult, LinkedThreadInfo, MergeRequestItem, MilestoneInfo, NoteItem,
-    OverviewSnapshot, ProjectConfig, ProjectRole, ProjectSnapshot, ProviderKind, SourceAccount,
-    TimeStats, TimeSuggestion, TodoItem, UserRef, WeeklyMaterialItem, WorkspaceMode,
+    AccountStatus, BoardInfo, BoardList, IssueItem, LabelInfo, MergeRequestItem, MilestoneInfo,
+    NoteItem, OverviewSnapshot, ProjectConfig, ProjectRole, ProjectSnapshot, ProviderKind,
+    SourceAccount, TimeStats, TimeSuggestion, TodoItem, UserRef, WeeklyMaterialItem,
 };
-use crate::providers::{apply_mutation_to_issue, compute_column_move_mutation, infer_issue_list_id};
+use crate::providers::{apply_mutation_to_issue, compute_column_move_mutation};
 use crate::time_tracker;
-use anyhow::{anyhow, Result};
+use anyhow::{anyhow, bail, Result};
 use base64::Engine;
 use chrono::Utc;
 use std::collections::HashMap;
@@ -75,12 +74,6 @@ impl DemoStore {
             web_url: "http://10.52.3.188/ai/bidmind".to_string(),
             role: ProjectRole::Manager,
             default_board_id: Some(1001),
-            local_repo_path: Some("/Users/ahao/ai-hub/bidmind".to_string()),
-            default_base_branch: "origin/develop".to_string(),
-            branch_template: "feat/issue-{iid}".to_string(),
-            bug_branch_template: "fix/issue-{iid}".to_string(),
-            default_workspace_mode: WorkspaceMode::Worktree,
-            default_launcher_id: "t3code".to_string(),
             review_label_prefix: "review::".to_string(),
             review_labels: vec![
                 "review::pending".to_string(),
@@ -88,7 +81,6 @@ impl DemoStore {
                 "review::changes-requested".to_string(),
                 "review::approved".to_string(),
             ],
-            allow_merge_in_app: false,
             enabled: true,
         };
 
@@ -101,15 +93,8 @@ impl DemoStore {
             web_url: "http://10.52.3.188/ai/review-agent".to_string(),
             role: ProjectRole::Participant,
             default_board_id: Some(2001),
-            local_repo_path: Some("/Users/ahao/ai-hub/review-agent".to_string()),
-            default_base_branch: "origin/main".to_string(),
-            branch_template: "feat/issue-{iid}".to_string(),
-            bug_branch_template: "fix/issue-{iid}".to_string(),
-            default_workspace_mode: WorkspaceMode::Worktree,
-            default_launcher_id: "t3code".to_string(),
             review_label_prefix: "review::".to_string(),
             review_labels: vec![],
-            allow_merge_in_app: false,
             enabled: true,
         };
 
@@ -290,20 +275,6 @@ impl DemoStore {
                 closed_at: None,
                 has_mention_for_me: true,
                 todo_id: Some(9001),
-                linked_thread: Some(LinkedThreadInfo {
-                    thread_id: "demo-th-142".to_string(),
-                    launcher_id: "t3code".to_string(),
-                    repo_path: "/Users/ahao/ai-hub/bidmind".to_string(),
-                    branch_name: Some("fix/issue-142".to_string()),
-                    base_branch: Some("origin/develop".to_string()),
-                    worktree_path: Some("/Users/ahao/.t3/worktrees/bidmind/fix-issue-142".to_string()),
-                    managed_by_collie: false,
-                    status: "waiting".to_string(),
-                    waiting_for_input: true,
-                    last_reply: Some("已定位到 PDF 分块器在 OCR 回退分支未复用连接池，改为并发度 8 + 信号量限流后 200 页样本耗时从 52s 降至 11.4s。请问是否同步把单块重试上限从 2 次调到 3 次？".to_string()),
-                    updated_at: Some("2026-12-27T07:35:00Z".to_string()),
-                    link: Some("https://app.t3.codes/threads/demo/142".to_string()),
-                }),
             },
             IssueItem {
                 id: 5002,
@@ -332,7 +303,6 @@ impl DemoStore {
                 closed_at: None,
                 has_mention_for_me: false,
                 todo_id: None,
-                linked_thread: None,
             },
             IssueItem {
                 id: 5003,
@@ -356,20 +326,6 @@ impl DemoStore {
                 closed_at: None,
                 has_mention_for_me: false,
                 todo_id: None,
-                linked_thread: Some(LinkedThreadInfo {
-                    thread_id: "demo-th-148".to_string(),
-                    launcher_id: "t3code".to_string(),
-                    repo_path: "/Users/ahao/ai-hub/bidmind".to_string(),
-                    branch_name: Some("feat/issue-148".to_string()),
-                    base_branch: Some("origin/develop".to_string()),
-                    worktree_path: None,
-                    managed_by_collie: false,
-                    status: "running".to_string(),
-                    waiting_for_input: false,
-                    last_reply: Some("正在编写日期正则与中文农历/模糊日期边界测试用例...".to_string()),
-                    updated_at: Some("2026-12-27T08:04:00Z".to_string()),
-                    link: Some("https://app.t3.codes/threads/demo/148".to_string()),
-                }),
             },
             IssueItem {
                 id: 5004,
@@ -398,20 +354,6 @@ impl DemoStore {
                 closed_at: None,
                 has_mention_for_me: false,
                 todo_id: None,
-                linked_thread: Some(LinkedThreadInfo {
-                    thread_id: "demo-th-139".to_string(),
-                    launcher_id: "t3code".to_string(),
-                    repo_path: "/Users/ahao/ai-hub/bidmind".to_string(),
-                    branch_name: Some("feat/issue-139".to_string()),
-                    base_branch: Some("origin/develop".to_string()),
-                    worktree_path: None,
-                    managed_by_collie: false,
-                    status: "completed".to_string(),
-                    waiting_for_input: false,
-                    last_reply: Some("已完成 docx 模板引擎重构并通过 12 项导出快照回归测试，MR !86 已提交待审。".to_string()),
-                    updated_at: Some("2026-12-26T09:50:00Z".to_string()),
-                    link: Some("https://app.t3.codes/threads/demo/139".to_string()),
-                }),
             },
             IssueItem {
                 id: 5005,
@@ -440,7 +382,6 @@ impl DemoStore {
                 closed_at: None,
                 has_mention_for_me: true,
                 todo_id: Some(9002),
-                linked_thread: None,
             },
             IssueItem {
                 id: 5006,
@@ -464,7 +405,6 @@ impl DemoStore {
                 closed_at: None,
                 has_mention_for_me: false,
                 todo_id: None,
-                linked_thread: None,
             },
             IssueItem {
                 id: 5007,
@@ -488,7 +428,6 @@ impl DemoStore {
                 closed_at: None,
                 has_mention_for_me: false,
                 todo_id: None,
-                linked_thread: None,
             },
             IssueItem {
                 id: 5008,
@@ -517,7 +456,6 @@ impl DemoStore {
                 closed_at: None,
                 has_mention_for_me: false,
                 todo_id: None,
-                linked_thread: None,
             },
             IssueItem {
                 id: 5009,
@@ -546,7 +484,6 @@ impl DemoStore {
                 closed_at: None,
                 has_mention_for_me: false,
                 todo_id: None,
-                linked_thread: None,
             },
             IssueItem {
                 id: 5010,
@@ -575,7 +512,6 @@ impl DemoStore {
                 closed_at: Some("2026-12-23T09:10:00Z".to_string()),
                 has_mention_for_me: false,
                 todo_id: None,
-                linked_thread: None,
             },
         ];
 
@@ -844,7 +780,6 @@ impl DemoStore {
                 closed_at: None,
                 has_mention_for_me: true,
                 todo_id: Some(9004),
-                linked_thread: None,
             },
             IssueItem {
                 id: 7002,
@@ -873,7 +808,6 @@ impl DemoStore {
                 closed_at: None,
                 has_mention_for_me: false,
                 todo_id: None,
-                linked_thread: None,
             },
             IssueItem {
                 id: 7003,
@@ -897,7 +831,6 @@ impl DemoStore {
                 closed_at: None,
                 has_mention_for_me: false,
                 todo_id: None,
-                linked_thread: None,
             },
             IssueItem {
                 id: 7004,
@@ -926,7 +859,6 @@ impl DemoStore {
                 closed_at: None,
                 has_mention_for_me: false,
                 todo_id: None,
-                linked_thread: None,
             },
         ];
 
@@ -1304,158 +1236,49 @@ impl DemoStore {
     }
 
     pub fn estimate_issue_time(&self, project_id: &str, issue_iid: u64) -> TimeSuggestion {
-        let base_ts: i64 = 1_766_800_000;
-        let (thread_ts, git_ts) = match issue_iid {
-            142 => (
-                vec![base_ts, base_ts + 900, base_ts + 2100, base_ts + 3600, base_ts + 4800],
-                vec![base_ts + 1500, base_ts + 3300, base_ts + 4700],
-            ),
-            139 => (
-                vec![base_ts, base_ts + 1200, base_ts + 2400, base_ts + 6600, base_ts + 7800],
-                vec![base_ts + 2300, base_ts + 7700],
-            ),
-            148 => (
-                vec![base_ts, base_ts + 1100, base_ts + 2100],
-                vec![base_ts + 1800],
-            ),
-            _ => (
-                vec![base_ts, base_ts + 1200, base_ts + 2700],
-                vec![base_ts + 2400],
-            ),
-        };
-        time_tracker::estimate_issue_time(project_id, issue_iid, &thread_ts, &git_ts)
+        let est = self
+            .snapshots
+            .get(project_id)
+            .and_then(|snap| snap.issues.iter().find(|i| i.iid == issue_iid))
+            .map(|i| i.time_stats.time_estimate)
+            .unwrap_or(0);
+        time_tracker::suggest_issue_time(project_id, issue_iid, est)
     }
 
-    pub fn launch_issue(&mut self, req: &LaunchIssueRequest) -> Result<LaunchIssueResult> {
-        let proj = self
-            .projects
-            .iter()
-            .find(|p| p.id == req.project_id)
-            .cloned()
-            .ok_or_else(|| anyhow!("Demo 项目不存在: {}", req.project_id))?;
-
-        let new_branch = if req.new_branch.trim().is_empty() {
-            format!("feat/issue-{}", req.issue_iid)
-        } else {
-            req.new_branch.trim().to_string()
-        };
-        let managed = req.launcher_id != "t3code" && req.workspace_mode == WorkspaceMode::Worktree;
-        let wt_path = if req.workspace_mode == WorkspaceMode::Worktree {
-            Some(format!(
-                "/Users/ahao/.collie/worktrees/{}/{}",
-                proj.name,
-                new_branch.replace('/', "-")
-            ))
-        } else {
-            None
-        };
-
-        let linked = LinkedThreadInfo {
-            thread_id: format!("demo-th-{}-{}", req.issue_iid, uuid::Uuid::new_v4().simple()),
-            launcher_id: req.launcher_id.clone(),
-            repo_path: proj
-                .local_repo_path
-                .unwrap_or_else(|| "/Users/ahao/ai-hub/demo".to_string()),
-            branch_name: Some(new_branch.clone()),
-            base_branch: Some(req.base_branch.clone()),
-            worktree_path: wt_path,
-            managed_by_collie: managed,
-            status: "running".to_string(),
-            waiting_for_input: false,
-            last_reply: Some(format!(
-                "[Demo] 已基于 {} 切出分支 {} 并开始分析需求。",
-                req.base_branch, new_branch
-            )),
-            updated_at: Some(Utc::now().to_rfc3339()),
-            link: Some(format!("https://app.t3.codes/threads/demo/{}", req.issue_iid)),
-        };
-
-        let mut moved_notice = String::new();
-        if let Some(to_list) = req.move_to_list_id.as_deref().filter(|s| !s.is_empty()) {
-            let board_id = req.board_id.or(proj.default_board_id).unwrap_or(1001);
-            let from_list = req.from_list_id.clone().unwrap_or_else(|| {
-                self.snapshots
-                    .get(&req.project_id)
-                    .and_then(|snap| {
-                        let board = snap.boards.iter().find(|b| b.id == board_id)?;
-                        let issue = snap.issues.iter().find(|i| i.iid == req.issue_iid)?;
-                        Some(infer_issue_list_id(board, issue))
-                    })
-                    .unwrap_or_else(|| "backlog".to_string())
-            });
-            if self
-                .move_issue_column(&req.project_id, req.issue_iid, board_id, &from_list, to_list)
-                .is_ok()
-            {
-                moved_notice = "，并已自动流转看板列".to_string();
-            }
-        }
-
-        if let Some(snap) = self.snapshots.get_mut(&req.project_id) {
-            if let Some(issue) = snap.issues.iter_mut().find(|i| i.iid == req.issue_iid) {
-                issue.linked_thread = Some(linked.clone());
-            }
-        }
-
-        Ok(LaunchIssueResult {
-            linked_thread: Some(linked),
-            message: format!(
-                "[Demo] 已通过 {} 启动分支 {}{moved_notice}",
-                req.launcher_id, new_branch
-            ),
-            copied_to_clipboard: req.launcher_id == "cursor",
-        })
-    }
-
-    pub fn refresh_linked_thread(
+    pub fn merge_merge_request(
         &mut self,
         project_id: &str,
-        issue_iid: u64,
-    ) -> Option<LinkedThreadInfo> {
-        let snap = self.snapshots.get_mut(project_id)?;
-        let issue = snap.issues.iter_mut().find(|i| i.iid == issue_iid)?;
-        if let Some(th) = issue.linked_thread.as_mut() {
-            th.updated_at = Some(Utc::now().to_rfc3339());
-        }
-        issue.linked_thread.clone()
-    }
-
-    pub fn send_thread_followup(
-        &mut self,
-        project_id: &str,
-        issue_iid: u64,
-        message: &str,
-    ) -> Result<LinkedThreadInfo> {
+        mr_iid: u64,
+    ) -> Result<MergeRequestItem> {
         let snap = self
             .snapshots
             .get_mut(project_id)
             .ok_or_else(|| anyhow!("Demo 项目不存在: {project_id}"))?;
-        let issue = snap
-            .issues
+        let mr = snap
+            .merge_requests
             .iter_mut()
-            .find(|i| i.iid == issue_iid)
-            .ok_or_else(|| anyhow!("Demo Issue #{issue_iid} 不存在"))?;
-        let th = issue
-            .linked_thread
-            .as_mut()
-            .ok_or_else(|| anyhow!("该 Issue 尚未关联会话"))?;
-        th.status = "running".to_string();
-        th.waiting_for_input = false;
-        th.last_reply = Some(format!("[Demo 已收到续聊] 已按你的补充继续推进：「{}」", message.trim()));
-        th.updated_at = Some(Utc::now().to_rfc3339());
-        Ok(th.clone())
-    }
-
-    pub fn cleanup_worktree(&mut self, project_id: &str, issue_iid: u64) -> Result<()> {
-        if let Some(snap) = self.snapshots.get_mut(project_id) {
-            if let Some(issue) = snap.issues.iter_mut().find(|i| i.iid == issue_iid) {
-                if let Some(th) = issue.linked_thread.as_mut() {
-                    th.worktree_path = None;
-                    th.managed_by_collie = false;
-                }
-            }
+            .find(|m| m.iid == mr_iid)
+            .ok_or_else(|| anyhow!("Demo MR !{mr_iid} 不存在"))?;
+        if mr.state != "opened" {
+            bail!("该 MR 已非开启状态");
         }
-        Ok(())
+        if mr.draft {
+            bail!("Draft MR 暂不可合并，请先取消 Draft 状态");
+        }
+        if mr.has_conflicts {
+            bail!("该 MR 存在代码冲突，请先解决冲突后再合并");
+        }
+        let now = Utc::now().to_rfc3339();
+        mr.state = "merged".to_string();
+        mr.merged_at = Some(now.clone());
+        mr.updated_at = now;
+        let todo_to_clear = mr.todo_id.take();
+        mr.has_mention_for_me = false;
+        let result = mr.clone();
+        if let Some(tid) = todo_to_clear {
+            self.overview.todos.retain(|t| t.id != tid);
+        }
+        Ok(result)
     }
 
     pub fn collect_weekly_materials(
@@ -1555,6 +1378,13 @@ mod tests {
         let note = demo.add_issue_note(DEMO_PROJECT_BIDMIND, 142, "测试环境已验证通过");
         assert_eq!(note.body, "测试环境已验证通过");
         assert_eq!(demo.get_issue_notes(DEMO_PROJECT_BIDMIND, 142).len(), 3);
+
+        // Merge MR (succeeds for clean open MR, rejects draft/conflict)
+        assert!(demo.merge_merge_request(DEMO_PROJECT_BIDMIND, 91).is_err()); // draft
+        assert!(demo.merge_merge_request(DEMO_PROJECT_BIDMIND, 90).is_err()); // conflict
+        let merged = demo.merge_merge_request(DEMO_PROJECT_BIDMIND, 88).unwrap();
+        assert_eq!(merged.state, "merged");
+        assert!(merged.merged_at.is_some());
 
         // Weekly materials
         let materials = demo.collect_weekly_materials(

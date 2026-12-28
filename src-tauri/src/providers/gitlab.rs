@@ -1,7 +1,7 @@
 use crate::models::{
-    BoardInfo, BoardList, IssueItem, LabelInfo, LinkedThreadInfo, MergeRequestItem, MilestoneInfo,
-    MoveIssueColumnRequest, NoteItem, ProjectConfig, ProjectSnapshot, RemoteProjectOption,
-    SourceAccount, TimeStats, TodoItem, UserRef,
+    BoardInfo, BoardList, IssueItem, LabelInfo, MergeMergeRequestRequest, MergeRequestItem,
+    MilestoneInfo, MoveIssueColumnRequest, NoteItem, ProjectConfig, ProjectSnapshot,
+    RemoteProjectOption, SourceAccount, TimeStats, TodoItem, UserRef,
 };
 use crate::providers::{compute_column_move_mutation, IssueColumnMutation};
 use anyhow::{anyhow, Context, Result};
@@ -482,7 +482,6 @@ fn map_issue(
     raw: RawGitLabIssue,
     project: &ProjectConfig,
     label_catalog: &HashMap<String, LabelInfo>,
-    linked_threads: &HashMap<u64, LinkedThreadInfo>,
     todo_by_issue: &HashMap<u64, u64>,
 ) -> IssueItem {
     let todo_id = todo_by_issue.get(&raw.iid).copied();
@@ -512,7 +511,6 @@ fn map_issue(
         closed_at: raw.closed_at,
         has_mention_for_me: todo_id.is_some(),
         todo_id,
-        linked_thread: linked_threads.get(&raw.iid).cloned(),
     }
 }
 
@@ -695,7 +693,6 @@ pub async fn sync_project(
     account: &SourceAccount,
     token: &str,
     project: &ProjectConfig,
-    linked_threads: &HashMap<u64, LinkedThreadInfo>,
     pending_todos: &[TodoItem],
 ) -> Result<ProjectSnapshot> {
     let pid = project.remote_project_id;
@@ -787,7 +784,7 @@ pub async fn sync_project(
 
     let issues: Vec<IssueItem> = raw_issues
         .into_iter()
-        .map(|i| map_issue(i, project, &label_catalog, linked_threads, &todo_by_issue))
+        .map(|i| map_issue(i, project, &label_catalog, &todo_by_issue))
         .collect();
     let merge_requests: Vec<MergeRequestItem> = raw_mrs
         .into_iter()
@@ -915,16 +912,12 @@ pub async fn move_issue_column(
         .iter()
         .map(|l| (l.name.clone(), l.clone()))
         .collect();
-    let mut linked = HashMap::new();
-    if let Some(th) = &current_issue.linked_thread {
-        linked.insert(req.issue_iid, th.clone());
-    }
     let mut todos = HashMap::new();
     if let Some(tid) = current_issue.todo_id {
         todos.insert(req.issue_iid, tid);
     }
 
-    Ok(map_issue(raw, project, &label_catalog, &linked, &todos))
+    Ok(map_issue(raw, project, &label_catalog, &todos))
 }
 
 pub async fn get_issue_notes(
@@ -1043,6 +1036,108 @@ pub async fn add_mr_note(
         created_at: n.created_at,
         system: n.system,
     })
+}
+
+pub fn build_gitlab_merge_request_payload(
+    squash: bool,
+    should_remove_source_branch: bool,
+) -> serde_json::Value {
+    serde_json::json!({
+        "squash": squash,
+        "should_remove_source_branch": should_remove_source_branch,
+    })
+}
+
+fn format_merge_error(status: u16, body: &str) -> String {
+    let server_msg = serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| {
+            v.get("message")
+                .or_else(|| v.get("error"))
+                .and_then(|m| m.as_str().map(str::to_string))
+        })
+        .unwrap_or_default();
+    let detail = if server_msg.trim().is_empty() {
+        String::new()
+    } else {
+        format!("（{}）", server_msg.trim())
+    };
+    match status {
+        401 | 403 => format!("无权合并该 MR，请检查账号权限或 Token 是否包含 api 权限{detail}"),
+        405 => format!(
+            "当前 MR 暂不可合并（可能为 Draft、存在冲突、未通过评审/流水线，或目标分支受保护）{detail}"
+        ),
+        406 => format!("无法合并：分支存在冲突或目标分支已更新，请刷新后重试{detail}"),
+        409 => format!("合并冲突或源分支已有新提交，请刷新后重试{detail}"),
+        422 => format!("无法合并（请检查 Draft 状态、未解决讨论或流水线检查）{detail}"),
+        _ => format!("合并 MR 失败（HTTP {status}）{detail}"),
+    }
+}
+
+pub async fn merge_merge_request(
+    client: &Client,
+    account: &SourceAccount,
+    token: &str,
+    project: &ProjectConfig,
+    req: &MergeMergeRequestRequest,
+    snapshot_labels: &[LabelInfo],
+) -> Result<MergeRequestItem> {
+    let url = api_url(
+        account,
+        &format!(
+            "/projects/{}/merge_requests/{}/merge",
+            project.remote_project_id, req.mr_iid
+        ),
+    );
+    let payload = build_gitlab_merge_request_payload(req.squash, req.should_remove_source_branch);
+    let retry_delays_ms = [350_u64, 800_u64];
+    let mut attempt = 0_usize;
+    let raw: RawGitLabMr = loop {
+        let resp = match client
+            .put(&url)
+            .header("PRIVATE-TOKEN", token)
+            .json(&payload)
+            .send()
+            .await
+        {
+            Ok(r) => r,
+            Err(err) => {
+                if !err.is_connect() && attempt < retry_delays_ms.len() {
+                    let delay = retry_delays_ms[attempt];
+                    attempt += 1;
+                    tokio::time::sleep(Duration::from_millis(delay)).await;
+                    continue;
+                }
+                return Err(err).with_context(|| format!("合并 MR !{} 请求失败", req.mr_iid));
+            }
+        };
+        let status = resp.status();
+        if matches!(status.as_u16(), 429 | 502 | 503 | 504) && attempt < retry_delays_ms.len() {
+            let delay = retry_delays_ms[attempt];
+            attempt += 1;
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+            continue;
+        }
+        if !status.is_success() {
+            let body = resp.text().await.unwrap_or_default();
+            return Err(anyhow!(format_merge_error(status.as_u16(), &body)));
+        }
+        break resp.json().await.context("解析合并后的 MR 数据失败")?;
+    };
+
+    let label_catalog: HashMap<String, LabelInfo> = snapshot_labels
+        .iter()
+        .map(|l| (l.name.clone(), l.clone()))
+        .collect();
+    let empty_todos = HashMap::new();
+    let mut mapped = map_mr(raw, project, &label_catalog, &empty_todos);
+    if mapped.state == "opened" {
+        mapped.state = "merged".to_string();
+    }
+    if mapped.merged_at.is_none() {
+        mapped.merged_at = Some(Utc::now().to_rfc3339());
+    }
+    Ok(mapped)
 }
 
 pub async fn mark_todo_done(
@@ -1206,12 +1301,11 @@ pub async fn fetch_weekly_project_items(
     );
 
     let empty_labels = HashMap::new();
-    let empty_threads = HashMap::new();
     let empty_todos = HashMap::new();
 
     let issues = issues_res?
         .into_iter()
-        .map(|i| map_issue(i, project, &empty_labels, &empty_threads, &empty_todos))
+        .map(|i| map_issue(i, project, &empty_labels, &empty_todos))
         .collect();
     let mrs = mrs_res?
         .into_iter()
@@ -1310,5 +1404,17 @@ mod tests {
         assert_eq!(payload["milestone_id"], 24);
         assert_eq!(payload["assignee_ids"], serde_json::json!([7, 9]));
         assert_eq!(payload["state_event"], "reopen");
+    }
+
+    #[test]
+    fn builds_gitlab_merge_payload_and_formats_merge_errors() {
+        let payload = build_gitlab_merge_request_payload(true, true);
+        assert_eq!(payload["squash"], true);
+        assert_eq!(payload["should_remove_source_branch"], true);
+
+        let msg_405 = format_merge_error(405, r#"{"message":"405 Method Not Allowed"}"#);
+        assert!(msg_405.contains("暂不可合并"));
+        let msg_403 = format_merge_error(403, r#"{"message":"Forbidden"}"#);
+        assert!(msg_403.contains("无权合并"));
     }
 }

@@ -16,7 +16,6 @@ import {
   MessageSquare,
   WifiOff,
 } from "lucide-react";
-import { api } from "../services/bridge";
 import { useCollieStore } from "../stores/useCollieStore";
 import type {
   BoardInfo,
@@ -32,7 +31,7 @@ import {
   isMissingActualTime,
   type ClassifiedIssueCard,
 } from "../utils/boardHelpers";
-import { LabelChip, ThreadStatusBadge, UserAvatar } from "./CollieMark";
+import { LabelChip, UserAvatar } from "./CollieMark";
 
 interface IssueBoardProps {
   project: ProjectConfig;
@@ -56,8 +55,6 @@ export function IssueBoard({ project, snapshot, board }: IssueBoardProps) {
   const moveIssue = useCollieStore((s) => s.moveIssue);
   const syncProject = useCollieStore((s) => s.syncProject);
   const openDetail = useCollieStore((s) => s.openDetail);
-  const openLaunchModal = useCollieStore((s) => s.openLaunchModal);
-  const showToast = useCollieStore((s) => s.showToast);
 
   const [activeDrag, setActiveDrag] = useState<DragPayload | null>(null);
 
@@ -131,39 +128,6 @@ export function IssueBoard({ project, snapshot, board }: IssueBoardProps) {
     );
   };
 
-  const handleQuickAction = (issue: IssueItem, fromListId: string) => {
-    if (issue.linkedThread) {
-      if (issue.linkedThread.launcherId === "t3code") {
-        void api
-          .openInT3Code(issue.linkedThread.repoPath)
-          .then(() => showToast("已在 T3 Code 中打开会话", "info"))
-          .catch(() =>
-            openDetail({
-              kind: "issue",
-              projectId: project.id,
-              iid: issue.iid,
-              todoId: issue.todoId,
-            })
-          );
-      } else {
-        openDetail({
-          kind: "issue",
-          projectId: project.id,
-          iid: issue.iid,
-          todoId: issue.todoId,
-        });
-      }
-      return;
-    }
-
-    openLaunchModal({
-      projectId: project.id,
-      issueIid: issue.iid,
-      boardId: board.id,
-      fromListId,
-    });
-  };
-
   return (
     <div
       className="h-full flex flex-col min-h-0"
@@ -227,7 +191,6 @@ export function IssueBoard({ project, snapshot, board }: IssueBoardProps) {
                     todoId: issue.todoId,
                   })
                 }
-                onQuickAction={handleQuickAction}
               />
             ))}
           </div>
@@ -256,14 +219,12 @@ function BoardColumnView({
   disabled,
   selectedIssueIid,
   onSelectCard,
-  onQuickAction,
 }: {
   list: BoardList;
   cards: ClassifiedIssueCard[];
   disabled: boolean;
   selectedIssueIid: number | null;
   onSelectCard: (issue: IssueItem) => void;
-  onQuickAction: (issue: IssueItem, listId: string) => void;
 }) {
   const { isOver, setNodeRef } = useDroppable({
     id: list.id,
@@ -321,7 +282,6 @@ function BoardColumnView({
               disabled={disabled}
               isSelected={selectedIssueIid === card.issue.iid}
               onSelect={() => onSelectCard(card.issue)}
-              onQuickAction={() => onQuickAction(card.issue, list.id)}
             />
           ))
         )}
@@ -335,13 +295,11 @@ function DraggableIssueCard({
   disabled,
   isSelected,
   onSelect,
-  onQuickAction,
 }: {
   card: ClassifiedIssueCard;
   disabled: boolean;
   isSelected: boolean;
   onSelect: () => void;
-  onQuickAction: () => void;
 }) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: `card:${card.listId}:${card.issue.iid}`,
@@ -365,7 +323,6 @@ function DraggableIssueCard({
         issue={card.issue}
         remainingLabels={card.remainingLabels}
         isSelected={isSelected}
-        onQuickAction={onQuickAction}
       />
     </div>
   );
@@ -376,22 +333,17 @@ function IssueCardContent({
   remainingLabels,
   isSelected,
   isOverlay = false,
-  onQuickAction,
 }: {
   issue: IssueItem;
   remainingLabels: LabelInfo[];
   isSelected: boolean;
   isOverlay?: boolean;
-  onQuickAction?: () => void;
 }) {
   const missingTime = isMissingActualTime(issue);
   const firstAssignee = issue.assignees[0] ?? null;
   const visibleLabels = remainingLabels.slice(0, 2);
   const hasLine2 =
-    visibleLabels.length > 0 ||
-    Boolean(issue.linkedThread) ||
-    issue.hasMentionForMe ||
-    missingTime;
+    visibleLabels.length > 0 || issue.hasMentionForMe || missingTime;
 
   return (
     <article
@@ -416,9 +368,6 @@ function IssueCardContent({
           {visibleLabels.map((lbl) => (
             <LabelChip key={lbl.name} label={lbl} compact />
           ))}
-          {issue.linkedThread && (
-            <ThreadStatusBadge thread={issue.linkedThread} compact />
-          )}
           {issue.hasMentionForMe && (
             <span
               className="inline-flex items-center gap-1 px-1.5 py-1 rounded-md text-[11.5px] font-medium leading-none"
@@ -452,7 +401,7 @@ function IssueCardContent({
         </div>
       )}
 
-      {/* Tier 3: 11.5px mono #iid + quiet avatar/counts + hover-revealed action */}
+      {/* Tier 3: 11.5px mono #iid + quiet avatar/counts */}
       <div className="flex items-center justify-between gap-2 pt-0.5">
         <div className="flex items-center gap-2.5 min-w-0">
           <span className="collie-mono-meta shrink-0">#{issue.iid}</span>
@@ -491,24 +440,6 @@ function IssueCardContent({
             </span>
           )}
         </div>
-
-        {onQuickAction && (
-          <button
-            type="button"
-            onPointerDown={(e) => e.stopPropagation()}
-            onClick={(e) => {
-              e.stopPropagation();
-              onQuickAction();
-            }}
-            className="h-7 px-2.5 rounded-lg text-[12.5px] font-medium opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity shrink-0"
-            style={{
-              background: "var(--collie-accent-soft)",
-              color: "var(--collie-accent-text)",
-            }}
-          >
-            {issue.linkedThread ? "继续" : "处理"}
-          </button>
-        )}
       </div>
     </article>
   );

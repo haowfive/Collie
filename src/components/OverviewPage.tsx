@@ -1,6 +1,5 @@
 import { useMemo, useState } from "react";
 import { AlertTriangle, ArrowUpRight, WifiOff } from "lucide-react";
-import { api } from "../services/bridge";
 import { useCollieStore } from "../stores/useCollieStore";
 import type { IssueItem, MergeRequestItem, ProjectConfig } from "../types/collie";
 import {
@@ -11,7 +10,7 @@ import {
   isMissingActualTime,
   isMrRelevantToUser,
 } from "../utils/boardHelpers";
-import { CollieMark, LabelChip, ThreadStatusBadge, UserAvatar } from "./CollieMark";
+import { CollieMark, LabelChip, UserAvatar } from "./CollieMark";
 
 type OverviewTab = "issues" | "todos" | "mrs";
 
@@ -25,11 +24,9 @@ export function OverviewPage() {
   const selectProject = useCollieStore((s) => s.selectProject);
   const openDetail = useCollieStore((s) => s.openDetail);
   const syncActive = useCollieStore((s) => s.syncActive);
-  const openLaunchModal = useCollieStore((s) => s.openLaunchModal);
   const markTodoDone = useCollieStore((s) => s.markTodoDone);
   const setShowSettings = useCollieStore((s) => s.setShowSettings);
   const enableDemoMode = useCollieStore((s) => s.enableDemoMode);
-  const showToast = useCollieStore((s) => s.showToast);
 
   const enabledProjects = useMemo(
     () => (settings?.projects ?? []).filter((p) => p.enabled),
@@ -145,7 +142,7 @@ export function OverviewPage() {
               className="text-[14px] leading-[1.6]"
               style={{ color: "var(--collie-text-secondary)" }}
             >
-              原样同步项目看板与 MR 审核状态，一键切分支并直连 T3 Code 开发。
+              原样同步多项目看板与 MR 审核状态，随时管理进度、评审合并与周报汇总。
             </p>
           </div>
           <div className="pt-1 flex items-center justify-center gap-3">
@@ -455,12 +452,6 @@ export function OverviewPage() {
                                     {columnTitle}
                                   </span>
                                 )}
-                                {issue.linkedThread && (
-                                  <ThreadStatusBadge
-                                    thread={issue.linkedThread}
-                                    compact
-                                  />
-                                )}
                                 {missingTime && (
                                   <span
                                     className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11.5px] font-medium leading-none"
@@ -478,54 +469,6 @@ export function OverviewPage() {
                                     缺工时
                                   </span>
                                 )}
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    if (issue.linkedThread) {
-                                      if (
-                                        issue.linkedThread.launcherId ===
-                                        "t3code"
-                                      ) {
-                                        void api
-                                          .openInT3Code(
-                                            issue.linkedThread.repoPath
-                                          )
-                                          .then(() =>
-                                            showToast(
-                                              "已在 T3 Code 中打开会话",
-                                              "info"
-                                            )
-                                          )
-                                          .catch(() =>
-                                            openDetail({
-                                              kind: "issue",
-                                              projectId: project.id,
-                                              iid: issue.iid,
-                                            })
-                                          );
-                                      } else {
-                                        openDetail({
-                                          kind: "issue",
-                                          projectId: project.id,
-                                          iid: issue.iid,
-                                        });
-                                      }
-                                    } else {
-                                      openLaunchModal({
-                                        projectId: project.id,
-                                        issueIid: issue.iid,
-                                      });
-                                    }
-                                  }}
-                                  className="h-7 px-2.5 rounded-lg text-[12.5px] font-medium opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
-                                  style={{
-                                    background: "var(--collie-accent-soft)",
-                                    color: "var(--collie-accent-text)",
-                                  }}
-                                >
-                                  {issue.linkedThread ? "继续" : "处理"}
-                                </button>
                               </div>
                             </div>
                           );
