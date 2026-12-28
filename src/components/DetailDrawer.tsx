@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
@@ -26,6 +26,33 @@ import { LabelChip, UserAvatar } from "./CollieMark";
 
 const imageCache = new Map<string, string>();
 const QUICK_DURATIONS = ["30m", "1h", "1.5h", "2h"];
+const DRAWER_WIDTH_STORAGE_KEY = "collie.detailDrawerWidth";
+const DEFAULT_DRAWER_WIDTH = 480;
+const MIN_DRAWER_WIDTH = 360;
+const MAX_DRAWER_WIDTH = 960;
+
+function readSavedDrawerWidth(): number {
+  if (typeof window === "undefined") return DEFAULT_DRAWER_WIDTH;
+  try {
+    const raw = window.localStorage.getItem(DRAWER_WIDTH_STORAGE_KEY);
+    const parsed = raw ? Number(raw) : NaN;
+    if (Number.isFinite(parsed) && parsed >= MIN_DRAWER_WIDTH) {
+      return Math.min(parsed, MAX_DRAWER_WIDTH);
+    }
+  } catch {
+    // ignore storage failures
+  }
+  return DEFAULT_DRAWER_WIDTH;
+}
+
+function clampDrawerWidth(width: number, isDocked: boolean): number {
+  const viewportLimit =
+    typeof window !== "undefined"
+      ? Math.max(MIN_DRAWER_WIDTH, window.innerWidth - (isDocked ? 360 : 48))
+      : MAX_DRAWER_WIDTH;
+  const maxAllowed = Math.min(MAX_DRAWER_WIDTH, viewportLimit);
+  return Math.max(MIN_DRAWER_WIDTH, Math.min(Math.round(width), maxAllowed));
+}
 
 function shouldProxyImage(src: string): boolean {
   if (!src) return false;
@@ -122,6 +149,11 @@ export function DetailDrawer() {
   const [isWide, setIsWide] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.innerWidth >= 1360 : false
   );
+  const [drawerWidth, setDrawerWidth] = useState<number>(readSavedDrawerWidth);
+  const [resizing, setResizing] = useState(false);
+  const drawerWidthRef = useRef(drawerWidth);
+  drawerWidthRef.current = drawerWidth;
+  const cleanupResizeRef = useRef<(() => void) | null>(null);
   const [notes, setNotes] = useState<NoteItem[]>([]);
   const [loadingNotes, setLoadingNotes] = useState(false);
   const [replyText, setReplyText] = useState("");
@@ -141,10 +173,70 @@ export function DetailDrawer() {
   useEffect(() => {
     const mq = window.matchMedia("(min-width: 1360px)");
     const onChange = () => setIsWide(mq.matches);
+    const onResize = () => {
+      setDrawerWidth((w) => clampDrawerWidth(w, mq.matches));
+    };
     onChange();
     mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
+    window.addEventListener("resize", onResize);
+    return () => {
+      mq.removeEventListener("change", onChange);
+      window.removeEventListener("resize", onResize);
+      cleanupResizeRef.current?.();
+    };
   }, []);
+
+  const handleResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    cleanupResizeRef.current?.();
+    const startX = e.clientX;
+    const startWidth = clampDrawerWidth(drawerWidthRef.current, isWide);
+    setResizing(true);
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      const delta = startX - moveEvent.clientX;
+      const next = clampDrawerWidth(startWidth + delta, isWide);
+      drawerWidthRef.current = next;
+      setDrawerWidth(next);
+    };
+
+    const stopResize = () => {
+      cleanupResizeRef.current = null;
+      setResizing(false);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", stopResize);
+      window.removeEventListener("pointercancel", stopResize);
+      try {
+        window.localStorage.setItem(
+          DRAWER_WIDTH_STORAGE_KEY,
+          String(drawerWidthRef.current)
+        );
+      } catch {
+        // ignore storage failures
+      }
+    };
+
+    cleanupResizeRef.current = stopResize;
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", stopResize);
+    window.addEventListener("pointercancel", stopResize);
+  };
+
+  const handleResetWidth = () => {
+    const next = clampDrawerWidth(DEFAULT_DRAWER_WIDTH, isWide);
+    drawerWidthRef.current = next;
+    setDrawerWidth(next);
+    try {
+      window.localStorage.setItem(DRAWER_WIDTH_STORAGE_KEY, String(next));
+    } catch {
+      // ignore storage failures
+    }
+  };
 
   const project = useMemo(
     () =>
@@ -416,17 +508,38 @@ export function DetailDrawer() {
     }
   };
 
+  const effectiveWidth = clampDrawerWidth(drawerWidth, isDocked);
+
   const drawerContent = (
     <aside
-      className={`h-full flex flex-col border-l select-text ${
-        isDocked ? "w-[460px] shrink-0" : "w-[480px] max-w-[92vw]"
+      className={`relative h-full flex flex-col border-l select-text ${
+        isDocked ? "shrink-0" : "max-w-[94vw]"
       }`}
       style={{
+        width: `${effectiveWidth}px`,
         background: "var(--collie-shell-bg)",
         borderColor: "var(--collie-border)",
         boxShadow: isDocked ? "none" : "var(--collie-shadow-lg)",
       }}
     >
+      {/* Draggable Left-Edge Resize Handle */}
+      <div
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="拖动调整详情宽度"
+        title="拖动调整宽度，双击恢复默认"
+        onPointerDown={handleResizeStart}
+        onDoubleClick={handleResetWidth}
+        className="absolute -left-1.5 top-0 bottom-0 w-3 z-20 cursor-col-resize group flex items-center justify-center touch-none"
+      >
+        <span
+          className={`w-[2px] h-full transition-colors ${
+            resizing ? "opacity-100" : "opacity-0 group-hover:opacity-100"
+          }`}
+          style={{ background: "var(--collie-accent)" }}
+        />
+      </div>
+
       {/* Header */}
       <div
         className="px-6 py-5 border-b flex items-start justify-between gap-3 shrink-0"
