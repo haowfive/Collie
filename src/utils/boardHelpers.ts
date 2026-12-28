@@ -256,11 +256,52 @@ function matchesConfiguredDoneLabels(
   return doneLabels.some((lbl) => lbl.trim().toLowerCase() === target);
 }
 
+export function resolveCompletedListIds(
+  board: BoardInfo,
+  doneLabels?: string[]
+): Set<string> {
+  const orderedLists = getVisibleBoardLists(board);
+  const completedIds = new Set<string>();
+  const configured = (doneLabels ?? []).filter((l) => l.trim().length > 0);
+
+  let thresholdIdx = -1;
+  if (configured.length > 0) {
+    thresholdIdx = orderedLists.findIndex((list) => {
+      if (list.listType === "closed") return false;
+      return (
+        (list.labelName && matchesConfiguredDoneLabels(list.labelName, configured)) ||
+        matchesConfiguredDoneLabels(list.title, configured)
+      );
+    });
+  } else {
+    thresholdIdx = orderedLists.findIndex((list) => {
+      if (list.listType === "closed") return false;
+      return (
+        (list.labelName && matchesAnyKeyword(list.labelName, DONE_KEYWORDS)) ||
+        matchesAnyKeyword(list.title, DONE_KEYWORDS)
+      );
+    });
+  }
+
+  for (let i = 0; i < orderedLists.length; i += 1) {
+    const list = orderedLists[i];
+    if (list.listType === "closed" || (thresholdIdx >= 0 && i >= thresholdIdx)) {
+      completedIds.add(list.id);
+    }
+  }
+
+  return completedIds;
+}
+
 export function isListCompleted(
   list: BoardList,
-  doneLabels?: string[]
+  doneLabels?: string[],
+  board?: BoardInfo | null
 ): boolean {
   if (list.listType === "closed") return true;
+  if (board) {
+    return resolveCompletedListIds(board, doneLabels).has(list.id);
+  }
   const configured = (doneLabels ?? []).filter((l) => l.trim().length > 0);
   if (configured.length > 0) {
     if (list.labelName && matchesConfiguredDoneLabels(list.labelName, configured)) {
@@ -281,21 +322,29 @@ export function isIssueCompleted(
 ): boolean {
   if (issue.state === "closed") return true;
   const configured = (doneLabels ?? []).filter((l) => l.trim().length > 0);
-  if (configured.length > 0) {
-    if (issue.labels.some((l) => matchesConfiguredDoneLabels(l.name, configured))) {
+  if (board) {
+    const completedIds = resolveCompletedListIds(board, configured);
+    const primary = findPrimaryListForIssue(board, issue);
+    if (primary && completedIds.has(primary.id)) {
       return true;
     }
-    if (board) {
-      const primary = findPrimaryListForIssue(board, issue);
-      if (primary && isListCompleted(primary, configured)) return true;
+    // Also check if any of the issue's labels matches a completed column label (for multi-label issues).
+    const orderedLists = getVisibleBoardLists(board);
+    for (const list of orderedLists) {
+      if (
+        completedIds.has(list.id) &&
+        list.listType === "label" &&
+        list.labelName &&
+        issue.labels.some((l) => l.name === list.labelName)
+      ) {
+        return true;
+      }
     }
-    return false;
   }
-  if (board) {
-    const primary = findPrimaryListForIssue(board, issue);
-    if (primary) {
-      return isListCompleted(primary);
-    }
+  if (configured.length > 0) {
+    return issue.labels.some((l) =>
+      matchesConfiguredDoneLabels(l.name, configured)
+    );
   }
   return issue.labels.some((l) => matchesAnyKeyword(l.name, DONE_KEYWORDS));
 }
@@ -346,12 +395,13 @@ export function computeMilestoneProgress(
     counts.set(list.id, 0);
   }
 
+  const completedIds = resolveCompletedListIds(board, doneLabels);
   let completed = 0;
   for (const issue of scoped) {
     const primaryList = findPrimaryListForIssue(board, issue);
     if (primaryList) {
       counts.set(primaryList.id, (counts.get(primaryList.id) ?? 0) + 1);
-      if (issue.state === "closed" || isListCompleted(primaryList, doneLabels)) {
+      if (issue.state === "closed" || completedIds.has(primaryList.id)) {
         completed += 1;
       }
     } else if (issue.state === "closed") {

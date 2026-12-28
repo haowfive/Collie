@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { api } from "../services/bridge";
+import { isTauriRuntime } from "../services/collieApi";
 import type {
   AppSettings,
   IssueItem,
@@ -810,10 +811,14 @@ export const useCollieStore = create<CollieState>((set, get) => ({
   },
 
   setWindowMode: async (mode) => {
-    set((state) => ({
-      windowMode: mode,
-      pinned: mode === "compact" ? false : state.pinned,
-    }));
+    // In Tauri macOS, let Rust drive `collie://window-mode-changed` right after
+    // fading out and resizing the window so React never squishes into the old frame.
+    if (!isTauriRuntime()) {
+      set((state) => ({
+        windowMode: mode,
+        pinned: mode === "compact" ? false : state.pinned,
+      }));
+    }
     try {
       await api.setWindowMode(mode);
     } catch (err) {

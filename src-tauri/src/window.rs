@@ -268,6 +268,7 @@ pub fn show_main_window(app: &AppHandle) {
 
     #[cfg(target_os = "macos")]
     {
+        set_macos_window_alpha(&window, 1.0, 0.0);
         let _ = app.show();
     }
     let _ = window.unminimize();
@@ -295,6 +296,37 @@ pub fn hide_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         let _ = window.hide();
     }
+}
+
+#[cfg(target_os = "macos")]
+fn set_macos_window_alpha(window: &WebviewWindow, alpha: f64, duration_secs: f64) {
+    use objc2::msg_send;
+    use objc2::runtime::AnyObject;
+    use objc2_app_kit::{NSAnimationContext, NSWindow};
+
+    let win_clone = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        let Ok(ptr) = win_clone.ns_window() else {
+            return;
+        };
+        // SAFETY: running on macOS main thread with a live NSWindow owned by Tauri.
+        let ns_window: &NSWindow = unsafe { &*(ptr as *const NSWindow) };
+        if duration_secs > 0.0 {
+            NSAnimationContext::beginGrouping();
+            let ctx = NSAnimationContext::currentContext();
+            ctx.setDuration(duration_secs);
+            ctx.setAllowsImplicitAnimation(true);
+            let animator: *mut AnyObject = unsafe { msg_send![ns_window, animator] };
+            if !animator.is_null() {
+                let _: () = unsafe { msg_send![animator, setAlphaValue: alpha] };
+            } else {
+                ns_window.setAlphaValue(alpha);
+            }
+            NSAnimationContext::endGrouping();
+        } else {
+            ns_window.setAlphaValue(alpha);
+        }
+    });
 }
 
 #[cfg(target_os = "macos")]
@@ -382,16 +414,41 @@ pub fn set_window_mode(app: &AppHandle, state: &AppState, mode: &str) -> Result<
             state.pinned.store(false, Ordering::Relaxed);
         }
         let pinned = state.pinned.load(Ordering::Relaxed);
-        apply_window_chrome(&window, normalized, pinned);
-
         let anchor_x = state.tray_anchor_x.lock().ok().and_then(|g| *g);
-        let should_animate = was_visible && prev_mode != normalized;
+        let should_transition = was_visible && prev_mode != normalized;
 
         #[cfg(target_os = "macos")]
-        let handled = apply_macos_window_frame(&window, normalized, anchor_x, should_animate);
+        if should_transition {
+            // Smooth GPU alpha dissolve avoids 20x live WKWebView layout reflows during resize:
+            // 1) Fade out via WindowServer GPU (70ms)
+            // 2) Invisibly swap chrome + exact target frame + React mode in 1 layout pass
+            // 3) Let WKWebView paint 1 frame, then GPU fade in (150ms)
+            let app_clone = app.clone();
+            let win_clone = window.clone();
+            let target_mode = normalized.to_string();
+            set_macos_window_alpha(&win_clone, 0.0, 0.07);
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(75));
+                apply_window_chrome(&win_clone, &target_mode, pinned);
+                let _ = apply_macos_window_frame(&win_clone, &target_mode, anchor_x, false);
+                let _ = app_clone.emit("collie://window-mode-changed", target_mode.as_str());
+                let _ = win_clone.set_focus();
+                std::thread::sleep(Duration::from_millis(55));
+                set_macos_window_alpha(&win_clone, 1.0, 0.15);
+            });
+            return Ok(normalized.to_string());
+        }
+
+        apply_window_chrome(&window, normalized, pinned);
+
+        #[cfg(target_os = "macos")]
+        let handled = {
+            set_macos_window_alpha(&window, 1.0, 0.0);
+            apply_macos_window_frame(&window, normalized, anchor_x, false)
+        };
         #[cfg(not(target_os = "macos"))]
         let handled = {
-            let _ = (anchor_x, should_animate);
+            let _ = (anchor_x, should_transition);
             false
         };
 

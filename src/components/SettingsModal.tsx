@@ -835,7 +835,7 @@ export function SettingsModal() {
                           <div className="space-y-1.5 col-span-2">
                             <div className="flex items-center justify-between gap-2">
                               <span style={{ color: "var(--collie-text-secondary)" }}>
-                                完成判定标签（到哪些列算完成）
+                                完成起始列（选定标签及之后均算完成）
                               </span>
                               {(proj.doneLabels?.length ?? 0) > 0 && (
                                 <button
@@ -853,28 +853,25 @@ export function SettingsModal() {
 
                             <DoneLabelsEditor
                               doneLabels={proj.doneLabels ?? []}
-                              boardLabelColumns={
-                                snapshots[proj.id]?.boards
-                                  .flatMap((b) => b.lists)
+                              boardLabelColumns={(() => {
+                                const snap = snapshots[proj.id];
+                                const activeBoard =
+                                  snap?.boards.find(
+                                    (b) => b.id === snap.activeBoardId
+                                  ) ?? snap?.boards[0];
+                                if (!activeBoard) return [];
+                                return [...activeBoard.lists]
                                   .filter(
                                     (l) =>
                                       l.listType === "label" &&
                                       Boolean(l.labelName)
                                   )
-                                  .reduce<Array<{ name: string; color: string }>>(
-                                    (acc, l) => {
-                                      const name = l.labelName!;
-                                      if (!acc.some((x) => x.name === name)) {
-                                        acc.push({
-                                          name,
-                                          color: l.color || "#64748b",
-                                        });
-                                      }
-                                      return acc;
-                                    },
-                                    []
-                                  ) ?? []
-                              }
+                                  .sort((a, b) => a.position - b.position)
+                                  .map((l) => ({
+                                    name: l.labelName!,
+                                    color: l.color || "#64748b",
+                                  }));
+                              })()}
                               onChange={(next) =>
                                 updateProject(proj.id, { doneLabels: next })
                               }
@@ -883,7 +880,7 @@ export function SettingsModal() {
                               className="text-[11.5px] leading-[1.45]"
                               style={{ color: "var(--collie-text-muted)" }}
                             >
-                              留空默认将「已完成 / Done / 已验收 / Closed」视为完成；总览会自动隐藏已完成 Issue，Milestone 进度按此统计。
+                              点选看板中的某一列后，该列及右侧所有列（含 Closed）均视为已完成；总览将自动隐藏已完成 Issue，Milestone 进度按此统计。
                             </p>
                           </div>
                         </div>
@@ -1296,76 +1293,99 @@ function DoneLabelsEditor({
   boardLabelColumns: Array<{ name: string; color: string }>;
   onChange: (next: string[]) => void;
 }) {
-  const [text, setText] = useState(() => doneLabels.join(", "));
+  const [text, setText] = useState(() => doneLabels[0] ?? "");
 
   useEffect(() => {
-    setText(doneLabels.join(", "));
+    setText(doneLabels[0] ?? "");
   }, [doneLabels.join(",")]);
 
-  const toggleColumn = (colName: string) => {
-    const exists = doneLabels.some(
-      (l) => l.trim().toLowerCase() === colName.trim().toLowerCase()
-    );
-    const next = exists
-      ? doneLabels.filter(
-          (l) => l.trim().toLowerCase() !== colName.trim().toLowerCase()
+  const thresholdIdx =
+    doneLabels.length > 0
+      ? boardLabelColumns.findIndex((col) =>
+          doneLabels.some(
+            (l) => l.trim().toLowerCase() === col.name.trim().toLowerCase()
+          )
         )
-      : [...doneLabels, colName];
-    onChange(next);
+      : -1;
+
+  const selectThreshold = (colName: string) => {
+    const isCurrentStart =
+      doneLabels.length === 1 &&
+      doneLabels[0].trim().toLowerCase() === colName.trim().toLowerCase();
+    onChange(isCurrentStart ? [] : [colName]);
   };
 
   return (
     <div className="space-y-2">
-      {boardLabelColumns.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
-          {boardLabelColumns.map((col) => {
-            const active = doneLabels.some(
-              (l) => l.trim().toLowerCase() === col.name.trim().toLowerCase()
-            );
+      {boardLabelColumns.length > 0 ? (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {boardLabelColumns.map((col, idx) => {
+            const isStart = thresholdIdx === idx;
+            const isIncluded = thresholdIdx >= 0 && idx >= thresholdIdx;
             return (
-              <button
-                key={col.name}
-                type="button"
-                onClick={() => toggleColumn(col.name)}
-                className="h-7 px-2.5 rounded-lg text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors border"
-                style={{
-                  background: active
-                    ? "var(--collie-accent-soft)"
-                    : "var(--collie-glass-strong)",
-                  borderColor: active
-                    ? "var(--collie-accent)"
-                    : "var(--collie-border-strong)",
-                  color: active
-                    ? "var(--collie-accent-text)"
-                    : "var(--collie-text-secondary)",
-                }}
-              >
-                <span
-                  className="w-1.5 h-1.5 rounded-full shrink-0"
-                  style={{ backgroundColor: col.color }}
-                />
-                <span>{col.name}</span>
-              </button>
+              <div key={col.name} className="inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => selectThreshold(col.name)}
+                  className="h-7 px-2.5 rounded-lg text-[12px] font-medium inline-flex items-center gap-1.5 transition-colors border"
+                  style={{
+                    background: isStart
+                      ? "var(--collie-accent-soft)"
+                      : isIncluded
+                        ? "var(--collie-success-soft)"
+                        : "var(--collie-glass-strong)",
+                    borderColor: isStart
+                      ? "var(--collie-accent)"
+                      : isIncluded
+                        ? "var(--collie-success)"
+                        : "var(--collie-border-strong)",
+                    color: isStart
+                      ? "var(--collie-accent-text)"
+                      : isIncluded
+                        ? "var(--collie-success)"
+                        : "var(--collie-text-secondary)",
+                  }}
+                  title={
+                    isStart
+                      ? "当前完成起始列（再点恢复默认）"
+                      : isIncluded
+                        ? "位于完成起始列之后，已自动计入完成"
+                        : `点击设为完成起始列（从「${col.name}」及之后算完成）`
+                  }
+                >
+                  <span
+                    className="w-1.5 h-1.5 rounded-full shrink-0"
+                    style={{ backgroundColor: col.color }}
+                  />
+                  <span>{col.name}</span>
+                  {isIncluded && <span className="text-[11px]">✓</span>}
+                </button>
+                {idx < boardLabelColumns.length - 1 && (
+                  <span
+                    className="text-[11px] select-none"
+                    style={{ color: "var(--collie-text-muted)" }}
+                  >
+                    →
+                  </span>
+                )}
+              </div>
             );
           })}
         </div>
+      ) : (
+        <input
+          type="text"
+          value={text}
+          onChange={(e) => {
+            const val = e.target.value;
+            setText(val);
+            const clean = val.trim();
+            onChange(clean ? [clean] : []);
+          }}
+          placeholder="留空用默认，或填写完成起始列标签（如 Done、dev-ready）"
+          className="glass-input w-full h-9 px-2.5 rounded-lg text-[12.5px] font-mono"
+        />
       )}
-      <input
-        type="text"
-        value={text}
-        onChange={(e) => {
-          const raw = e.target.value;
-          setText(raw);
-          onChange(
-            raw
-              .split(/[,，]/)
-              .map((s) => s.trim())
-              .filter(Boolean)
-          );
-        }}
-        placeholder="留空用默认，或点击上方列标签 / 手动输入（逗号分隔，如 Done, 已验收）"
-        className="glass-input w-full h-9 px-2.5 rounded-lg text-[12.5px] font-mono"
-      />
     </div>
   );
 }

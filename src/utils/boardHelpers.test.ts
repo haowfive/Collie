@@ -168,7 +168,7 @@ describe("computeMilestoneProgress", () => {
     });
   });
 
-  it("respects custom per-project doneLabels for milestone progress and completed issue detection", () => {
+  it("treats the selected done label and all subsequent board columns as completed", () => {
     const ms1 = { id: 10, iid: 1, title: "v1.4", state: "active" };
     const issues = [
       makeIssue({ iid: 1, milestone: ms1, labels: [{ name: "进行中", color: "#3b82f6" }] }),
@@ -177,15 +177,15 @@ describe("computeMilestoneProgress", () => {
       makeIssue({ iid: 4, milestone: ms1, state: "closed" }),
     ];
 
-    // When custom doneLabels includes 验收中 + 已完成, 3 of 4 issues count as completed (75%).
-    const summary = computeMilestoneProgress(board, issues, 10, ["验收中", "已完成"]);
+    // Selecting ONLY "验收中" as threshold marks 验收中 + 已完成 + Closed as completed (3/4 = 75%).
+    const summary = computeMilestoneProgress(board, issues, 10, ["验收中"]);
     expect(summary.completed).toBe(3);
     expect(summary.percentage).toBe(75);
 
-    expect(isIssueCompleted(issues[0], board, ["验收中", "已完成"])).toBe(false);
-    expect(isIssueCompleted(issues[1], board, ["验收中", "已完成"])).toBe(true);
-    expect(isIssueCompleted(issues[2], board, ["验收中", "已完成"])).toBe(true);
-    expect(isIssueCompleted(issues[3], board, ["验收中", "已完成"])).toBe(true);
+    expect(isIssueCompleted(issues[0], board, ["验收中"])).toBe(false);
+    expect(isIssueCompleted(issues[1], board, ["验收中"])).toBe(true);
+    expect(isIssueCompleted(issues[2], board, ["验收中"])).toBe(true);
+    expect(isIssueCompleted(issues[3], board, ["验收中"])).toBe(true);
   });
 });
 
